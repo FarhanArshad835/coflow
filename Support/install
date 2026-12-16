@@ -1,0 +1,18 @@
+#!/bin/zsh
+# Builds OsmoDive, quits the running copy, installs it in /Applications and opens it.
+set -e
+cd "${0:A:h}/.."
+export DIVE_SIGN_IDENTITY="${DIVE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')}"
+Support/build-app
+pkill -f '^/Applications/(Osmo ?)?Dive\.app/Contents/MacOS/Dive' || true
+sleep 1
+ditto ".build/OsmoDive.app" "/Applications/OsmoDive.app"
+codesign --verify --strict "/Applications/OsmoDive.app" && echo "Installed /Applications/OsmoDive.app"
+# Earlier names. The old copies go to the Trash.
+for old in "/Applications/Dive.app" "/Applications/Osmo Dive.app"; do
+  if [ "$(defaults read "$old/Contents/Info" CFBundleIdentifier 2>/dev/null)" = local.skydive-lab.dive ]; then
+    mv "$old" ~/.Trash/"${old:t:r} old $(date +%s).app" && echo "Moved the old ${old:t} to the Trash"
+  fi
+done
+[ -n "$DIVE_SIGN_IDENTITY" ] || echo "Signed without a developer certificate: macOS may ask for the permissions again after each update."
+open "/Applications/OsmoDive.app"

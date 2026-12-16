@@ -1,0 +1,13 @@
+#!/bin/zsh
+# Installs the speech model that runs on this Mac. Downloads about 2.5 GB from Hugging Face, plus Python packages.
+# Hands-free needs it. Without it, holding right Option still works with Apple's speech recognition.
+set -e
+unset HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE   # OsmoDive looks in the standard folder
+[ "$(uname -m)" = arm64 ] || { echo "The speech model needs a Mac with Apple silicon."; exit 1; }
+command -v uv >/dev/null || { echo "Install uv first: brew install uv"; exit 1; }
+folder="$HOME/Library/Application Support/Dive/speech"
+mkdir -p "${folder:h}"
+[ -x "$folder/bin/python" ] || uv venv --python 3.12 "$folder"
+uv pip install --python "$folder/bin/python" "parakeet-mlx==0.7.0" "mlx==0.32.5" "numpy==2.5.5" "huggingface-hub==2.5.0"
+"$folder/bin/python" -I -c 'from huggingface_hub import snapshot_download; snapshot_download("mlx-community/parakeet-tdt-0.6b-v2", revision="8ae155301e23d820d82aa60d24817c900e69e487")'
+echo "The speech model is ready. Quit and reopen OsmoDive."
