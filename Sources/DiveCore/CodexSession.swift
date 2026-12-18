@@ -113,9 +113,10 @@ public final class CodexSession: Brain, @unchecked Sendable {
         guard listed["shell_tool"] != nil else { throw BrainError("This version of Codex is not supported. Update Codex and try again.") }
         let disable = listed.keys.sorted().flatMap { ["--disable", $0] }
         let after = Self.features(path, disable)
-        // Codex 0.179 lists unified_exec as on even after --disable. It only runs the shell tool's commands,
-        // so it is safe once shell_tool is off (a live check found no shell). Every other tool must read off.
-        let on = after.filter { $0.value && Self.tools.contains($0.key) && $0.key != "unified_exec" }
+        // Codex 0.179 lists unified_exec as on even after --disable, yet with shell_tool off a live check found no shell.
+        // Only that checked version gets the exception. Any other version must report every tool off.
+        let checked = (Self.run(path, ["--version"]) ?? "").hasPrefix("codex-cli 0.179.")
+        let on = after.filter { $0.value && Self.tools.contains($0.key) && !(checked && $0.key == "unified_exec") }
         guard after["shell_tool"] == false, on.isEmpty else {
             throw BrainError("I could not switch off the tools in Codex, so I did not start it.")
         }

@@ -90,10 +90,11 @@ private func fakeCodex(_ mode: String) throws -> (path: String, folder: URL) {
     #!/usr/bin/python3
     import sys, json, os
     mode, args = "\(mode)", sys.argv[1:]
+    if args == ["--version"]: print("codex-cli 0.180.0" if mode == "newer" else "codex-cli 0.179.0"); sys.exit()
     if args[-2:] == ["features", "list"]:
         for f in (["shell_tool", "plugins", "brand_new_tool", "unified_exec"] if mode != "old" else ["other"]):
             # Codex 0.179 reports unified_exec as on even when it is switched off.
-            stuck = (mode == "stuck" and f == "plugins") or (mode in ("unified", "shell") and f == "unified_exec") or (mode == "shell" and f == "shell_tool")
+            stuck = (mode == "stuck" and f == "plugins") or (mode in ("unified", "shell", "newer") and f == "unified_exec") or (mode == "shell" and f == "shell_tool")
             print(f, "stable", "true" if f not in args or stuck else "false")
         sys.exit()
     if "mcp" in args: print(json.dumps([{"name": "notes"}] if mode != "odd" else [{"name": "a.b"}])); sys.exit()
@@ -145,7 +146,7 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
         let r = try await ask(mode)
         #expect(r.lines == ["click 8"]); #expect(r.error?.contains(word) == true, "\(mode)")
     }
-    for mode in ["old", "odd", "key", "stuck", "open", "shell"] {
+    for mode in ["old", "odd", "key", "stuck", "open", "shell", "newer"] {
         let r = try await ask(mode)
         #expect(r.lines.isEmpty); #expect(r.error != nil, "\(mode)")
     }
