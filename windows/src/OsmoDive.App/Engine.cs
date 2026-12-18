@@ -1,0 +1,814 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using OsmoDive.Core;
+
+namespace OsmoDive.App;
+
+/// <summary>A failure the owner sees as it is. It ends the request.</summary>
+internal class DiveError(string message) : Exception(message);
+
+/// <summary>A step that could not be done here. The plan may recover from it.</summary>
+internal sealed class Miss(string text) : Exception(text)
+{
+    public string Text => Message;
+}
+
+internal enum Phase { Idle, Listening, Thinking, Acting, Asking }
+
+/// <summary>
+/// The request loop: look, plan, check, act (the Windows twin of Engine.swift). It runs on the UI thread; screen
+/// reading runs on worker threads. One request runs at a time; later ones wait in a short queue.
+/// Later: up to three requests at once, early plans while the owner is still talking, opening apps named early.
+/// </summary>
+internal sealed class Engine
+{
+    private sealed class Mark
+    {
+        public string Lane = "", Why = "";
+        public double Scan;
+        public bool Asked, Failed, Stopped, Said, Read, Ignored;
+        public int Rounds, Mismatched, Steps;
+        public double? Brain, First;
+    }
+
+    private sealed class Job(int id, string text)
+    {
+        public int Id { get; } = id;
+        public string Text { get; } = text;
+        public string Line = text;
+        public readonly CancellationTokenSource Cts = new();
+        public CancellationToken Token => Cts.Token;
+        public readonly Mark Mark = new();
+        public readonly Stopwatch Clock = Stopwatch.StartNew();
+        public Front? Home;
+        public string? Start;
+        public List<string> Trail = new();
+        public bool Ended;
+        public void Acted() { Mark.Steps++; Mark.First ??= Clock.Elapsed.TotalMilliseconds; }
+    }
+
+    public const string AdminText = "That app runs as administrator, so Windows blocks OsmoDive from controlling it.";
+    public const string InstallText = "Claude Code for Windows is not installed. Open PowerShell and run: irm https://claude.ai/install.ps1 | iex. Then run claude and sign in.";
+    public const string SignInText = "Open PowerShell, run claude and sign in, then try again.";
+
+    public event Action? Changed;
+    public string Status { get; private set; } = "";
+    public string? Question { get; private set; }
+    public bool Listening { get; private set; }
+    public bool Visible { get; private set; }
+    public Phase Phase { get; private set; }
+    public bool Running => job is not null;
+    /// <summary>What the settings window says about the Claude plan.</summary>
+    public string Claude { get; private set; } = "Checking Claude Code for Windows";
+    public bool ClaudeReady { get; private set; }
+    /// <summary>The owner stopped everything. Speech listens for this to drop the microphone.</summary>
+    public event Action? Halted;
+
+    private readonly Settings settings;
+    // Made on a worker (MTA) thread: UI Automation calls must never wait on the UI thread, which may be the one they read.
+    private readonly Screen screen = Task.Run(() => new Screen()).GetAwaiter().GetResult();
+    private Apps? apps;
+    private IBrain? fast, spare, strong;
+    private readonly Router router = new();
+    /// <summary>The last eight requests, what came of them and where. Memory only, never on disk.</summary>
+    private readonly List<(long At, Front? Home, Done Done)> talk = new();
+    private readonly List<string> waiting = new();
+    private readonly HashSet<int> awake = new();
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private Job? job;
+    private int count;
+    private TaskCompletionSource<bool>? answer;
+    private CancellationTokenSource? hide;
+    private long grace;
+    private Task<Shot?>? early;
+    /// <summary>The last app in front that was not OsmoDive.</summary>
+    public nint LastApp { get; set; }
+
+    private static readonly string BrainFolder = Path.Combine(Settings.LocalFolder, "brain");
+    private static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe", "comet.exe",
+    };
+    private static readonly string[] YesWords = { "yes", "yes please", "yeah", "yep", "do it", "go ahead", "confirm" };
+
+    public Engine(Settings settings) { this.settings = settings; }
+
+    /// <summary>Reads the installed apps (their names go in the AI's instructions), then starts the AI and checks the Claude sign-in.</summary>
+    public async Task StartAsync()
+    {
+        apps = await Apps.LoadAsync();
+        try { (fast, spare, strong) = settings.Model.Brains(BrainFolder, apps.Names, null); }
+        catch (BrainError e) { SetClaude(e.Message, false); return; }
+        _ = CheckClaude();
+    }
+
+    public void Shutdown()
+    {
+        Stop();
+        fast?.Stop(); spare?.Stop(); strong?.Stop();
+        screen.Dispose();
+    }
+
+    // ---- Claude ------------------------------------------------------------------------------------------------
+
+    private void SetClaude(string text, bool ready) { Claude = text; ClaudeReady = ready; Changed?.Invoke(); }
+
+    /// <summary>Finds claude.exe, then spends the slow first turn now (the Mac warms the same way). A failure here means not installed or not signed in.</summary>
+    public async Task CheckClaude()
+    {
+        if (fast is null) return;
+        try
+        {
+            if (ClaudeSession.Executable() is null) { SetClaude(InstallText, false); return; }
+        }
+        catch (BrainError e) { SetClaude(e.Message, false); return; }
+        SetClaude("Checking Claude Code for Windows", false);
+        try
+        {
+            await foreach (var _ in fast.Lines("App: none\nTargets:\n(none)\nRequest: reply done")) { }
+            SetClaude("Claude Code for Windows, signed in", true);
+        }
+        catch (BrainError e) { SetClaude(e.Message + " " + SignInText, false); }
+        catch (OperationCanceledException) { SetClaude("Claude Code for Windows is installed", false); }
+    }
+
+    private static string Explain(BrainError e)
+    {
+        try { if (ClaudeSession.Executable() is null) return InstallText; }
+        catch (BrainError cmd) { return cmd.Message; }
+        return e.Message.Contains("signed in", StringComparison.OrdinalIgnoreCase) ? e.Message + " " + SignInText : e.Message;
+    }
+
+    // ---- talking -----------------------------------------------------------------------------------------------
+
+    /// <summary>The hotkey went down. Requests that run go on; a head start reads the screen while the owner talks.</summary>
+    public void BeginListening()
+    {
+        if (Question is null)
+        {
+            if (job is null) StepAside();
+            if (Front.Current() is { } front) early = Task.Run(() => screen.Scan(front));
+        }
+        Listening = true;
+        Phase = Phase.Listening;
+        hide?.Cancel();
+        Visible = true;
+        Status = Question ?? "Listening";
+        Changed?.Invoke();
+    }
+
+    public void Transcribing()
+    {
+        if (Question is null) { Status = "One moment"; Phase = Phase.Thinking; Changed?.Invoke(); }
+    }
+
+    /// <summary>The hold ended without words to act on.</summary>
+    public void EndListening(string? message)
+    {
+        Listening = false;
+        if (Question is not null) { Phase = Phase.Asking; Status = Question; Changed?.Invoke(); return; }
+        if (job is not null) { Phase = Phase.Acting; Status = job.Line; Changed?.Invoke(); }
+        else if (message is not null) Finish(message);
+        else { Phase = Phase.Idle; Visible = false; Changed?.Invoke(); }
+    }
+
+    /// <summary>Words from the microphone or the typed box.</summary>
+    public void Heard(string text)
+    {
+        Listening = false;
+        Handle(text);
+    }
+
+    /// <summary>OsmoDive's own window is never the thing to control.</summary>
+    public void StepAside()
+    {
+        var front = Native.GetForegroundWindow();
+        if (front != 0 && Native.Pid(front) == Environment.ProcessId && LastApp != 0) Native.Raise(LastApp);
+    }
+
+    /// <summary>The owner used the mouse or keyboard. While a question is open that is expected, so only Escape ends it.</summary>
+    public void Touched(bool escape)
+    {
+        if (Question is not null) { if (escape) Reply(false); return; }
+        if ((job is not null || Listening) && clock.ElapsedMilliseconds > grace) Halt();
+    }
+
+    /// <summary>The owner ends everything that runs.</summary>
+    public void Halt()
+    {
+        if (job is { } j) { j.Mark.Stopped = true; Log(j); }
+        Stop();
+        Finish("Stopped");
+    }
+
+    /// <summary>Stops the request, the queue, the question and the microphone. Used by stop, the session lock and quitting.</summary>
+    public void Stop()
+    {
+        if (job is { } j) { j.Ended = true; j.Cts.Cancel(); }
+        job = null;
+        waiting.Clear();
+        early = null;
+        Listening = false;
+        Reply(false);
+        Halted?.Invoke();
+    }
+
+    public void Reply(bool yes)
+    {
+        Question = null;
+        grace = clock.ElapsedMilliseconds + 700;
+        var a = answer; answer = null;
+        a?.TrySetResult(yes);
+        Changed?.Invoke();
+    }
+
+    public void Handle(string raw)
+    {
+        var text = raw.Trim();
+        if (text.Length == 0) { EndListening(null); return; }
+        if (Question is not null) { Reply(YesWords.Contains(Router.Key(text))); return; }
+        text = OpenTalk.Direct(text) ?? text;
+        if (job is not null && OpenTalk.Kind(text) == OpenTalkKind.Stop) { Halt(); return; }
+        if (apps is null || fast is null || strong is null) { Finish(apps is null ? "OsmoDive is still starting. Try again in a moment." : Claude); return; }
+        if (job is not null)
+        {
+            // People repeat themselves when nothing seems to happen. Doing it twice could send a message twice.
+            var key = Router.Key(text);
+            if (Router.Key(job.Text) == key || waiting.Any(w => Router.Key(w) == key)) { Finish("Already on it"); return; }
+            // One request at a time on Windows for now. Later: up to three at once, as on the Mac.
+            if (waiting.Count < 5) { waiting.Add(text); Status = "Next: " + text; Visible = true; Changed?.Invoke(); }
+            return;
+        }
+        Begin(text);
+    }
+
+    private void Begin(string text)
+    {
+        var j = new Job(++count, text);
+        job = j;
+        var scan = early; early = null;
+        Show(j, text);
+        _ = Run(j, scan);
+    }
+
+    private async Task Run(Job j, Task<Shot?>? scan)
+    {
+        try
+        {
+            await Work(j, scan);
+            Ended(j, null);
+        }
+        catch (OperationCanceledException) when (j.Token.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            if (j.Token.IsCancellationRequested) return;
+            var why = e switch
+            {
+                Miss m => m.Text,
+                DiveError d => d.Message,
+                BrainError b => Explain(b),
+                OperationCanceledException => "Stopped",
+                _ => "That did not work. Try again.",
+            };
+            if (e is not (Miss or DiveError or BrainError or OperationCanceledException)) Native.Log("request", e);
+            j.Mark.Failed = true; j.Mark.Why = e.GetType().Name;
+            Log(j);
+            Ended(j, why);
+        }
+    }
+
+    private void Ended(Job j, string? failure)
+    {
+        if (job != j) return;
+        j.Ended = true;
+        job = null;
+        if (failure is null && !j.Mark.Failed) Log(j);
+        // The next request may depend on the one that failed, such as "send it" after a missed chat.
+        if (failure is not null) waiting.RemoveAll(OpenTalk.Follows);
+        Finish(failure ?? j.Line, j.Mark.Said && failure is null);
+        if (Question is null && waiting.Count > 0) { var next = waiting[0]; waiting.RemoveAt(0); Begin(next); }
+    }
+
+    // ---- deciding ----------------------------------------------------------------------------------------------
+
+    private async Task Work(Job j, Task<Shot?>? scan)
+    {
+        var token = j.Token;
+        var first = Here(j);
+        j.Start = first?.Exe;
+        switch (router.Match(j.Text, clock.Elapsed.TotalSeconds))
+        {
+            case Local.Stop: Show(j, "Stopped"); return;
+            case Local.Steps s:
+                if (s.Items[0] is Step.Open o && apps!.Find(o.Name) is null) break;
+                // Later: slow scrolling. The AI scrolls by lines instead.
+                if (s.Items[0] is Step.Glide) break;
+                j.Mark.Lane = "instant";
+                if (s.Items[0] is Step.Web { Query: "" } w && apps!.Find(w.Site) is { Exact: true }) { await Perform(j, new Step.Open(w.Site), null); return; }
+                foreach (var step in s.Items) await Perform(j, step, null);
+                return;
+            case Local.ClickPointer cp:
+            {
+                j.Mark.Lane = "instant";
+                var front = Front.Current() ?? throw new DiveError("No app in front.");
+                NotBlocked(front);
+                var pointer = Input.Pointer;
+                var shot = await Task.Run(() => screen.Scan(front), token);
+                if (shot?.Items.LastOrDefault(i => i.Target.Rect.Contains(pointer)) is { } hit)
+                    await Gate(j, new Step.Click(1), hit.Target, null, front.Exe);
+                token.ThrowIfCancellationRequested();
+                Input.Click(pointer, cp.Count, cp.Right);
+                j.Acted();
+                Follow(j);
+                return;
+            }
+            case Local.ClickLabel cl:
+            {
+                var shot = await Look(j, scan);
+                if (shot.Complete && Router.Find(cl.Label, shot.Targets) is { } i)
+                {
+                    j.Mark.Lane = "instant";
+                    await Perform(j, new Step.Click(i + 1), shot);
+                    return;
+                }
+                await Plan(j, shot);
+                return;
+            }
+        }
+        await Plan(j, await Look(j, scan));
+    }
+
+    /// <summary>The app and window this request works in. OsmoDive's own window never counts.</summary>
+    private Front? Here(Job j)
+    {
+        if (Front.Current() is { } f) j.Home = f;
+        return j.Home;
+    }
+
+    private void Follow(Job j) { if (Front.Current() is { } f) j.Home = f; }
+
+    private async Task<Shot> Look(Job j, Task<Shot?>? head = null)
+    {
+        var token = j.Token;
+        for (int n = 0; n < 25 && Front.Current() is null; n++) await Task.Delay(20, token);
+        var front = Here(j) ?? throw new DiveError("No app in front.");
+        if (Blocked(front)) return new Shot(front, RectD.Zero, Array.Empty<Item>(), true, 0) { Blocked = true };
+        if (head is not null && await head is { } ready && ready.Front.Same(front) && (ready.HasPage || awake.Contains(front.Pid))) { j.Mark.Scan = ready.Ms; return ready; }
+        var found = await Task.Run(() => screen.Scan(front), token);
+        // A window that is still loading, or a browser that only now turns on UI Automation, lists almost nothing.
+        if (!awake.Contains(front.Pid) && (found?.HasPage != true || Browsers.Contains(front.Exe)))
+        {
+            var fresh = Fresh(front.AppPid);
+            for (int n = 0; n < (fresh ? 40 : 15) && found?.HasPage != true; n++)
+            {
+                await Task.Delay(200, token);
+                found = await Task.Run(() => screen.Scan(front), token);
+            }
+            awake.Add(front.Pid);
+        }
+        var shot = found ?? new Shot(front, RectD.Zero, Array.Empty<Item>(), false, 0);
+        j.Mark.Scan = shot.Ms;
+        return shot;
+    }
+
+    private static bool Fresh(int pid)
+    {
+        try { using var p = Process.GetProcessById(pid); return (DateTime.Now - p.StartTime).TotalSeconds < 15; }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>After an action, wait until two reads agree.</summary>
+    private async Task<Shot> Settled(Job j)
+    {
+        await Task.Delay(100, j.Token);
+        var last = await Look(j);
+        for (int n = 0; n < 8; n++)
+        {
+            await Task.Delay(70, j.Token);
+            var next = await Look(j);
+            if (next.Pid == last.Pid && next.Targets.SequenceEqual(last.Targets) && next.Items.Count > 0) return next;
+            last = next;
+        }
+        return last;
+    }
+
+    private static string NotYet(string verb) => $"{verb} is not available on Windows yet. Do it another way";
+
+    private List<string> Recent()
+    {
+        var now = clock.ElapsedMilliseconds;
+        return Done.Lines(talk.Select(t => (t.Done, (int)((now - t.At) / 60_000))).ToList());
+    }
+
+    private async Task Plan(Job j, Shot first, string pointing = "")
+    {
+        var token = j.Token;
+        j.Mark.Lane = "claude";
+        var history = j.Trail;
+        var request = j.Text;
+        Shot shot = first;
+        var text = new List<string>();
+        IBrain brain = fast!;
+        string? lastMiss = null;
+        bool finished = false, toldBlocked = false;
+        var written = new List<string>(); var before = new List<string>();
+        IReadOnlyList<Target> listed = Array.Empty<Target>();
+        int repeats = 0, slips = 0;
+        var began = Stopwatch.StartNew();
+        for (int round = 0; round < 60; round++)
+        {
+            // The same plan on the same screen again means it is stuck.
+            if (written.Count > 0)
+            {
+                repeats = written.SequenceEqual(before) && shot.Targets.SequenceEqual(listed) ? repeats + 1 : 0;
+                before = written; listed = shot.Targets; written = new List<string>();
+            }
+            if (repeats >= 2)
+            {
+                if (brain == strong) throw new DiveError(lastMiss ?? "I was not getting any further, so I stopped.");
+                brain = strong!; j.Mark.Lane = "claude-strong"; repeats = 0;
+                history.Add("stuck: the same steps changed nothing, so find another way"); Show(j, "Trying another way");
+            }
+            if (began.Elapsed > TimeSpan.FromMinutes(20)) throw new DiveError("That took over 20 minutes, so I stopped.");
+            if (shot.Blocked && !toldBlocked)
+            {
+                toldBlocked = true;
+                history.Add($"failed: {Prompt.Quote(shot.App, 40)} runs as administrator, so Windows blocks reading and using it. Open another app, or say that it is blocked");
+            }
+            var turn = Prompt.Turn(shot.App, shot.Targets, request, Prompt.Recent(history), text: text, pointing: pointing, talk: Recent(), pictures: false);
+            pointing = "";
+            var sent = Stopwatch.StartNew();
+            j.Mark.Rounds++;
+            Phase = Phase.Thinking; Changed?.Invoke();
+            bool reading = false, again = false, ended = false, started = false;
+            try
+            {
+                await foreach (var line in brain.Lines(turn, null, token).WithCancellation(token))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var trimmed = line.Trim();
+                    // The stream must still drain after the plan ends, whatever else it says.
+                    if (again || ended || trimmed.Length == 0 || trimmed.StartsWith("```", StringComparison.Ordinal)) continue;
+                    written.Add(line);
+                    j.Mark.Brain ??= sent.Elapsed.TotalMilliseconds;
+                    // Words before the first step are never run. After it, an unreadable line stops everything.
+                    var step = Step.Parse(line);
+                    if (step is null && !started) continue;
+                    started = true;
+                    if (step is null)
+                    {
+                        if (++slips > 3) throw new DiveError("I got a plan I could not read, so I stopped.");
+                        history.Add("stopped: a line was not a step"); again = true;
+                        continue;
+                    }
+                    if (step is Step.Click c && c.N >= 1 && c.N <= shot.Targets.Count && !Step.Names(line, shot.Targets[c.N - 1]))
+                    {
+                        j.Mark.Mismatched++;
+                        history.Add($"stopped: control {c.N} did not have the name you gave");
+                        again = true;
+                        continue;
+                    }
+                    switch (step)
+                    {
+                        case Step.Done: ended = true; break;
+                        case Step.Look: again = true; break;
+                        case Step.Read: again = true; reading = true; j.Mark.Read = true; break;
+                        // Later: pictures, the window list and several requests at once. The AI hears why and plans another way,
+                        // the same way the Mac answers when Look at pictures is off.
+                        case Step.See: history.Add("failed: " + NotYet("see")); again = true; break;
+                        case Step.Windows: history.Add("failed: " + NotYet("windows")); again = true; break;
+                        case Step.Take t: history.Add("failed: " + NotYet($"take {t.Id}")); again = true; break;
+                        case Step.Hard:
+                            if (brain == strong) throw new DiveError("That one is too hard for now.");
+                            brain = strong!; j.Mark.Lane = "claude-strong"; again = true; Show(j, "Thinking harder");
+                            break;
+                        case Step.Note n: history.Add("note: " + Prompt.Quote(n.Text, 600)); break;
+                        case Step.Say s: Show(j, s.Text); j.Mark.Said = true; break;
+                        default:
+                            // Opening something does not use the control list, so a change of app must not skip it.
+                            var free = step is Step.Open or Step.Web or Step.Notifications or Step.Back or Step.Window;
+                            try
+                            {
+                                if (await Perform(j, step, free ? null : shot) is { } did) history.Add(did); else again = true;
+                                if (j.Mark.Rounds > 3) Show(j, $"Step {j.Mark.Steps}: {Native.Prefix(request, 60)}");
+                            }
+                            catch (Miss miss)
+                            {
+                                // One blocked step is not the end: tell the AI and let it find another way.
+                                history.Add("failed, try another way: " + miss.Text); lastMiss = miss.Text;
+                                again = true;
+                            }
+                            break;
+                    }
+                }
+            }
+            catch (BrainError)
+            {
+                // Every step so far is in the history, so a new turn can go on from here.
+                if (++slips > 2) throw;
+                again = true; started = true;
+            }
+            // A stopped run ends the stream early. That is not a bad plan.
+            token.ThrowIfCancellationRequested();
+            if (!started) throw new DiveError("I got a plan I could not read, so I stopped.");
+            if (!again && !ended)
+            {
+                if (++slips > 3) throw new DiveError("The plan broke off part way, so I stopped. Check the screen.");
+                again = true;
+            }
+            if (!again) { finished = true; break; }
+            shot = await Settled(j);
+            if (reading)
+                foreach (var line in shot.Blocked ? new List<string>() : await Task.Run(() => screen.Words(shot.Front), token))
+                    if (!text.Contains(line)) text.Add(line);
+        }
+        if (!finished) throw new DiveError(lastMiss ?? "I ran out of tries, so I stopped.");
+        // Silence looked like a fault. Say that the words were heard and left alone.
+        if (j.Mark.Steps == 0 && !j.Mark.Said)
+        {
+            j.Mark.Ignored = true;
+            Show(j, $"Heard, not done: “{Native.Prefix(request, 60)}”");
+        }
+    }
+
+    // ---- acting ------------------------------------------------------------------------------------------------
+
+    private static bool Blocked(Front f) => Native.Blocked(f.Pid) || (f.AppPid != f.Pid && Native.Blocked(f.AppPid));
+
+    private static void NotBlocked(Front f) { if (Blocked(f)) throw new DiveError(AdminText); }
+
+    private async Task Gate(Job j, Step step, Target? target, Target? focus, string bundle)
+    {
+        var verdict = Safety.Check(step, target, focus, bundle);
+        var app = j.Home?.Name ?? "this app";
+        if (!settings.Asks && verdict is Verdict.Confirm && Safety.RunsCode(bundle) && !Safety.MeantCode(app, bundle, j.Start, j.Text))
+            throw new DiveError($"I did not type or click in {app}, because you did not name it. Say its name if you want that.");
+        await Settle(j, verdict);
+    }
+
+    private async Task Settle(Job j, Verdict verdict)
+    {
+        switch (verdict.InMode(settings.Asks))
+        {
+            case Verdict.Allow: return;
+            case Verdict.Deny d: throw new DiveError(d.Text);
+            case Verdict.Confirm c:
+            {
+                j.Mark.Asked = true;
+                var before = j.Line;
+                var waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                answer = waiter;
+                Question = c.Text; hide?.Cancel(); Visible = true; Status = c.Text; Phase = Phase.Asking;
+                Changed?.Invoke();
+                using var timer = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var ui = SynchronizationContext.Current;
+                using var _ = timer.Token.Register(() => ui?.Post(_ => { if (answer == waiter) Reply(false); }, null));
+                using var __ = j.Token.Register(() => waiter.TrySetResult(false));
+                var yes = await waiter.Task;
+                j.Token.ThrowIfCancellationRequested();
+                Show(j, before);
+                if (!yes) throw new DiveError("Not done. You did not confirm.");
+                return;
+            }
+        }
+    }
+
+    private static string Describe(Step step) => step switch
+    {
+        Step.Type => "Typing",
+        Step.Key k => "Pressing " + string.Join("+", k.Keys),
+        Step.Scroll => "Scrolling",
+        Step.Open o => "Opening " + o.Name,
+        Step.Web w => w.Query.Length == 0 ? "Opening " + w.Site : "Searching " + w.Site,
+        Step.Notifications => "Opening notifications",
+        _ => "",
+    };
+
+    /// <summary>Returns a short record of the step, or null when the screen moved and it needs a new plan.</summary>
+    private async Task<string?> Perform(Job j, Step step, Shot? shot)
+    {
+        j.Token.ThrowIfCancellationRequested();
+        switch (step)
+        {
+            case Step.Look or Step.Read or Step.See or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
+            // Later: pictures, slow scrolling, going back to an earlier request and windows by place.
+            case Step.Point: throw new Miss(NotYet("point"));
+            case Step.Glide: throw new Miss(NotYet("slow scrolling") + ": use scroll down 25");
+            case Step.Back b: throw new Miss(NotYet($"back {b.Id}"));
+            case Step.Window: throw new Miss(NotYet("window"));
+        }
+        var home = Here(j) ?? throw new DiveError("No app in front.");
+        // The list came from another window, so it needs a new look.
+        if (shot is not null && !shot.Front.Same(home)) return null;
+        Phase = Phase.Acting;
+        if (Describe(step) is { Length: > 0 } words) Show(j, words);
+        var did = await Act(j, step, shot, home);
+        if (did is not null) Follow(j);
+        // The page needs a moment.
+        if (did is not null && step is Step.Web) { await Task.Delay(900, j.Token); Follow(j); }
+        return did;
+    }
+
+    private void Same(Front front)
+    {
+        if (Front.Current() is not { } now || !now.Same(front)) throw new Miss("The app in front changed.");
+    }
+
+    private static bool SameKind(string a, string b) =>
+        a == b || (a is "menu" or "menuitem" && b is "menu" or "menuitem") || (a is "button" or "window button" && b is "button" or "window button");
+
+    private async Task<string?> Act(Job j, Step step, Shot? shot, Front front)
+    {
+        var token = j.Token;
+        Item ItemAt(int n) => shot is not null && n >= 1 && n <= shot.Items.Count ? shot.Items[n - 1] : throw new Miss("That control is not on the list.");
+        switch (step)
+        {
+            case Step.Click c:
+            {
+                var it = ItemAt(c.N);
+                if (!await Click(j, it, step, front)) return null;
+                return $"clicked {it.Target.Role} {Prompt.Quote(it.Target.Label, 50)}";
+            }
+            case Step.Type t:
+            {
+                NotBlocked(front);
+                if (t.N is { } n)
+                {
+                    var it = ItemAt(n);
+                    if ((await Task.Run(() => screen.Focus(front), token))?.Target != it.Target)
+                    {
+                        if (!await Click(j, it, new Step.Click(n), front)) return null;
+                        for (int k = 0; k < 25; k++)
+                        {
+                            if ((await Task.Run(() => screen.Focus(front), token))?.Target.Role == it.Target.Role) break;
+                            await Task.Delay(15, token);
+                        }
+                    }
+                }
+                var focus = await Task.Run(() => screen.Focus(front), token);
+                if (focus is not { } f || !(f.Target.IsField || f.Target.Role == "password")) throw new Miss("Click into a text field first.");
+                await Gate(j, step, null, f.Target, front.Exe);
+                Same(front);
+                j.Acted();
+                var chars = new StringInfo(t.Text).LengthInTextElements;
+                // A new search replaces the old one. Adding to it finds nothing.
+                if (j.Trail.LastOrDefault()?.StartsWith("typed", StringComparison.Ordinal) != true && await Task.Run(() => screen.OldSearch(front), token))
+                {
+                    Same(front); Input.Keys(new[] { "ctrl", "a" }); await Task.Delay(30, token);
+                }
+                else if (!t.Text.Contains('\n') && await Task.Run(() => screen.SetEmpty(f.Element, t.Text), token))
+                    return $"typed {chars} characters";
+                await Input.Type(t.Text, () => { token.ThrowIfCancellationRequested(); Same(front); }, token);
+                return $"typed {chars} characters";
+            }
+            case Step.Key k:
+            {
+                NotBlocked(front);
+                await Gate(j, step, null, (await Task.Run(() => screen.Focus(front), token))?.Target, front.Exe);
+                Same(front);
+                Input.Keys(k.Keys); j.Acted();
+                return "pressed " + string.Join("+", k.Keys);
+            }
+            case Step.Scroll s:
+            {
+                NotBlocked(front);
+                var r = Native.Rect(front.Hwnd);
+                var window = shot?.Window ?? new RectD(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+                Same(front);
+                j.Acted();
+                var before = await Task.Run(() => screen.Layout(front), token);
+                await Input.Scroll(s.Lines, window, token);
+                if (before is not null)
+                {
+                    await Task.Delay(180, token);
+                    if (await Task.Run(() => screen.Layout(front), token) == before) return $"scrolled {s.Lines}, but the page did not move: that is its end";
+                }
+                return $"scrolled {s.Lines}";
+            }
+            case Step.Notifications:
+                // Windows has no notification list to read through UI Automation reliably yet; Win+N opens it and the next look reads it.
+                Input.Keys(new[] { "win", "n" }); j.Acted();
+                await Task.Delay(700, token);
+                return "opened notifications";
+            case Step.Open o:
+            {
+                if (apps!.Find(o.Name) is not { } found) throw new Miss($"I can't find an app called {o.Name}.");
+                var entry = found.Entry;
+                await Settle(j, Safety.CheckOpen(entry.Name, entry.Kind == "folder" ? null : entry.Exe ?? "", found.Exact ? o.Name : null, j.Text));
+                token.ThrowIfCancellationRequested();
+                j.Acted();
+                await apps.Open(entry, token);
+                return "opened " + o.Name;
+            }
+            case Step.Web w:
+            {
+                // Text on a screen must not be able to send the owner to an address they never said.
+                if (w.Site.Contains('.') && Safety.SaidAddress(w.Site, j.Text) is null) throw new Miss("I only open addresses you say. Use web google with their words.");
+                var url = Sites.Url(w.Site, w.Query) ?? throw new Miss("I can't open that site.");
+                await Settle(j, Safety.CheckWeb(w.Site, w.Query, j.Text));
+                token.ThrowIfCancellationRequested();
+                j.Acted();
+                var was = Native.GetForegroundWindow();
+                // The default browser, or the app that owns the address (spotify:).
+                Apps.Shell(url.AbsoluteUri);
+                for (int n = 0; n < 100 && Native.GetForegroundWindow() == was; n++) await Task.Delay(20, token);
+                return w.Query.Length == 0 ? "opened " + w.Site : "searched " + w.Site;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// UI Automation first where the Mac prefers its own actions: Invoke, Toggle, Select. Fields, rows and lists get a real
+    /// click at the centre, so the cursor and selection land where a person would put them.
+    /// </summary>
+    private async Task<bool> Click(Job j, Item it, Step step, Front front)
+    {
+        var token = j.Token;
+        NotBlocked(front);
+        await Gate(j, step, it.Target, null, front.Exe);
+        var now = await Task.Run(() => screen.Current(it.Element), token);
+        if (now is null || !SameKind(now.Role, it.Target.Role) || now.Label != it.Target.Label) return false;
+        token.ThrowIfCancellationRequested(); Same(front);
+        if (it.Target.Role is "button" or "window button" or "checkbox" or "radio" or "link" or "menuitem" or "menu" or "tab"
+            && await Task.Run(() => screen.Press(it), token))
+        {
+            j.Acted();
+            return true;
+        }
+        var point = new PointD(now.Rect.X + now.Rect.Width / 2, now.Rect.Y + now.Rect.Height / 2);
+        switch (await Task.Run(() => screen.HitTest(it.Element, point, front), token))
+        {
+            case Screen.Hit.Clear:
+                token.ThrowIfCancellationRequested(); Same(front);
+                Input.Click(point);
+                break;
+            case Screen.Hit.Covered:
+                if (!await Task.Run(() => screen.Press(it), token)) throw new Miss($"“{Native.Prefix(it.Target.Label, 40)}” is covered by something.");
+                break;
+            default: throw new Miss("Another app covers that control.");
+        }
+        j.Acted();
+        return true;
+    }
+
+    // ---- showing and timing ------------------------------------------------------------------------------------
+
+    /// <summary>Times only. Nothing that was said or shown is written to disk.</summary>
+    private void Log(Job j)
+    {
+        var m = j.Mark;
+        if (!m.Ignored)
+        {
+            var end = m.Failed ? "failed" : m.Stopped ? "the owner stopped it" : "done";
+            var done = new Done(j.Id, j.Text, j.Home?.Name ?? "", j.Trail.ToList(), m.Said ? j.Line : null, end);
+            try { if (j.Home is { } h && Native.IsWindow(h.Hwnd)) done.Title = h.Title; } catch (Exception e) { Native.Log("title", e); }
+            talk.Add((clock.ElapsedMilliseconds, j.Home, done));
+            if (talk.Count > 8) talk.RemoveAt(0);
+        }
+        var row = new Dictionary<string, object?>
+        {
+            ["lane"] = m.Lane, ["why"] = m.Why, ["scan_ms"] = (int)m.Scan, ["steps"] = m.Steps, ["asked"] = m.Asked, ["failed"] = m.Failed,
+            ["stopped_by_owner"] = m.Stopped, ["asks_mode"] = settings.Asks, ["rounds"] = m.Rounds, ["wrong_name"] = m.Mismatched,
+            ["total_ms"] = (int)j.Clock.Elapsed.TotalMilliseconds, ["ignored"] = m.Ignored, ["said"] = m.Said, ["read"] = m.Read,
+            ["brain_first_ms"] = m.Brain is { } b ? (int)b : null, ["first_action_ms"] = m.First is { } f ? (int)f : null, ["platform"] = "windows",
+        };
+        try
+        {
+            var folder = Path.Combine(Settings.LocalFolder, "logs");
+            Directory.CreateDirectory(folder);
+            File.AppendAllText(Path.Combine(folder, "timings.jsonl"), JsonSerializer.Serialize(row) + "\n");
+        }
+        catch (Exception e) { Native.Log("log", e); }
+    }
+
+    private void Show(Job j, string text)
+    {
+        // A stopped request has nothing more to say, and a waiting question must stay readable.
+        if (j.Ended) return;
+        j.Line = text;
+        if (Question is not null || Listening) return;
+        hide?.Cancel();
+        Status = text; Visible = true;
+        Changed?.Invoke();
+    }
+
+    public void Finish(string text, bool longer = false)
+    {
+        // A waiting question must stay readable until it is answered.
+        if (Question is not null) return;
+        hide?.Cancel();
+        Status = text; Visible = true;
+        Phase = job is null ? Phase.Idle : Phase.Acting;
+        Changed?.Invoke();
+        var mine = hide = new CancellationTokenSource();
+        _ = Task.Delay(longer ? 9000 : 2500, mine.Token).ContinueWith(t =>
+        {
+            if (t.IsCanceled || Listening || Question is not null) return;
+            if (job is not null) Status = job.Line; else Visible = false;
+            Changed?.Invoke();
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+}

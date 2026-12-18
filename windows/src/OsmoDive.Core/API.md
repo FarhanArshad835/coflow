@@ -81,7 +81,7 @@ static bool    Safety.RunsCode(string bundle);
 static bool    Safety.IsPasswordApp(string nameOrExe);   // 1Password, Bitwarden, KeePass(XC), Dashlane, Credential Manager
 ```
 `bundle` is the process executable name (`WindowsTerminal.exe`, `Code.exe`, `powershell.exe`). Empty string means unknown and is treated as a code app (asks). `target` is the control a click or type step points at; `focus` is the control that has the keyboard. Run `verdict.InMode(asks)` for the "never ask" setting; it never unlocks `Deny`.
-`win+r`, `win+x`, `ctrl+alt+delete` and `ctrl+shift+escape` always return `Confirm`. `alt+f4` is `Confirm` everywhere.
+`win+r` and `win+x` always return `Deny` (they reach a shell; `open` starts apps instead). `ctrl+alt+delete` and `ctrl+shift+escape` always return `Confirm`. `alt+f4` is `Confirm` everywhere.
 
 ## Prompt
 
@@ -152,7 +152,7 @@ Use `ModelChoice.KeyName` as the `server` argument.
 - Prompt: Windows text ("Windows PC", ctrl, Start menu and `win+s`, File Explorer, title bar menus, Settings, `alt+f4` to close, `ctrl+w` for a tab) and a `Platform` switch. All step verbs, safety, picture and note rules are unchanged in meaning. A new bullet teaches Windows habits.
 - Keys: Mac virtual key codes are gone; `Keys.Names` is a name set (adds `f1`..`f12`, `\` and backtick). Modifiers are `ctrl alt shift win`; `cmd` and `option` are aliases. A lone `win` is not a valid key step; use `win+s` or `win+n`.
 - Router fixed phrases use ctrl (`redo` is `ctrl+y`).
-- Safety: `bundle` is an executable name. New code-app, guarded-app and password-app lists; PowerShell and cmd danger patterns added; `win+r`, `win+x`, `ctrl+alt+delete`, `ctrl+shift+escape` always ask; safe combos use ctrl (`alt+tab` replaces `cmd+tab`, `ctrl+y` added). `MeantCode` also accepts "powershell" and "cmd".
+- Safety: `bundle` is an executable name. New code-app, guarded-app and password-app lists; PowerShell and cmd danger patterns added; `win+r` and `win+x` are refused, `ctrl+alt+delete` and `ctrl+shift+escape` always ask; shell text check strips cmd carets and covers PowerShell aliases, encoded commands and download cradles; safe combos use ctrl (`alt+tab` replaces `cmd+tab`, `ctrl+y` added). `MeantCode` also accepts "powershell" and "cmd".
 - `ClaudeSession`: claude.exe lookup is a pure function (`Candidates`, `Locate`). Process via `System.Diagnostics.Process`, UTF-8, async line reading. No `F_SETNOSIGPIPE`; a broken pipe throws and becomes "Claude stopped. Try again." PATH gets the claude folder prepended instead of replaced. Cancelling the token of the running turn stops the caller waiting; the process finishes that turn in the background (the Mac has no per-turn cancel either).
 - `ServerSession`: `HttpClient` with a "no redirects" handler. Idle and total timeouts are the same numbers (45/90 s remote, 90/180 s local) but are enforced per read and per request. `Models()` takes an optional handler for tests.
 - `ModelChoice.Brains` throws for ChatGPT (no `CodexSession`). `KeyName` omits the port only when it is the scheme default (`Uri` cannot tell an explicit `:443` from none).
