@@ -47,7 +47,13 @@ struct ModelPicker: View {
                 Text("Local model (beta)").tag(ModelChoice.Kind.local)
                 Text("API key (beta)").tag(ModelChoice.Kind.api)
             } label: { Text("AI model").font(.headline) }
-            if draft.kind == .chatgpt { TextField("Model (empty: Codex default)", text: $draft.model) }
+            if draft.kind == .chatgpt {
+                HStack {
+                    TextField("Model (empty: Codex default)", text: $draft.model)
+                    models
+                }
+                TextField("Stronger model for hard requests (optional)", text: $draft.strong)
+            }
             if serves {
                 HStack {
                     TextField("Server address", text: $draft.address)
@@ -55,10 +61,7 @@ struct ModelPicker: View {
                 }
                 HStack {
                     TextField("Model", text: $draft.model)
-                    Menu("Models") {
-                        if found.isEmpty { Button("Load list") { load() } }
-                        ForEach(found, id: \.self) { m in Button(m) { draft.model = m } }
-                    }.fixedSize()
+                    models
                 }
                 TextField("Stronger model for hard requests (optional)", text: $draft.strong)
                 if draft.kind == .api { SecureField("API key (empty: keep the saved one)", text: $key) }
@@ -76,6 +79,19 @@ struct ModelPicker: View {
         }
     }
 
+    /// The models the chosen plan or server offers. Pick one for normal requests, or set it as the stronger one.
+    private var models: some View {
+        Menu("Models") {
+            if found.isEmpty { Button("Load list") { load() } }
+            ForEach(found, id: \.self) { m in
+                Menu(m) {
+                    Button("Use for requests") { draft.model = m }
+                    Button("Use for hard requests") { draft.strong = m }
+                }
+            }
+        }.fixedSize()
+    }
+
     /// A typed key is saved for the typed server only.
     private func keep() throws {
         guard draft.kind == .api, !key.isEmpty else { return }
@@ -85,6 +101,14 @@ struct ModelPicker: View {
     }
 
     private func load() {
+        if draft.kind == .chatgpt {
+            message = "Loading models"
+            Task {
+                do { found = try await CodexSession.models(); message = found.isEmpty ? "No models found." : "\(found.count) models on your ChatGPT plan. Open the menu again." }
+                catch { message = error.localizedDescription }
+            }
+            return
+        }
         do {
             try keep()
             let server = try draft.server(), key = draft.kind == .api ? KeyStore.read(draft.keyName) : nil

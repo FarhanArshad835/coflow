@@ -14,7 +14,7 @@ public struct ModelChoice: Codable, Equatable, Sendable {
     }
 
     /// Plans started while the owner is still talking. Each one costs usage, or slows a local model down.
-    public var earlyPlans: Int { switch kind { case .claude: 3; case .chatgpt, .api: 1; case .local: 0 } }
+    public var earlyPlans: Int { switch kind { case .claude, .chatgpt: 3; case .api: 1; case .local: 0 } }
 
     public static let presets: [(name: String, kind: Kind, address: String)] = [
         ("Ollama", .local, "http://localhost:11434/v1"), ("LM Studio", .local, "http://localhost:1234/v1"),
@@ -45,8 +45,9 @@ public struct ModelChoice: Codable, Equatable, Sendable {
                     ClaudeSession(model: "claude-sonnet-5-5", quick: true, folder: folder, apps: apps),
                     ClaudeSession(model: "claude-opus-5-5", quick: false, folder: folder, apps: apps))
         case .chatgpt:
-            let quick = CodexSession(model: model, effort: "low", folder: folder, apps: apps)
-            return (quick, quick, CodexSession(model: strong.isEmpty ? model : strong, effort: "medium", folder: folder, apps: apps))
+            // At low effort GPT models skipped asked-for steps in live tests. Medium matched Claude at 2 to 6 s a round.
+            let quick = CodexSession(model: model, effort: "medium", folder: folder, apps: apps)
+            return (quick, quick, CodexSession(model: strong.isEmpty ? model : strong, effort: "high", folder: folder, apps: apps))
         case .local, .api:
             let url = try server()
             if model.trimmingCharacters(in: .whitespaces).isEmpty { throw BrainError("Choose a model first.") }

@@ -26,8 +26,19 @@ public final class CodexSession: Brain, @unchecked Sendable {
 
     public init(model: String, effort: String, folder: URL, apps: [String] = [], executable: String? = CodexSession.executable()) {
         self.model = model.trimmingCharacters(in: .whitespacesAndNewlines); self.effort = effort; self.folder = folder; path = executable
-        system = Prompt.instructions(apps: apps)
+        system = Prompt.instructions(apps: apps) + Self.note
     }
+
+    /// Newer GPT models read the rules more literally than Claude. These lines keep them on the same steps.
+    static let note = """
+
+    More rules:
+    - When the turn already lists the windows, use that list. Write windows only when no list is given.
+    - Keys go to the front window. To act on another window, write window N first, then its steps.
+    - see is the only step that gives you a picture. look never does.
+    - Write each step on its own line.
+    - You always can act on the screen through these steps. Never say you cannot access an app or control: pick the step that finds it.
+    """
 
     public static func executable() -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -96,7 +107,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
     private func watch(_ t: Turn) {
         queue.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.turns.values.contains(where: { $0 === t }) || self.waiting.contains(where: { $0.2 === t }) else { return }
-            if t.last.duration(to: .now) < .seconds(self.effort == "low" ? 25 : 60) { return self.watch(t) }
+            if t.last.duration(to: .now) < .seconds(self.effort == "high" ? 60 : 25) { return self.watch(t) }
             self.drop(t, BrainError("ChatGPT took too long, so I stopped. Try again."))
         }
     }
@@ -113,7 +124,11 @@ public final class CodexSession: Brain, @unchecked Sendable {
         guard listed["shell_tool"] != nil else { throw BrainError("This version of Codex is not supported. Update Codex and try again.") }
         let disable = listed.keys.sorted().flatMap { ["--disable", $0] }
         let after = Self.features(path, disable)
-        guard after["shell_tool"] == false, !after.contains(where: { $0.value && Self.tools.contains($0.key) }) else {
+        // Codex 0.179 lists unified_exec as on even after --disable, yet with shell_tool off a live check found no shell.
+        // Only that checked version gets the exception. Any other version must report every tool off.
+        let checked = (Self.run(path, ["--version"]) ?? "").hasPrefix("codex-cli 0.179.")
+        let on = after.filter { $0.value && Self.tools.contains($0.key) && !(checked && $0.key == "unified_exec") }
+        guard after["shell_tool"] == false, on.isEmpty else {
             throw BrainError("I could not switch off the tools in Codex, so I did not start it.")
         }
         guard let list = Self.run(path, disable + ["mcp", "list", "--json"]),
@@ -199,7 +214,10 @@ public final class CodexSession: Brain, @unchecked Sendable {
             t.last = .now
             switch method {
             case "item/started":
-                if !Self.textOnly.contains((p["item"] as? [String: Any])?["type"] as? String ?? "") { drop(t, BrainError("ChatGPT tried to use a tool, so I stopped.")) }
+                let kind = (p["item"] as? [String: Any])?["type"] as? String ?? ""
+                if !Self.textOnly.contains(kind) { drop(t, BrainError("ChatGPT tried to use a tool, so I stopped.")) }
+                // A new message is a new line, so "see" and "see" never become "seesee".
+                else if kind == "agentMessage" { for line in t.lines.end() { t.said = true; t.reply.yield(line) } }
             case "item/agentMessage/delta":
                 for line in t.lines.add(p["delta"] as? String ?? "") { t.said = true; t.reply.yield(line) }
             case "error":
@@ -236,6 +254,62 @@ public final class CodexSession: Brain, @unchecked Sendable {
             found[String(name)] = words.last != "false"
         }
         return found
+    }
+
+    /// The models this ChatGPT plan can use, as Codex lists them. Default first. Uses none of the plan.
+    public static func models(executable: String? = CodexSession.executable()) async throws -> [String] {
+        guard let path = executable else { throw BrainError("Codex is not installed. Install it and sign in with ChatGPT.") }
+        return try await Task.detached { try listModels(path) }.value
+    }
+
+    private static func listModels(_ path: String) throws -> [String] {
+        let p = Process(), stdin = Pipe(), stdout = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = ["app-server", "-c", "model_provider=\"openai\""]
+        p.environment = environment(path)
+        p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        p.standardInput = stdin; p.standardOutput = stdout; p.standardError = FileHandle.nullDevice
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try p.run()
+        defer { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 15) { if p.isRunning { p.terminate() } }
+        let input = stdin.fileHandleForWriting, output = stdout.fileHandleForReading
+        var buffer = Data()
+        func send(_ m: [String: Any]) throws {
+            var data = try JSONSerialization.data(withJSONObject: m); data.append(10)
+            try input.write(contentsOf: data)
+        }
+        func reply(_ id: Int) throws -> [String: Any] {
+            while true {
+                if let end = buffer.firstIndex(of: 10) {
+                    let line = Data(buffer[buffer.startIndex..<end]); buffer = Data(buffer[buffer.index(after: end)...])
+                    guard let m = try? JSONSerialization.jsonObject(with: line) as? [String: Any], m["id"] as? Int == id else { continue }
+                    if let e = m["error"] as? [String: Any] { throw BrainError("ChatGPT: \((e["message"] as? String ?? "request failed").prefix(160))") }
+                    return m["result"] as? [String: Any] ?? [:]
+                }
+                let more = output.availableData
+                guard !more.isEmpty else { throw BrainError("Codex stopped before it listed the models. Update Codex and try again.") }
+                buffer.append(more)
+            }
+        }
+        try send(["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "osmodive", "title": "OsmoDive", "version": "0.4.0"], "capabilities": ["experimentalApi": true]]])
+        _ = try reply(1)
+        try send(["method": "initialized", "params": [String: Any]()])
+        try send(["id": 2, "method": "account/read", "params": ["refreshToken": false]])
+        guard (try reply(2)["account"] as? [String: Any])?["type"] as? String == "chatgpt" else {
+            throw BrainError("Codex is not signed in with ChatGPT. Run codex login in Terminal.")
+        }
+        var found: [(String, Bool)] = [], cursor: String?, id = 2
+        repeat {
+            id += 1
+            try send(["id": id, "method": "model/list", "params": cursor.map { ["cursor": $0] } ?? [String: Any]()])
+            let page = try reply(id)
+            for m in page["data"] as? [[String: Any]] ?? [] where m["hidden"] as? Bool != true {
+                if let name = m["model"] as? String ?? m["id"] as? String { found.append((name, m["isDefault"] as? Bool == true)) }
+            }
+            cursor = page["nextCursor"] as? String
+        } while cursor != nil && id < 12
+        return found.filter(\.1).map(\.0) + found.filter { !$0.1 }.map(\.0)
     }
 
     /// Runs a short Codex command and returns what it printed, or nil when it failed.
