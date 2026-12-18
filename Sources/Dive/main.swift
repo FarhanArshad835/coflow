@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import Combine
+import Speech
 import DiveCore
 import SwiftUI
 
@@ -32,6 +33,15 @@ struct Home: View {
     @ObservedObject var engine: Engine
     @State private var trusted = AXIsProcessTrusted()
     @State private var sees = Look.allowed
+    @State private var hears = Home.hearing()
+    private let newEnough: Bool = { if #available(macOS 14, *) { true } else { false } }()
+    /// Microphone and Speech Recognition. Nil when both are allowed or not asked yet.
+    static func hearing() -> (note: String, pane: String)? {
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio), speech = SFSpeechRecognizer.authorizationStatus()
+        if mic == .denied || mic == .restricted { return ("The microphone is off for OsmoDive.", "Privacy_Microphone") }
+        if speech == .denied || speech == .restricted { return ("Speech Recognition is off for OsmoDive.", "Privacy_SpeechRecognition") }
+        return nil
+    }
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     private let tips = [("Open", "“open Notes”, “go to youtube”"), ("Search", "“search Wikipedia for Saturn”"), ("Click", "“click Save”"), ("Move", "“scroll down”, “next tab”"), ("Together", "Keep talking: up to three requests run at once")]
     var body: some View {
@@ -40,22 +50,28 @@ struct Home: View {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 ForEach(tips, id: \.0) { tip in GridRow { Text(tip.0).foregroundStyle(.secondary); Text(tip.1) } }
             }
+            if let hears {
+                HStack {
+                    Text(hears.note).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(hears.pane)")!) }
+                }
+            }
             Toggle(isOn: Binding(get: { engine.handsFree }, set: { engine.setHandsFree($0) })) {
-                VStack(alignment: .leading, spacing: 2) { Text("Hands-free").font(.headline); Text("Just talk. Double-tap right Option to switch. Say “stop listening” to end.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
-            }.toggleStyle(.switch)
+                VStack(alignment: .leading, spacing: 2) { Text("Hands-free").font(.headline); Text(Parakeet.installed ? "Just talk. Double-tap right Option to switch. Say “stop listening” to end." : "Needs the speech model first: run Support/setup-speech in the OsmoDive folder, then reopen OsmoDive.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
+            }.toggleStyle(.switch).disabled(!Parakeet.installed && !engine.handsFree)
             Toggle(isOn: $engine.nameOnly) {
                 VStack(alignment: .leading, spacing: 2) { Text("Only listen after “OsmoDive”").font(.headline); Text("Hands-free ignores all talk that does not start with its name. “Stop” always works.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch)
             HStack {
                 Toggle(isOn: Binding(get: { engine.eyes }, set: { engine.setEyes($0) })) {
-                    VStack(alignment: .leading, spacing: 2) { Text("Eye tracking").font(.headline); Text("Say “open this” and look at it. Uses the camera while OsmoDive listens. Camera pictures stay on this Mac.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) { Text("Eye tracking (experimental)").font(.headline); Text("Say “open this” and look at it. Uses the camera while OsmoDive listens. Camera pictures stay on this Mac.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
                 }.toggleStyle(.switch)
                 if engine.eyes { Button("Set up again") { engine.calibrate() } }
             }
             if engine.eyes { Toggle("Show a ring where I look", isOn: $engine.showEyes) }
             Toggle(isOn: Binding(get: { engine.pictures }, set: { engine.setPictures($0) })) {
-                VStack(alignment: .leading, spacing: 2) { Text("Look at pictures").font(.headline); Text("Only when a request needs it, your AI gets one picture of the window or screen.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
-            }.toggleStyle(.switch)
+                VStack(alignment: .leading, spacing: 2) { Text("Look at pictures").font(.headline); Text(newEnough ? "Only when a request needs it, your AI gets one picture of the window or screen." : "Needs macOS 14 or later.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
+            }.toggleStyle(.switch).disabled(!newEnough && !engine.pictures)
             if engine.pictures, !sees {
                 HStack {
                     Text("Allow OsmoDive in System Settings, then reopen it.").foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
@@ -77,7 +93,7 @@ struct Home: View {
             }
         }
         .padding(24).frame(width: 400)
-        .onReceive(tick) { _ in trusted = AXIsProcessTrusted(); if engine.pictures { sees = Look.allowed } }
+        .onReceive(tick) { _ in trusted = AXIsProcessTrusted(); hears = Home.hearing(); if engine.pictures { sees = Look.allowed } }
     }
 }
 
@@ -271,11 +287,14 @@ struct Home: View {
     }
 
     static func run(_ engine: Engine) async {
-        for _ in 0..<600 where !AXIsProcessTrusted() { try? await sleepMS(500) }
+        // Drawing the window needs no Accessibility, so it does not wait for it.
+        if !CommandLine.arguments.contains("--bench-window") { for _ in 0..<600 where !AXIsProcessTrusted() { try? await sleepMS(500) } }
         if CommandLine.arguments.contains("--bench-window") {
             // Draws the window to a file without showing it.
             let v = NSHostingView(rootView: Home(engine: engine).background(Color(nsColor: .windowBackgroundColor)))
             v.frame.size = v.fittingSize; v.layoutSubtreeIfNeeded()
+            // Give the AI check a moment, so the picture shows what it found.
+            try? await sleepMS(3000); v.frame.size = v.fittingSize; v.layoutSubtreeIfNeeded()
             if let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: r); try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/osmodive-window.png")) }
             return save([["mode": "window"]])
         }

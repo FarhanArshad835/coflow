@@ -15,7 +15,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
     private static let tools: Set<String> = ["shell_tool", "unified_exec", "apps", "plugins", "browser_use", "browser_use_external", "computer_use", "in_app_browser",
                               "image_generation", "view_image", "multi_agent", "multi_agent_v2", "memories", "hooks", "goals", "tool_suggest",
                               "web_search_request", "web_search_cached", "standalone_web_search"]
-    private let model: String, effort: String, system: String, folder: URL, path: String?
+    private let model: String, effort: String, system: String, folder: URL, chosen: String?
     private let queue = DispatchQueue(label: "dive.codex")
     private var process: Process?, input: FileHandle?
     private var buffer = Data()
@@ -24,8 +24,9 @@ public final class CodexSession: Brain, @unchecked Sendable {
     private var turns: [String: Turn] = [:]
     private var waiting: [(String, Glimpse?, Turn)] = []
 
-    public init(model: String, effort: String, folder: URL, apps: [String] = [], executable: String? = CodexSession.executable()) {
-        self.model = model.trimmingCharacters(in: .whitespacesAndNewlines); self.effort = effort; self.folder = folder; path = executable
+    /// Without a given executable, Codex is looked for at each start, so installing it while OsmoDive runs works.
+    public init(model: String, effort: String, folder: URL, apps: [String] = [], executable: String? = nil) {
+        self.model = model.trimmingCharacters(in: .whitespacesAndNewlines); self.effort = effort; self.folder = folder; chosen = executable
         system = Prompt.instructions(apps: apps) + Self.note
     }
 
@@ -116,7 +117,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
 
     private func start() throws {
         if process?.isRunning == true { return }
-        guard let path else { throw BrainError("Codex is not installed. Install it and sign in with ChatGPT, or choose another AI model.") }
+        guard let path = chosen ?? Self.executable() else { throw BrainError("Codex is not installed. Install it and sign in with ChatGPT, or choose another AI model.") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // Every feature Codex lists goes off, so a tool added in a later version is off as well.
         // Then Codex is asked again, and it only starts when the known tools really are off.
@@ -129,7 +130,8 @@ public final class CodexSession: Brain, @unchecked Sendable {
         let checked = (Self.run(path, ["--version"]) ?? "").hasPrefix("codex-cli 0.179.")
         let on = after.filter { $0.value && Self.tools.contains($0.key) && !(checked && $0.key == "unified_exec") }
         guard after["shell_tool"] == false, on.isEmpty else {
-            throw BrainError("I could not switch off the tools in Codex, so I did not start it.")
+            let version = (Self.run(path, ["--version"]) ?? "this Codex").trimmingCharacters(in: .whitespacesAndNewlines)
+            throw BrainError("I could not switch off the tools in \(version) (\((on.keys.sorted() + (after["shell_tool"] == false ? [] : ["shell_tool"])).joined(separator: ", "))), so I did not start it. OsmoDive is checked with Codex 0.179.")
         }
         guard let list = Self.run(path, disable + ["mcp", "list", "--json"]),
               let servers = try? JSONSerialization.jsonObject(with: Data(list.utf8)) as? [[String: Any]] else { throw BrainError("I could not read the MCP servers in Codex, so I did not start it.") }
