@@ -11,7 +11,7 @@ Control your Mac by talking. Hold **right Option**, say what you want, let go. O
 > **Early version.** It clicks and types for you, and it can make mistakes. Text on a web page could also try to mislead the AI. Keep "Ask before risky steps" on until you trust it, and do not leave it alone with anything important.
 
 ## What you need
-- macOS 14 or later
+- macOS 13 or later (Intel or Apple silicon). "Look at pictures" needs macOS 14 or later.
 - Xcode with Swift 6.2 or later
 - One AI from the table below
 - For hands-free and the best speech recognition: Apple silicon, [uv](https://docs.astral.sh/uv/) and about 2.5 GB of disk space
@@ -52,7 +52,7 @@ Pick it in the OsmoDive window under "AI model".
 - **Point:** say "this" or "here" with the pointer on something, or look at it with eye tracking on.
 - **Eye tracking:** press "Set up again" and follow the dots for about 40 seconds. It then learns from where you click. "Show a ring where I look" shows its guess.
 - **Windows by place:** "close the app above Claude", "go to the window on the left". It works from the places of your open windows and needs no picture.
-- **Look at pictures:** off at first. Switch it on for images, charts, drawings and buttons without a name. The AI gets one picture of the app in use, inside the area of its window, or of the whole screen. The AI chooses which, and is told to ask only when a request needs it. A request can use up to eight. Names stay the default, because they are faster and more exact.
+- **Look at pictures:** off at first. Needs macOS 14 or later. Switch it on for images, charts, drawings and buttons without a name. The AI gets one picture of the app in use, inside the area of its window, or of the whole screen. The AI chooses which, and is told to ask only when a request needs it. A request can use up to eight. Names stay the default, because they are faster and more exact.
 - **Long jobs:** one request can take up to 60 rounds or 20 minutes. It looks at the screen after each round and keeps notes between apps.
 - **Follow-ups:** "no, the other one" works. It remembers the last eight things you asked, what came of them and where, until you quit the app. This stays in memory and is never written to disk.
 - **Interrupt it:** speak while it works and it stops clicking and typing until it knows what you mean. "No, the other one" or "make it blue" changes the running request, and it keeps the steps that were right. A separate wish runs next to it. "Stop" ends everything, and what you say next can correct the stopped request. In hands-free, other voices in the room can hold it still for up to about 10 seconds.
