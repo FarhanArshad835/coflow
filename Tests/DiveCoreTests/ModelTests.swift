@@ -112,6 +112,10 @@ private func fakeCodex(_ mode: String) throws -> (path: String, folder: URL) {
             open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "asked"), "w").close()
             send(id=i, result={"turn": {"id": "u1"}})
             if mode == "retry": event("error", willRetry=True, error={"message": "reconnecting"})
+            if mode == "parts":
+                for part in ["see", "see"]:
+                    event("item/started", item={"type": "agentMessage"}); event("item/agentMessage/delta", delta=part)
+                event("turn/completed", turn={"id": "u1", "status": "completed"}); continue
             event("item/agentMessage/delta", delta="click 8\\nlo")
             if mode == "tool": event("item/started", item={"type": "commandExecution"})
             event("item/agentMessage/delta", delta="ok")
@@ -137,6 +141,8 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
     for part in ["\"--disable\", \"shell_tool\"", "\"--disable\", \"brand_new_tool\"", "mcp_servers.notes.enabled=false", "web_search="] { #expect(r.args.contains(part), "\(part)") }
     #expect(!r.args.contains("_API_KEY"))
     // unified_exec only runs commands for the shell tool, so with the shell tool off Codex still starts.
+    // Two messages are two lines.
+    #expect(try await ask("parts").lines == ["see", "see"])
     let u = try await ask("unified")
     #expect(u.lines == ["click 8", "look"]); #expect(u.error == nil)
 }
@@ -184,26 +190,32 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
 
 /// Uses the real Claude plan, so it runs only when asked: DIVE_LIVE=/path/to/picture.jpg swift test --filter liveClaudeSees
 @Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE"] != nil)) func liveClaudeSees() async throws {
-    let jpeg = try Data(contentsOf: URL(fileURLWithPath: ProcessInfo.processInfo.environment["DIVE_LIVE"]!))
     let s = ClaudeSession(model: "claude-sonnet-5-5", quick: true, folder: FileManager.default.temporaryDirectory, apps: ["Notes", "Claude"])
     defer { s.stop() }
     _ = await collect(s, "App: none\nTargets:\n(none)\nRequest: reply done")
+    try await liveSees(s, "claude", remembers: true)
+}
+
+/// The same requests for every AI: pick a window by place, click by name, ask for a picture only when allowed, point inside one.
+private func liveSees(_ s: Brain, _ name: String, remembers: Bool) async throws {
+    let jpeg = try Data(contentsOf: URL(fileURLWithPath: ProcessInfo.processInfo.environment["DIVE_LIVE"]!))
     func ask(_ request: String, _ windows: [Place]? = nil, _ pictures: Bool = true, _ g: Glimpse? = nil, _ did: [String] = []) async throws -> [String] {
         let t = Prompt.turn(app: "Canvas", targets: [Target(role: "window button", label: "close"), Target(role: "button", label: "Settings")], request: request, history: did,
                             windows: windows, screens: [CGRect(x: 0, y: 0, width: 1728, height: 1117)], pictures: pictures, picture: g)
         let began = ContinuousClock.now; var out: [String] = []
         for try await l in s.lines(for: t, picture: g) { out.append(l) }
-        print("LIVE \(request) | pictures \(pictures) | \(out) | \(began.duration(to: .now))")
+        print("LIVE \(name) \(request) | pictures \(pictures) | \(out) | \(began.duration(to: .now))")
         return out
     }
     let places = [Place(app: "Claude", rect: CGRect(x: 0, y: 600, width: 900, height: 500), pid: 1), Place(app: "Canvas", rect: CGRect(x: 900, y: 600, width: 800, height: 500), pid: 3), Place(app: "Notes", rect: CGRect(x: 0, y: 40, width: 900, height: 540), pid: 2)]
-    #expect(try await ask("close the app above Claude", places).first == "window 3")
-    #expect(try await ask("click Settings").first?.hasPrefix("click 2") == true)
-    #expect(try await ask("click the red box in the drawing").contains("see"))
-    #expect(try await ask("click the red box in the drawing", nil, false).allSatisfy { !$0.hasPrefix("see") })
+    #expect(try await ask("close the app above Claude", places).first == "window 3", "\(name)")
+    #expect(try await ask("click Settings").first?.hasPrefix("click 2") == true, "\(name)")
+    #expect(try await ask("click the red box in the drawing").contains("see"), "\(name)")
+    #expect(try await ask("click the red box in the drawing", nil, false).allSatisfy { !$0.hasPrefix("see") }, "\(name)")
     let g = Glimpse(jpeg: jpeg, width: 1280, height: 800, area: CGRect(x: 0, y: 0, width: 1280, height: 800), whole: false)
     let last = try await ask("click the red box in the drawing", nil, true, g)
-    if case .point(let x, let y, _)? = last.first.flatMap(Step.parse) { #expect((900..<1060).contains(x) && (500..<560).contains(y)) } else { Issue.record("no point: \(last)") }
+    if case .point(let x, let y, _)? = last.first.flatMap(Step.parse) { #expect((900..<1060).contains(x) && (500..<560).contains(y), "\(name)") } else { Issue.record("\(name) no point: \(last)") }
+    guard remembers else { return }
     // Within the request it still knows the picture. After forget() it does not.
     func recall() async throws -> String { try await ask("Say the exact x and y of the red box in the picture you got earlier in this conversation. If you never got a picture, say none.", nil, false).joined(separator: " ") }
     #expect(try await recall().contains("980"))
@@ -217,7 +229,7 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
     print("LIVE ChatGPT models: \(models)")
     #expect(!models.isEmpty)
     for model in models {
-        let s = CodexSession(model: model, effort: "low", folder: FileManager.default.temporaryDirectory, apps: ["Notes"])
+        let s = CodexSession(model: model, effort: "medium", folder: FileManager.default.temporaryDirectory, apps: ["Notes"])
         defer { s.stop() }
         let t = Prompt.turn(app: "Notes", targets: [Target(role: "button", label: "New Note"), Target(role: "button", label: "Settings")], request: "click Settings", history: [],
                             windows: nil, screens: [CGRect(x: 0, y: 0, width: 1728, height: 1117)], pictures: false, picture: nil)
@@ -225,5 +237,17 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
         for try await l in s.lines(for: t, picture: nil) { out.append(l) }
         print("LIVE \(model) | \(out) | \(began.duration(to: .now))")
         #expect(out.first?.hasPrefix("click 2") == true)
+    }
+}
+
+/// ChatGPT gets the same live requests as Claude, on every model the plan offers, quick and strong.
+/// The engine sends the picture again each round, so ChatGPT needs no memory of it: DIVE_LIVE=/path/to/picture.jpg DIVE_LIVE_CHATGPT=1 swift test --filter liveChatGPTSees
+@Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE"] != nil && ProcessInfo.processInfo.environment["DIVE_LIVE_CHATGPT"] != nil)) func liveChatGPTSees() async throws {
+    for model in try await CodexSession.models() {
+        for effort in ["medium", "high"] {
+            let s = CodexSession(model: model, effort: effort, folder: FileManager.default.temporaryDirectory, apps: ["Notes", "Claude"])
+            defer { s.stop() }
+            try await liveSees(s, "\(model)/\(effort)", remembers: false)
+        }
     }
 }

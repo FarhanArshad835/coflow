@@ -26,8 +26,19 @@ public final class CodexSession: Brain, @unchecked Sendable {
 
     public init(model: String, effort: String, folder: URL, apps: [String] = [], executable: String? = CodexSession.executable()) {
         self.model = model.trimmingCharacters(in: .whitespacesAndNewlines); self.effort = effort; self.folder = folder; path = executable
-        system = Prompt.instructions(apps: apps)
+        system = Prompt.instructions(apps: apps) + Self.note
     }
+
+    /// Newer GPT models read the rules more literally than Claude. These lines keep them on the same steps.
+    static let note = """
+
+    More rules:
+    - When the turn already lists the windows, use that list. Write windows only when no list is given.
+    - Keys go to the front window. To act on another window, write window N first, then its steps.
+    - see is the only step that gives you a picture. look never does.
+    - Write each step on its own line.
+    - You always can act on the screen through these steps. Never say you cannot access an app or control: pick the step that finds it.
+    """
 
     public static func executable() -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -96,7 +107,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
     private func watch(_ t: Turn) {
         queue.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.turns.values.contains(where: { $0 === t }) || self.waiting.contains(where: { $0.2 === t }) else { return }
-            if t.last.duration(to: .now) < .seconds(self.effort == "low" ? 25 : 60) { return self.watch(t) }
+            if t.last.duration(to: .now) < .seconds(self.effort == "high" ? 60 : 25) { return self.watch(t) }
             self.drop(t, BrainError("ChatGPT took too long, so I stopped. Try again."))
         }
     }
@@ -203,7 +214,10 @@ public final class CodexSession: Brain, @unchecked Sendable {
             t.last = .now
             switch method {
             case "item/started":
-                if !Self.textOnly.contains((p["item"] as? [String: Any])?["type"] as? String ?? "") { drop(t, BrainError("ChatGPT tried to use a tool, so I stopped.")) }
+                let kind = (p["item"] as? [String: Any])?["type"] as? String ?? ""
+                if !Self.textOnly.contains(kind) { drop(t, BrainError("ChatGPT tried to use a tool, so I stopped.")) }
+                // A new message is a new line, so "see" and "see" never become "seesee".
+                else if kind == "agentMessage" { for line in t.lines.end() { t.said = true; t.reply.yield(line) } }
             case "item/agentMessage/delta":
                 for line in t.lines.add(p["delta"] as? String ?? "") { t.said = true; t.reply.yield(line) }
             case "error":
