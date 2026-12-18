@@ -37,6 +37,8 @@ enum Look {
         let shared = { (d: SCDisplay) -> CGFloat in let r = d.frame.intersection(window); return r.isNull ? 0 : r.width * r.height }
         guard let display = known ? content.displays.max(by: { shared($0) < shared($1) }) : content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else { throw Miss("There is no screen to look at.") }
         var area = display.frame
+        // Screenshot manager needs macOS 14. On 13 the picture is skipped, never taken without the app filter.
+        guard #available(macOS 14, *) else { throw Miss("Looking at pictures needs macOS 14 or later. Names still work.") }
         let filter: SCContentFilter
         if whole {
             filter = SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == getpid() || secret($0.bundleIdentifier) }, exceptingWindows: [])
@@ -54,9 +56,14 @@ enum Look {
         let setup = SCStreamConfiguration(), (width, height) = Glimpse.size(area)
         setup.width = width; setup.height = height; setup.showsCursor = false
         setup.sourceRect = area.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: setup),
+        guard let image = try? await captureImage14(filter: filter, setup: setup),
               let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: Glimpse.quality]) else { throw Miss("macOS did not give me a picture.") }
         try Task.checkCancellation()
         return Glimpse(jpeg: jpeg, width: image.width, height: image.height, area: area, whole: whole)
     }
+}
+
+@available(macOS 14, *)
+private func captureImage14(filter: SCContentFilter, setup: SCStreamConfiguration) async throws -> CGImage {
+    try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: setup)
 }

@@ -219,7 +219,7 @@ struct Home: View {
     @objc private func toggleName() { engine.nameOnly.toggle() }
     @objc private func setMode(_ m: NSMenuItem) { engine.asks = m.tag == 1 }
     @objc private func settings() { openAccessibilitySettings() }
-    @objc private func showHome() { NSApp.activate(); home.makeKeyAndOrderFront(nil) }
+    @objc private func showHome() { bringForward(); home.makeKeyAndOrderFront(nil) }
     /// The Dock icon, Spotlight or Launchpad, while Dive is already open.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool { showHome(); return false }
     func applicationWillTerminate(_: Notification) { engine.shutdown() }
