@@ -103,5 +103,15 @@ Tests: `swift test`. They use stand-ins, so they need no account and no network.
 
 Code, log and settings names still say "Dive", the first name of this project.
 
+## Windows (early, experimental)
+OsmoDive is a Mac app first. The Mac version is the one we tune and test. A Windows version is being built in [`windows/`](windows/) as an addition. It has not been tested on a real Windows PC yet.
+
+- **What it has:** hold Right Ctrl to talk, or type a request. It reads control names through Windows UI Automation and clicks, types and scrolls for you with your Claude plan. Speech runs on your PC with a local Whisper model.
+- **What it lacks for now:** hands-free, "Look at pictures", windows by place, eye tracking, a ChatGPT plan, local models and API keys.
+- **What you need:** Windows 10 (2004) or later, or Windows 11, on x64 or ARM64. The .NET 10 Desktop Runtime. [Claude Code](https://code.claude.com) for Windows, signed in.
+- **How to build and test:** see [windows/README.md](windows/README.md). The plan is in [docs/WINDOWS-PLAN.md](docs/WINDOWS-PLAN.md).
+
+Windows cannot control apps that run as administrator, so OsmoDive tells you when it meets one.
+
 ## License
 MIT. See [LICENSE](LICENSE) and [NOTICES.md](NOTICES.md) for the projects it builds on.
