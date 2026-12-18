@@ -46,8 +46,20 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
 
     public static func executable() -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        let nvm = "\(home)/.nvm/versions/node"
+        let node = ((try? FileManager.default.contentsOfDirectory(atPath: nvm)) ?? []).sorted().reversed().map { "\(nvm)/\($0)/bin" }
+        return (["\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.npm-global/bin", "\(home)/.bun/bin", "\(home)/.volta/bin"] + node)
+            .map { $0 + "/claude" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// The owner's plan login only. API keys and other Claude settings stay out, so no request is billed to a key.
+    /// A login kept in another folder, or a long-lived plan token, still works. An npm install finds its node.
+    static func environment(_ path: String) -> [String: String] {
+        let keep: Set<String> = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]
+        var env = ProcessInfo.processInfo.environment.filter { keep.contains($0.key) || (!$0.key.hasPrefix("CLAUDE") && !$0.key.hasPrefix("ANTHROPIC")) }
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().deletingLastPathComponent().path
+        env["PATH"] = "\((path as NSString).deletingLastPathComponent):\(real):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        return env
     }
 
     /// The first turn of a session is slow, so spend it before it is needed.
@@ -102,7 +114,7 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.busy, self.turnID == id else { return }
             // The first turn of a fresh process is slower.
-            let limit: Duration = self.quick ? (self.turns <= 1 || slow ? .seconds(20) : .seconds(6)) : .seconds(60)
+            let limit: Duration = self.quick ? (self.turns <= 1 || slow ? .seconds(20) : .seconds(12)) : .seconds(60)
             if self.lastWord.duration(to: .now) < limit { return self.watch(id, slow: slow) }
             self.teardown(BrainError("Claude took too long, so I stopped. Try again."))
             if !self.busy, self.waiting.isEmpty { self.warm() }
@@ -119,9 +131,8 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
                        "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                        "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system]
             + (quick ? [] : ["--effort", "low"])
-        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("CLAUDE") && !$0.key.hasPrefix("ANTHROPIC") }
+        var env = Self.environment(path)
         if quick { env["MAX_THINKING_TOKENS"] = "0" }
-        env["PATH"] = "\((path as NSString).deletingLastPathComponent):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         p.environment = env
         p.currentDirectoryURL = folder
         p.standardInput = stdin; p.standardOutput = stdout; p.standardError = FileHandle.nullDevice

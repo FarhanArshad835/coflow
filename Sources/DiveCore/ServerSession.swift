@@ -93,8 +93,8 @@ public final class ServerSession: Brain, @unchecked Sendable {
     }
 
     /// The models a server offers, for the picker.
-    public static func models(_ server: URL, key: String?, configuration: URLSessionConfiguration = .ephemeral) async throws -> [String] {
-        configuration.timeoutIntervalForRequest = 8
+    public static func models(_ server: URL, key: String?, timeout: TimeInterval = 8, configuration: URLSessionConfiguration = .ephemeral) async throws -> [String] {
+        configuration.timeoutIntervalForRequest = timeout
         let net = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { net.finishTasksAndInvalidate() }
         var r = URLRequest(url: server.appendingPathComponent("models"))

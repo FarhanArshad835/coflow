@@ -251,3 +251,39 @@ private func liveSees(_ s: Brain, _ name: String, remembers: Bool) async throws 
         }
     }
 }
+
+/// A fake command that prints the given text, whatever it is asked.
+private func fakeTool(_ printed: String) throws -> String {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dive-tool-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let path = folder.appendingPathComponent("tool").path
+    try "#!/bin/sh\ncat <<'END'\n\(printed)\nEND\nexit 1\n".write(toFile: path, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+    return path
+}
+
+@Test func connectionsAreFound() async throws {
+    #expect(Connections.claudeState(nil) == .missing)
+    #expect(Connections.claudeState(try fakeTool("{\n  \"loggedIn\": true,\n  \"authMethod\": \"claude.ai\"\n}")) == .ready)
+    #expect(Connections.claudeState(try fakeTool("{\"loggedIn\": false}")) == .signedOut)
+    // An older Claude Code without auth status works as before.
+    #expect(Connections.claudeState(try fakeTool("error: unknown command 'auth'")) == .ready)
+    #expect(Connections.codexState(nil) == .missing)
+    #expect(Connections.codexState(try fakeTool("Logged in using ChatGPT")) == .ready)
+    #expect(Connections.codexState(try fakeTool("Logged in using an API key - sk-proj-***")) == .signedOut)
+    #expect(Connections.codexState(try fakeTool("Not logged in")) == .signedOut)
+    let none = await Connections.detect(claude: nil, codex: nil, servers: [])
+    #expect(none.best == nil && none.state(.local) == .missing && none.state(.api) == nil)
+    #expect(Connections(claude: .signedOut, chatgpt: .ready).best == ModelChoice(.chatgpt))
+    #expect(Connections(claude: .ready, chatgpt: .ready).best == ModelChoice(.claude))
+    #expect(Connections(claude: .missing, chatgpt: .signedOut, local: .init(address: "http://localhost:11434/v1", model: "qwen")).best == nil)
+    #expect(Connections.setupScript(.claude)?.contains("claude auth login") == true)
+    #expect(Connections.setupScript(.chatgpt)?.contains("codex login") == true)
+    #expect(Connections.setupScript(.api) == nil)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE"] != nil)) func liveConnectionsOnThisMac() async {
+    let c = await Connections.detect()
+    print("LIVE connections:", c.claude, c.chatgpt, c.local.map(\.address) ?? "no local server", "best:", c.best?.kind.rawValue ?? "none")
+    #expect(c.best != nil)
+}

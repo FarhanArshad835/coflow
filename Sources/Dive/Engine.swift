@@ -182,6 +182,13 @@ private final class NoBrain: Brain {
             (fast, spare, strong) = (none, none, NoBrain(error))
         }
         ai = choice
+        // First run: pick the first AI already set up on this Mac, Claude first. Nothing is saved until one works.
+        if !testing, UserDefaults.standard.data(forKey: "ai") == nil {
+            Task { @MainActor [weak self] in
+                guard let best = await Connections.detect().best, let self, UserDefaults.standard.data(forKey: "ai") == nil else { return }
+                if best == self.ai { ModelChoice.saved = best } else { try? self.use(best) }
+            }
+        }
         if gaze.fit == nil { eyes = false }
         fast.warm()
         if spare !== fast { spare.warm() }
@@ -498,6 +505,11 @@ private final class NoBrain: Brain {
     }
 
     func stop() {
+        // A stopped request must not leave a reply running that the next request waits behind.
+        if !jobs.isEmpty {
+            fast.stop(); spare.stop(); strong.stop(); extra?.stop(); extra = nil
+            fast.warm(); if spare !== fast { spare.warm() }
+        }
         jobs.forEach { $0.task?.cancel(); $0.ended = true }
         jobs = []; refresh()
         begin()
@@ -522,6 +534,7 @@ private final class NoBrain: Brain {
 
     /// Changes the AI. The running request stops, and the conversation so far does not go to the new one.
     func use(_ choice: ModelChoice) throws {
+        if choice.kind == .api, KeyStore.read(choice.keyName)?.isEmpty ?? true { throw DiveError("Paste the API key for this server first.") }
         let new = try choice.brains(folder: Self.folder, apps: apps.names, key: choice.kind == .api ? KeyStore.read(choice.keyName) : nil)
         stop()
         fast.stop(); spare.stop(); strong.stop(); extra?.stop(); extra = nil

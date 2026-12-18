@@ -1,3 +1,4 @@
+import AppKit
 import DiveCore
 import Security
 import SwiftUI
@@ -35,6 +36,7 @@ struct ModelPicker: View {
     @State private var key = ""
     @State private var found: [String] = []
     @State private var message = ""
+    @State private var conn: Connections?
 
     private var serves: Bool { draft.kind == .local || draft.kind == .api }
     private var presets: [(name: String, kind: ModelChoice.Kind, address: String)] { ModelChoice.presets.filter { $0.kind == draft.kind } }
@@ -42,11 +44,17 @@ struct ModelPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Picker(selection: $draft.kind) {
-                Text("Claude plan").tag(ModelChoice.Kind.claude)
-                Text("ChatGPT plan (beta)").tag(ModelChoice.Kind.chatgpt)
-                Text("Local model (beta)").tag(ModelChoice.Kind.local)
+                Text(name("Claude plan", .claude)).tag(ModelChoice.Kind.claude)
+                Text(name("ChatGPT plan (beta)", .chatgpt)).tag(ModelChoice.Kind.chatgpt)
+                Text(name("Local model (beta)", .local)).tag(ModelChoice.Kind.local)
                 Text("API key (beta)").tag(ModelChoice.Kind.api)
             } label: { Text("AI model").font(.headline) }
+            if let note = setupNote {
+                HStack {
+                    Text(note).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    if let script = Connections.setupScript(draft.kind) { Button("Set up") { setUp(script) } }
+                }
+            }
             if draft.kind == .chatgpt {
                 HStack {
                     TextField("Model (empty: Codex default)", text: $draft.model)
@@ -73,10 +81,63 @@ struct ModelPicker: View {
         .textFieldStyle(.roundedBorder)
         // A key typed for one server must not go to another.
         .onChange(of: draft.address) { _ in key = ""; found = [] }
+        // First run can switch the AI by itself. Show what is in use.
+        .onChange(of: engine.ai) { now in draft = now }
         .onChange(of: draft.kind) { kind in
             message = ""; found = []; key = ""
             draft = kind == engine.ai.kind ? engine.ai : ModelChoice(kind, address: ModelChoice.presets.first { $0.kind == kind }?.address ?? "")
         }
+        // Checks what is set up on this Mac. While the chosen AI is not ready, it checks again every 3 seconds for up to 10 minutes.
+        .task(id: draft.kind) {
+            var before = conn?.state(draft.kind)
+            for _ in 0..<200 {
+                let c = await Connections.detect()
+                if Task.isCancelled { return }
+                conn = c
+                let now = c.state(draft.kind)
+                if now == nil || now == .ready { return arrive(c, setUpNow: before != nil && before != .ready) }
+                before = now
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+    }
+
+    private func name(_ title: String, _ kind: ModelChoice.Kind) -> String {
+        switch conn?.state(kind) {
+        case .ready?: title + " · ready"
+        case .signedOut?: title + " · not signed in"
+        case .missing?: title + (kind == .local ? " · none running" : " · not set up")
+        case nil: title
+        }
+    }
+
+    private var setupNote: String? {
+        switch (draft.kind, conn?.state(draft.kind)) {
+        case (.claude, .missing?): "Claude Code is not on this Mac. Set up installs it and signs you in."
+        case (.claude, .signedOut?): "Claude Code is not signed in. Set up signs you in."
+        case (.chatgpt, .missing?): "Codex is not on this Mac. Set up installs it and signs you in with ChatGPT."
+        case (.chatgpt, .signedOut?): "Codex is not signed in with ChatGPT. Set up signs you in."
+        case (.local, .missing?): "No Ollama or LM Studio is running on this Mac. Start one and OsmoDive finds it."
+        default: nil
+        }
+    }
+
+    /// Opens the setup in Terminal, so the owner sees every command and signs in there.
+    private func setUp(_ script: String) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("OsmoDive setup \(draft.kind.rawValue).command")
+        do {
+            try script.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            NSWorkspace.shared.open(file)
+            message = "Finish the steps in Terminal. OsmoDive switches over when you are signed in."
+        } catch { message = "Setup could not start: \(error.localizedDescription)" }
+    }
+
+    /// The chosen AI is ready. Fill in what is known, and switch to it when the owner just set it up.
+    private func arrive(_ c: Connections, setUpNow: Bool) {
+        if draft.kind == .local, let found = c.local, draft.model.isEmpty { draft.address = found.address; draft.model = found.model }
+        if draft.kind == .chatgpt, found.isEmpty { load() }
+        if setUpNow, draft != engine.ai { use(); if message.isEmpty { message = "Connected. OsmoDive now uses this AI." } }
     }
 
     /// The models the chosen plan or server offers. Pick one for normal requests, or set it as the stronger one.
