@@ -69,9 +69,8 @@ struct ModelPicker: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .textFieldStyle(.roundedBorder)
         // A key typed for one server must not go to another.
-        .onChange(of: draft.address) { key = ""; found = [] }
-        .onChange(of: draft.kind) { old, kind in
-            guard old != kind else { return }
+        .onChange(of: draft.address) { _ in key = ""; found = [] }
+        .onChange(of: draft.kind) { kind in
             message = ""; found = []; key = ""
             draft = kind == engine.ai.kind ? engine.ai : ModelChoice(kind, address: ModelChoice.presets.first { $0.kind == kind }?.address ?? "")
         }

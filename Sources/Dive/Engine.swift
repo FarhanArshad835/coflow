@@ -265,7 +265,10 @@ private final class NoBrain: Brain {
 
     /// Dive's own window is never the thing to control.
     private func stepAside() {
-        if NSApp.isActive, let app = lastApp ?? Front.behind() { NSApp.yieldActivation(to: app); app.activate() }
+        if NSApp.isActive, let app = lastApp ?? Front.behind() {
+            if #available(macOS 14, *) { NSApp.yieldActivation(to: app) }
+            app.activate()
+        }
     }
 
     // MARK: while the owner is still talking

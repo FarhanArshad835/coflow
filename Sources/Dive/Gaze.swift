@@ -193,7 +193,7 @@ final class Gaze: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
         window.level = .screenSaver; window.isOpaque = false; window.backgroundColor = .clear
         window.contentView = NSHostingView(rootView: Board(dots: dots))
         window.setFrame(screen.frame, display: true)
-        NSApp.activate(); window.makeKeyAndOrderFront(nil)
+        bringForward(); window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         for _ in 0..<50 where gaze.recent(0.5).isEmpty && !left { try await sleepMS(100) }
         guard !gaze.recent(0.5).isEmpty || left else { throw DiveError("I can't see your face. Check the camera and the light.") }

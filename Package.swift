@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Dive",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v13)],
     targets: [
         .target(name: "DiveCore"),
         .executableTarget(name: "Dive", dependencies: ["DiveCore"]),

@@ -105,7 +105,9 @@ final class Mono16 {
         echoCancelled = false
         if cancelEcho, (try? node.setVoiceProcessingEnabled(true)) != nil {
             // Music and videos from this Mac must not become requests, and must not get quieter.
-            node.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+            if #available(macOS 14, *) {
+                node.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+            }
             echoCancelled = true
         }
         let format = node.outputFormat(forBus: 0)
