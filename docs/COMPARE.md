@@ -5,7 +5,7 @@ Other tools checked 2026-12-16. OsmoDive updated 2026-12-17. Page for recording:
 |---|---|---|---|---|---|---|---|
 | Price | Free + your model | ChatGPT Pro or Business Premium | Free + your model | Free + your model | Free + your model | Free + your model | Free + your agent plan |
 | Runs on your Claude login | Yes | No | API key only | Not listed | Not listed | API key only | Yes, Claude Code |
-| Runs on a ChatGPT plan | Yes, through Codex (not tested) | Yes | Yes, through Codex | Yes, through Codex | Yes, through Codex | API key only | Yes, through Codex |
+| Runs on a ChatGPT plan | Yes, through Codex (tested on a Go plan) | Yes | Yes, through Codex | Yes, through Codex | Yes, through Codex | API key only | Yes, through Codex |
 | Local model option | Yes (not tested) | No | Yes | Yes | Speech only | Yes | Your own endpoint |
 | How it reads the screen | Control names and text; one picture only when needed, if you allow it | Sees the screen (method not stated) | Screen stream | Screenshots or live screen | Detected labels; screenshots optional | Local OCR; screenshots if you allow | Screen images and control names |
 | Screen pictures leave the Mac | Only if you allow it, one at a time | Yes, OpenAI says not kept | Yes, unless model is local | Yes, unless model is local | Only if you allow it | Only if you allow it | Yes, when shared with the agent |

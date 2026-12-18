@@ -1,4 +1,13 @@
-# OsmoDive
+# OsmoDive: a free, open source alternative to OpenAI Skydive for Mac
+
+**Talk to your Mac and AI clicks, types and scrolls for you.** OsmoDive is a voice-controlled computer-use agent for macOS. It runs on the Claude plan you already have, or on a ChatGPT plan, a local model (Ollama, LM Studio) or an API key.
+
+[![CI](https://github.com/shreyvaughn/osmodive/actions/workflows/ci.yml/badge.svg)](https://github.com/shreyvaughn/osmodive/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) ![macOS 13 or later](https://img.shields.io/badge/macOS-13%2B-black?logo=apple) ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-orange?logo=swift)
+
+[Website](https://dive.osmosync.com) · [Watch the demo](https://youtu.be/fehJJVGhUUU) · [Install](#install) · [OsmoDive vs Skydive](#osmodive-vs-openai-skydive) · [FAQ](#faq)
+
+[![Skydive, but free: OsmoDive demo video. Open source, runs on Claude.](docs/images/osmodive-video.jpg)](https://youtu.be/fehJJVGhUUU)
+
 Control your Mac by talking. Hold **right Option**, say what you want, let go. Or switch on hands-free and just talk.
 
 "Open Notes and write a shopping list." "Where are my AirPods?" "Keep scrolling." "I don't like this one, show me something else."
@@ -89,6 +98,17 @@ OsmoDive has no account, no server and no tracking. Timings are written to `~/Li
 
 See [docs/COMPARE.md](docs/COMPARE.md) for how it differs from other tools.
 
+## OsmoDive vs OpenAI Skydive
+|  | OsmoDive | OpenAI Skydive |
+|---|---|---|
+| Price | Free and open source (MIT). Uses an AI plan you already have | Needs ChatGPT Pro, from $100 a month, on a personal account |
+| AI | Claude plan, ChatGPT plan, local model or API key | ChatGPT |
+| Works on | macOS 13 or later, plus an early Windows version | macOS 26 or later |
+| Reads the screen | Control names first, one picture only when needed and if you allow it | Sees the screen |
+| Source code | Public | Closed |
+
+The full comparison with Freefall, Opensky, TipTour and other open source Skydive alternatives is in [docs/COMPARE.md](docs/COMPARE.md).
+
 ## How it works
 1. Key down: the app scans the front window while you talk (`Screen.swift`).
 2. Speech becomes text on the Mac (`Speech/`). Apple shows live words and NVIDIA Parakeet decides the final text.
@@ -102,6 +122,19 @@ To add another AI, write one type that follows `Brain` (`ClaudeSession.swift`) a
 Tests: `swift test`. They use stand-ins, so they need no account and no network. They use the Python 3 that comes with Xcode.
 
 Code, log and settings names still say "Dive", the first name of this project.
+
+## FAQ
+**Is there a free alternative to OpenAI Skydive?** Yes. OsmoDive is free and open source under MIT. You talk, and it clicks, types and scrolls on your Mac with the AI plan you already have.
+
+**Does it work with Claude?** Yes. It uses your Claude Code login, so requests count toward your Claude plan. No API key is needed.
+
+**Does it work with ChatGPT or Codex?** Yes, through the Codex CLI signed in with ChatGPT. Pick any model your plan offers from the Models menu.
+
+**Can it use a local model?** Yes, in beta, through Ollama or LM Studio. Speech becomes text on your Mac. The names and text it reads still go to the AI you choose.
+
+**Does it work on Windows?** An early Windows version is in [`windows/`](windows/). It has not been tested on a real Windows PC yet.
+
+**Is it safe to let it click for me?** It is an early version and it makes mistakes. Keep "Ask before risky steps" on. Any click or key press by you stops it.
 
 ## Windows (early, experimental)
 OsmoDive is a Mac app first. The Mac version is the one we tune and test. A Windows version is being built in [`windows/`](windows/) as an addition. It has not been tested on a real Windows PC yet.
