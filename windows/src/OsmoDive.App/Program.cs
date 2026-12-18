@@ -127,10 +127,12 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         if (!speech.Recording) return;
         // Right Ctrl with another key is a shortcut, not talk.
         if (!alone) { speech.Stop(); engine.EndListening(null); return; }
+        // Read before any await: a Stop during the mic wait must also drop these words.
+        var generation = engine.Generation;
         if (await speech.Finish() is not { } got) { engine.EndListening(null); return; }
+        if (engine.Generation != generation) return;
         if (got.Why is not null) { engine.EndListening(got.Why); return; }
         engine.Transcribing();
-        var generation = engine.Generation;
         try
         {
             var text = await speech.Transcribe(got.Audio, settings.Speech, CancellationToken.None);
