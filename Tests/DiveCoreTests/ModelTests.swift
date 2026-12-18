@@ -276,7 +276,7 @@ private func fakeTool(_ printed: String) throws -> String {
     #expect(none.best == nil && none.state(.local) == .missing && none.state(.api) == nil)
     #expect(Connections(claude: .signedOut, chatgpt: .ready).best == ModelChoice(.chatgpt))
     #expect(Connections(claude: .ready, chatgpt: .ready).best == ModelChoice(.claude))
-    #expect(Connections(claude: .missing, chatgpt: .signedOut, local: .init(address: "http://localhost:11434/v1", model: "qwen")).best == ModelChoice(.local, address: "http://localhost:11434/v1", model: "qwen"))
+    #expect(Connections(claude: .missing, chatgpt: .signedOut, local: .init(address: "http://localhost:11434/v1", model: "qwen")).best == nil)
     #expect(Connections.setupScript(.claude)?.contains("claude auth login") == true)
     #expect(Connections.setupScript(.chatgpt)?.contains("codex login") == true)
     #expect(Connections.setupScript(.api) == nil)

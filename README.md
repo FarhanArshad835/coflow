@@ -30,7 +30,7 @@ Support/setup-speech
 Then allow three things when macOS asks: **Accessibility** (to read controls and click), **Microphone** and **Speech Recognition**. Eye tracking also asks for the camera, and "Look at pictures" for **Screen & System Audio Recording**. Both only if you turn them on. macOS wants OsmoDive reopened after you allow pictures, and may ask you again from time to time. Without an Apple Development certificate (free with an Apple ID in Xcode), `Support/install` signs the app ad hoc, so macOS asks again after each new build.
 
 ## Choose your AI
-Pick it in the OsmoDive window under "AI model". On first start OsmoDive checks what is already set up on this Mac and uses it, Claude first, then ChatGPT, then a running Ollama or LM Studio. Each choice shows "ready", "not signed in" or "not set up". "Set up" opens Terminal to install the tool and sign you in, and OsmoDive switches over once you are signed in.
+Pick it in the OsmoDive window under "AI model". On first start OsmoDive checks what is already set up on this Mac and uses it, Claude first, then ChatGPT. A running Ollama or LM Studio is filled in when you pick "Local model". Each choice shows "ready", "not signed in" or "not set up". "Set up" opens Terminal to install the tool and sign you in, and OsmoDive switches over once you are signed in.
 
 | Choice | What you need | Cost | State |
 |---|---|---|---|

@@ -20,11 +20,12 @@ public struct Connections: Equatable, Sendable {
         }
     }
 
-    /// First run: the first AI that works, Claude first. Nil when none works yet.
+    /// First run: the first plan that works, Claude first. Nil when none works yet.
+    /// A local server is never chosen by itself: any program on this Mac can listen on its port,
+    /// and the names on screen would go to it. The owner picks it in the menu.
     public var best: ModelChoice? {
         if claude == .ready { return ModelChoice(.claude) }
         if chatgpt == .ready { return ModelChoice(.chatgpt) }
-        if let local { return ModelChoice(.local, address: local.address, model: local.model) }
         return nil
     }
 
