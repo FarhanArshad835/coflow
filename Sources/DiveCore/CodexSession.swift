@@ -113,7 +113,10 @@ public final class CodexSession: Brain, @unchecked Sendable {
         guard listed["shell_tool"] != nil else { throw BrainError("This version of Codex is not supported. Update Codex and try again.") }
         let disable = listed.keys.sorted().flatMap { ["--disable", $0] }
         let after = Self.features(path, disable)
-        guard after["shell_tool"] == false, !after.contains(where: { $0.value && Self.tools.contains($0.key) }) else {
+        // Codex 0.179 lists unified_exec as on even after --disable. It only runs the shell tool's commands,
+        // so it is safe once shell_tool is off (a live check found no shell). Every other tool must read off.
+        let on = after.filter { $0.value && Self.tools.contains($0.key) && $0.key != "unified_exec" }
+        guard after["shell_tool"] == false, on.isEmpty else {
             throw BrainError("I could not switch off the tools in Codex, so I did not start it.")
         }
         guard let list = Self.run(path, disable + ["mcp", "list", "--json"]),
@@ -236,6 +239,62 @@ public final class CodexSession: Brain, @unchecked Sendable {
             found[String(name)] = words.last != "false"
         }
         return found
+    }
+
+    /// The models this ChatGPT plan can use, as Codex lists them. Default first. Uses none of the plan.
+    public static func models(executable: String? = CodexSession.executable()) async throws -> [String] {
+        guard let path = executable else { throw BrainError("Codex is not installed. Install it and sign in with ChatGPT.") }
+        return try await Task.detached { try listModels(path) }.value
+    }
+
+    private static func listModels(_ path: String) throws -> [String] {
+        let p = Process(), stdin = Pipe(), stdout = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = ["app-server", "-c", "model_provider=\"openai\""]
+        p.environment = environment(path)
+        p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        p.standardInput = stdin; p.standardOutput = stdout; p.standardError = FileHandle.nullDevice
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try p.run()
+        defer { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 15) { if p.isRunning { p.terminate() } }
+        let input = stdin.fileHandleForWriting, output = stdout.fileHandleForReading
+        var buffer = Data()
+        func send(_ m: [String: Any]) throws {
+            var data = try JSONSerialization.data(withJSONObject: m); data.append(10)
+            try input.write(contentsOf: data)
+        }
+        func reply(_ id: Int) throws -> [String: Any] {
+            while true {
+                if let end = buffer.firstIndex(of: 10) {
+                    let line = Data(buffer[buffer.startIndex..<end]); buffer = Data(buffer[buffer.index(after: end)...])
+                    guard let m = try? JSONSerialization.jsonObject(with: line) as? [String: Any], m["id"] as? Int == id else { continue }
+                    if let e = m["error"] as? [String: Any] { throw BrainError("ChatGPT: \((e["message"] as? String ?? "request failed").prefix(160))") }
+                    return m["result"] as? [String: Any] ?? [:]
+                }
+                let more = output.availableData
+                guard !more.isEmpty else { throw BrainError("Codex stopped before it listed the models. Update Codex and try again.") }
+                buffer.append(more)
+            }
+        }
+        try send(["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "osmodive", "title": "OsmoDive", "version": "0.4.0"], "capabilities": ["experimentalApi": true]]])
+        _ = try reply(1)
+        try send(["method": "initialized", "params": [String: Any]()])
+        try send(["id": 2, "method": "account/read", "params": ["refreshToken": false]])
+        guard (try reply(2)["account"] as? [String: Any])?["type"] as? String == "chatgpt" else {
+            throw BrainError("Codex is not signed in with ChatGPT. Run codex login in Terminal.")
+        }
+        var found: [(String, Bool)] = [], cursor: String?, id = 2
+        repeat {
+            id += 1
+            try send(["id": id, "method": "model/list", "params": cursor.map { ["cursor": $0] } ?? [String: Any]()])
+            let page = try reply(id)
+            for m in page["data"] as? [[String: Any]] ?? [] where m["hidden"] as? Bool != true {
+                if let name = m["model"] as? String ?? m["id"] as? String { found.append((name, m["isDefault"] as? Bool == true)) }
+            }
+            cursor = page["nextCursor"] as? String
+        } while cursor != nil && id < 12
+        return found.filter(\.1).map(\.0) + found.filter { !$0.1 }.map(\.0)
     }
 
     /// Runs a short Codex command and returns what it printed, or nil when it failed.

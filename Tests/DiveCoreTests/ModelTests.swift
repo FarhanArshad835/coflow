@@ -91,8 +91,10 @@ private func fakeCodex(_ mode: String) throws -> (path: String, folder: URL) {
     import sys, json, os
     mode, args = "\(mode)", sys.argv[1:]
     if args[-2:] == ["features", "list"]:
-        for f in (["shell_tool", "plugins", "brand_new_tool"] if mode != "old" else ["other"]):
-            print(f, "stable", "true" if f not in args or (mode == "stuck" and f == "plugins") else "false")
+        for f in (["shell_tool", "plugins", "brand_new_tool", "unified_exec"] if mode != "old" else ["other"]):
+            # Codex 0.179 reports unified_exec as on even when it is switched off.
+            stuck = (mode == "stuck" and f == "plugins") or (mode in ("unified", "shell") and f == "unified_exec") or (mode == "shell" and f == "shell_tool")
+            print(f, "stable", "true" if f not in args or stuck else "false")
         sys.exit()
     if "mcp" in args: print(json.dumps([{"name": "notes"}] if mode != "odd" else [{"name": "a.b"}])); sys.exit()
     open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "args"), "w").write(json.dumps([args, sorted(os.environ)]))
@@ -133,6 +135,9 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
     #expect(r.lines == ["click 8", "look"]); #expect(r.error == nil)
     for part in ["\"--disable\", \"shell_tool\"", "\"--disable\", \"brand_new_tool\"", "mcp_servers.notes.enabled=false", "web_search="] { #expect(r.args.contains(part), "\(part)") }
     #expect(!r.args.contains("_API_KEY"))
+    // unified_exec only runs commands for the shell tool, so with the shell tool off Codex still starts.
+    let u = try await ask("unified")
+    #expect(u.lines == ["click 8", "look"]); #expect(u.error == nil)
 }
 
 @Test func chatGPTStopsWhenItShouldNotGoOn() async throws {
@@ -140,7 +145,7 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
         let r = try await ask(mode)
         #expect(r.lines == ["click 8"]); #expect(r.error?.contains(word) == true, "\(mode)")
     }
-    for mode in ["old", "odd", "key", "stuck", "open"] {
+    for mode in ["old", "odd", "key", "stuck", "open", "shell"] {
         let r = try await ask(mode)
         #expect(r.lines.isEmpty); #expect(r.error != nil, "\(mode)")
     }
@@ -203,4 +208,21 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
     #expect(try await recall().contains("980"))
     s.forget()
     #expect(try await !recall().contains("980"))
+}
+
+/// Uses the real ChatGPT plan through Codex, so it runs only when asked: DIVE_LIVE_CHATGPT=1 swift test --filter liveChatGPTModels
+@Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE_CHATGPT"] != nil)) func liveChatGPTModels() async throws {
+    let models = try await CodexSession.models()
+    print("LIVE ChatGPT models: \(models)")
+    #expect(!models.isEmpty)
+    for model in models {
+        let s = CodexSession(model: model, effort: "low", folder: FileManager.default.temporaryDirectory, apps: ["Notes"])
+        defer { s.stop() }
+        let t = Prompt.turn(app: "Notes", targets: [Target(role: "button", label: "New Note"), Target(role: "button", label: "Settings")], request: "click Settings", history: [],
+                            windows: nil, screens: [CGRect(x: 0, y: 0, width: 1728, height: 1117)], pictures: false, picture: nil)
+        let began = ContinuousClock.now; var out: [String] = []
+        for try await l in s.lines(for: t, picture: nil) { out.append(l) }
+        print("LIVE \(model) | \(out) | \(began.duration(to: .now))")
+        #expect(out.first?.hasPrefix("click 2") == true)
+    }
 }
