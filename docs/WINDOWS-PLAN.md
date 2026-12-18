@@ -1,6 +1,6 @@
 # OsmoDive for Windows: plan
 
-Status: draft, waiting for approval. Nothing in this plan changes the Mac app.
+Status: approved by Shrey on 2026-12-19 (phases 1 to 3 first). Nothing in this plan changes the Mac app. macOS stays the native, first-class build; Windows is an addition.
 
 ## 1. Goal and rules
 
@@ -47,9 +47,11 @@ osmodive/
 
 ## 4. Language choice
 
-Recommendation: **C# on .NET 8 (LTS), WPF for windows, unpackaged desktop app.**
+Recommendation: **C# on .NET 10 (LTS, supported to November 2028), WPF for windows, unpackaged desktop app.**
 
-| | C# / .NET 8 | Swift on Windows | Rust or C++ |
+Security: .NET 10 had 23 CVEs fixed on 2026-12-08 (runtime 10.0.16, SDK 10.0.405), including a NuGet client RCE in the SDK and QUIC RCEs. Most are ASP.NET Core server issues that OsmoDive does not use. `windows/global.json` pins SDK 10.0.405 or a later patch, CI builds with that pin, and NuGet audit fails the build on any package with a known vulnerability. Users get the runtime from Microsoft, which patches through Windows Update or the installer.
+
+| | C# / .NET 10 | Swift on Windows | Rust or C++ |
 |---|---|---|---|
 | UI Automation | First class. FlaUI (MIT) wraps UIA3 cleanly. | Raw COM from Swift. Possible, slow to write, few examples. | Raw COM (`windows-rs` helps in Rust). |
 | Input, capture, hotkey | P/Invoke and WinRT projections are routine. | Needs hand-written C headers. | Good, but more code. |
@@ -129,10 +131,10 @@ Out of scope for now: eye tracking, Codex on Windows, auto-update.
 
 ## 10. Open questions for Shrey
 
-1. **Language:** approve C#/.NET 8 with WPF and a ported brain?
+1. **Language:** approve C#/.NET 10 with WPF and a ported brain?
 2. **Hotkey:** Right Ctrl as the Windows default (Right Alt breaks AltGr layouts)?
 3. **Test machine:** Parallels with Windows 11 ARM, UTM, or a Windows PC?
 4. **First release scope:** phases 1 to 3, then stop for your test?
 5. **CI:** add GitHub Actions to this public repo (Windows build and test, Mac `swift test`)? Today the repo has none.
 6. **Parity tests:** add one Swift test that reads the shared JSON cases? It touches the Mac test target only, never the app.
-7. **dotnet on this Mac:** install the .NET 8 SDK (Homebrew `dotnet@8`, about 700 MB) so the Windows code can be compiled here before each push?
+7. **dotnet on this Mac:** install the .NET 10 SDK (Homebrew `dotnet`) so the Windows code can be compiled here before each push?

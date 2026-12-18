@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OsmoDive.Core/OsmoDive.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OsmoDive.Core.Tests/OsmoDive.Core.Tests.csproj" />
+  </Folder>
+</Solution>
