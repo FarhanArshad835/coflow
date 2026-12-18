@@ -188,7 +188,8 @@ public static class Safety
                     if (t.Text.EnumerateRunes().Any(Hidden)) return new Verdict.Deny("I only type one plain line at a time in this app.");
                     return new Verdict.Confirm($"Type this here? {t.Text}");
                 }
-                if (t.Text.Any(Core.Text.IsNewline)) return new Verdict.Confirm("Type several lines? Line breaks can send a message.");
+                // A tab moves focus to the next control, so it counts like a line break.
+                if (t.Text.Any(Core.Text.IsNewline) || t.Text.Contains('\t')) return new Verdict.Confirm("Type several lines? Line breaks can send a message.");
                 return new Verdict.Allow();
             }
             case Step.Key k:

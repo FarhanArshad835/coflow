@@ -72,6 +72,7 @@ internal static class ModelStore
 internal sealed class Speech : IDisposable
 {
     private WaveIn? mic;
+    private TaskCompletionSource? stopped;
     private readonly List<float> samples = new();
     private readonly object gate = new();
     private float loudest;
@@ -102,6 +103,9 @@ internal sealed class Speech : IDisposable
                     }
                 }
             };
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            m.RecordingStopped += (_, _) => done.TrySetResult();
+            stopped = done;
             m.StartRecording();
             mic = m;
             started = DateTime.UtcNow;
@@ -111,11 +115,16 @@ internal sealed class Speech : IDisposable
     }
 
     /// <summary>Stops recording and returns the audio, or null for a tap, silence or a stop.</summary>
-    public (float[] Audio, string? Why)? Finish()
+    public async Task<(float[] Audio, string? Why)?> Finish()
     {
         if (mic is null) return null;
         var held = DateTime.UtcNow - started;
-        Stop();
+        var m = mic; mic = null;
+        var done = stopped;
+        try { m.StopRecording(); } catch (Exception e) { Native.Log("mic stop", e); done?.TrySetResult(); }
+        // The last buffer arrives before RecordingStopped. Waiting here keeps the pump free for it; the limit keeps a stuck device from hanging.
+        if (done is not null) await Task.WhenAny(done.Task, Task.Delay(500));
+        m.Dispose();
         lock (gate)
         {
             if (held.TotalSeconds < 0.3) return null;

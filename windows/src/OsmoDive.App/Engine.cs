@@ -65,6 +65,8 @@ internal sealed class Engine
     public bool ClaudeReady { get; private set; }
     /// <summary>The owner stopped everything. Speech listens for this to drop the microphone.</summary>
     public event Action? Halted;
+    /// <summary>Counts every stop. Words that were still being transcribed when it changed are dropped.</summary>
+    public int Generation { get; private set; }
 
     private readonly Settings settings;
     // Made on a worker (MTA) thread: UI Automation calls must never wait on the UI thread, which may be the one they read.
@@ -98,10 +100,18 @@ internal sealed class Engine
     /// <summary>Reads the installed apps (their names go in the AI's instructions), then starts the AI and checks the Claude sign-in.</summary>
     public async Task StartAsync()
     {
-        apps = await Apps.LoadAsync();
-        try { (fast, spare, strong) = settings.Model.Brains(BrainFolder, apps.Names, null); }
-        catch (BrainError e) { SetClaude(e.Message, false); return; }
-        _ = CheckClaude();
+        try
+        {
+            apps = await Apps.LoadAsync();
+            (fast, spare, strong) = settings.Model.Brains(BrainFolder, apps.Names, null);
+            _ = CheckClaude();
+        }
+        catch (BrainError e) { SetClaude(e.Message, false); }
+        catch (Exception e)
+        {
+            Native.Log("start", e);
+            SetClaude("OsmoDive could not start. Quit it from the tray and open it again.", false);
+        }
     }
 
     public void Shutdown()
@@ -206,19 +216,21 @@ internal sealed class Engine
     /// <summary>Stops the request, the queue, the question and the microphone. Used by stop, the session lock and quitting.</summary>
     public void Stop()
     {
+        Generation++;
         if (job is { } j) { j.Ended = true; j.Cts.Cancel(); }
         job = null;
         waiting.Clear();
         early = null;
         Listening = false;
-        Reply(false);
+        Reply(false, grace: false);
         Halted?.Invoke();
     }
 
-    public void Reply(bool yes)
+    /// <summary>The 700 ms grace covers the owner's own keys after a Yes or No. The reply that Stop makes does not get it.</summary>
+    public void Reply(bool yes, bool grace = true)
     {
         Question = null;
-        grace = clock.ElapsedMilliseconds + 700;
+        if (grace) this.grace = clock.ElapsedMilliseconds + 700;
         var a = answer; answer = null;
         a?.TrySetResult(yes);
         Changed?.Invoke();
@@ -616,6 +628,13 @@ internal sealed class Engine
         if (Front.Current() is not { } now || !now.Same(front)) throw new Miss("The app in front changed.");
     }
 
+    /// <summary>After a confirm wait: the focus must still be the one that was approved, and never a password field.</summary>
+    private async Task Unmoved(Front front, Target? was, CancellationToken token)
+    {
+        var now = (await Task.Run(() => screen.Focus(front), token))?.Target;
+        if (now?.Role == "password" || now?.Role != was?.Role || now?.Label != was?.Label) throw new DiveError("The focus moved, so I stopped.");
+    }
+
     private static bool SameKind(string a, string b) =>
         a == b || (a is "menu" or "menuitem" && b is "menu" or "menuitem") || (a is "button" or "window button" && b is "button" or "window button");
 
@@ -651,6 +670,8 @@ internal sealed class Engine
                 if (focus is not { } f || !(f.Target.IsField || f.Target.Role == "password")) throw new Miss("Click into a text field first.");
                 await Gate(j, step, null, f.Target, front.Exe);
                 Same(front);
+                // The owner may have waited a while at the question: the focus must be what was approved.
+                await Unmoved(front, f.Target, token);
                 j.Acted();
                 var chars = new StringInfo(t.Text).LengthInTextElements;
                 // A new search replaces the old one. Adding to it finds nothing.
@@ -660,14 +681,22 @@ internal sealed class Engine
                 }
                 else if (!t.Text.Contains('\n') && await Task.Run(() => screen.SetEmpty(f.Element, t.Text), token))
                     return $"typed {chars} characters";
-                await Input.Type(t.Text, () => { token.ThrowIfCancellationRequested(); Same(front); }, token);
+                await Input.Type(t.Text, () => { token.ThrowIfCancellationRequested(); Same(front); }, async () =>
+                {
+                    // Enter and Tab can move focus, for example into a password field.
+                    Same(front);
+                    var now = (await Task.Run(() => screen.Focus(front), token))?.Target;
+                    if (now?.Role == "password") throw new DiveError("I never type into password fields.");
+                }, token);
                 return $"typed {chars} characters";
             }
             case Step.Key k:
             {
                 NotBlocked(front);
-                await Gate(j, step, null, (await Task.Run(() => screen.Focus(front), token))?.Target, front.Exe);
+                var was = (await Task.Run(() => screen.Focus(front), token))?.Target;
+                await Gate(j, step, null, was, front.Exe);
                 Same(front);
+                await Unmoved(front, was, token);
                 Input.Keys(k.Keys); j.Acted();
                 return "pressed " + string.Join("+", k.Keys);
             }

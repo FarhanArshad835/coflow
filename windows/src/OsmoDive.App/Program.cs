@@ -23,6 +23,8 @@ internal static class Program
         }
         using var signal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.DispatcherUnhandledException += (_, e) => Log("ui", e.Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) => Log("task", e.Exception);
         var main = new Main(app.Dispatcher);
         app.Startup += (_, _) => main.Start();
         app.Exit += (_, _) => main.Dispose();
@@ -94,11 +96,14 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     public void OpenAsk()
     {
+        if (ask is null) return;
         if (!ask.IsVisible) ask.Open();
     }
 
     public void OpenSettings()
     {
+        // The second-start signal can arrive before Start has built the parts.
+        if (engine is null || hooks is null || tray is null) return;
         if (window is null)
         {
             window = new SettingsWindow(settings, engine);
@@ -122,18 +127,22 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         if (!speech.Recording) return;
         // Right Ctrl with another key is a shortcut, not talk.
         if (!alone) { speech.Stop(); engine.EndListening(null); return; }
-        if (speech.Finish() is not { } got) { engine.EndListening(null); return; }
+        if (await speech.Finish() is not { } got) { engine.EndListening(null); return; }
         if (got.Why is not null) { engine.EndListening(got.Why); return; }
         engine.Transcribing();
+        var generation = engine.Generation;
         try
         {
             var text = await speech.Transcribe(got.Audio, settings.Speech, CancellationToken.None);
+            // Stop, the session lock and sleep all go through Engine.Stop: words heard before it must not run after it.
+            if (engine.Generation != generation) return;
             if (text.Length == 0) engine.EndListening("I did not catch that. Try again.");
             else engine.Heard(text);
         }
         catch (Exception e)
         {
             Log("transcribe", e);
+            if (engine.Generation != generation) return;
             engine.EndListening("Speech to text failed. Try the typed box: Ctrl+Space.");
         }
     }

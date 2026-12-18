@@ -103,10 +103,10 @@ internal static class Input
     }
 
     /// <summary>
-    /// Types text as Unicode characters, so the keyboard layout does not matter. Line breaks and tabs are real keys.
+    /// Types text as Unicode characters, so the keyboard layout does not matter. Line breaks and tabs are real keys, and the caller checks focus after each one.
     /// Small groups keep it fast and let a stop land between them.
     /// </summary>
-    public static async Task Type(string text, Action stillOk, CancellationToken token)
+    public static async Task Type(string text, Action stillOk, Func<Task> afterKey, CancellationToken token)
     {
         var group = new List<INPUT>();
         void Flush()
@@ -120,8 +120,16 @@ internal static class Input
         foreach (var c in units)
         {
             if (group.Count >= 32) { Flush(); await Task.Delay(4, token); }
-            if (c is '\n' or '\r') { group.Add(Press(0x0D, false)); group.Add(Press(0x0D, true)); continue; }
-            if (c == '\t') { group.Add(Press(0x09, false)); group.Add(Press(0x09, true)); continue; }
+            // Enter and Tab can move focus, so each one goes out alone and the focus is read again before more text follows.
+            if (c is '\n' or '\r' or '\t')
+            {
+                var vk = c == '\t' ? (ushort)0x09 : (ushort)0x0D;
+                group.Add(Press(vk, false)); group.Add(Press(vk, true));
+                Flush();
+                token.ThrowIfCancellationRequested();
+                await afterKey();
+                continue;
+            }
             group.Add(Key(0, false, c, KEYEVENTF_UNICODE));
             group.Add(Key(0, true, c, KEYEVENTF_UNICODE));
         }

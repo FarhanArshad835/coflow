@@ -202,6 +202,7 @@ public class CoreTests
         Assert.Equal("deny", V(new Step.Type(null, "x"), focus: new Target("password", "")));
         Assert.Equal("deny", V(new Step.Type(null, "s\\udo ls")));
         Assert.Equal("ask", V(new Step.Type(null, "hi\nthere")));
+        Assert.Equal("ask", V(new Step.Type(null, "name\tsecret")));
         Assert.Equal("allow", V(new Step.Type(null, "hi there")));
     }
 
