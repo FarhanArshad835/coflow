@@ -130,7 +130,7 @@ Code, log and settings names still say "Dive", the first name of this project.
 
 **Does it work with ChatGPT or Codex?** Yes, through the Codex CLI signed in with ChatGPT. Pick any model your plan offers from the Models menu.
 
-**Can it use a local model?** Yes, in beta, through Ollama or LM Studio. Speech becomes text on your Mac. The names and text it reads still go to the AI you choose.
+**Can it use a local model?** Yes, through Ollama or LM Studio. This path is built but not tested yet. Speech becomes text on your Mac. The names and text it reads still go to the AI you choose.
 
 **Does it work on Windows?** An early Windows version is in [`windows/`](windows/). It has not been tested on a real Windows PC yet.
 
