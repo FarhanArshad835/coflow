@@ -597,7 +597,7 @@ private final class NoBrain: Brain {
                 defer { j.deciding = nil }
                 do { try await self.work(text, early: scan, ahead: target == nil ? before : Ahead(), heard: started); if !Task.isCancelled { self.ended(j) } }
                 catch is CancellationError { if !Task.isCancelled { self.ended(j) } }
-                catch { if !Task.isCancelled { j.failed = true; self.mark.failed = true; self.mark.why = Self.reason(error); self.log(); self.ended(j, error.localizedDescription) } }
+                catch { if !Task.isCancelled { j.failed = true; self.mark.failed = true; self.mark.why = Self.reason(error); self.mark.kind = String(describing: type(of: error)); self.log(); self.ended(j, error.localizedDescription) } }
             }
         }
     }
@@ -1318,6 +1318,8 @@ private final class NoBrain: Brain {
     fileprivate struct Mark {
         var why = "", lane = "", speech = 0.0, scan = 0.0, asked = false, failed = false, stopped = false, said = false, read = false, rounds = 0, mismatched = 0, guesses = 0, guessed = false, ignored = false, pointed = false, together = 1, ahead: Double?
         var brain: Double?, first: Double?, steps = 0, pictures = 0, pixels = 0
+        /// The error's type name for usage data, never its message.
+        var kind = ""
         mutating func acted(since t: ContinuousClock.Instant) { steps += 1; if first == nil { first = t.duration(to: .now).ms } }
     }
     private var mark: Mark { get { job.mark } set { job.mark = newValue } }
@@ -1335,6 +1337,9 @@ private final class NoBrain: Brain {
         if let a = mark.ahead { row["live_open_ms"] = Int(a) }
         if let f = mark.first { row["first_action_ms"] = Int(f) }
         lastTiming = row
+        if !mark.ignored {
+            Usage.task(failed: mark.failed, stopped: mark.stopped, steps: mark.steps, totalMs: Int(job.released.duration(to: .now).ms), firstMs: mark.first, errorKind: mark.kind, lane: mark.lane)
+        }
         // Words that were left alone were not part of this conversation.
         if !mark.ignored {
             let end = mark.failed ? "failed" : mark.stopped ? "the owner stopped it" : "done"

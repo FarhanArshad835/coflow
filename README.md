@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/shreyvaughn/osmodive/actions/workflows/ci.yml/badge.svg)](https://github.com/shreyvaughn/osmodive/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) ![macOS 13 or later](https://img.shields.io/badge/macOS-13%2B-black?logo=apple) ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-orange?logo=swift)
 
-[Website](https://dive.osmosync.com) · [Watch the demo](https://youtu.be/fehJJVGhUUU) · [Install](#install) · [OsmoDive vs Skydive](#osmodive-vs-openai-skydive) · [FAQ](#faq)
+[Website](https://dive.osmosync.com) · [Watch the demo](https://youtu.be/fehJJVGhUUU) · [Install](#install) · [OsmoDive vs Skydive](#osmodive-vs-openai-skydive) · [Privacy](#privacy-and-analytics) · [FAQ](#faq)
 
 [![Skydive, but free: OsmoDive demo video. Open source, runs on Claude.](docs/images/osmodive-video.jpg)](https://youtu.be/fehJJVGhUUU)
 
@@ -87,7 +87,39 @@ Simple commands send nothing. For everything else, your chosen AI gets:
 
 In hands-free, talk that is not a command also goes to the AI, which is told to ignore it. With "Only listen after OsmoDive" on, talk without the name stays on your Mac. Anything said near the microphone could also lead to a picture while "Look at pictures" is on. Audio and camera pictures never leave the Mac. With a local model, nothing in this list leaves the Mac either. Websites and searches you ask for open in your browser as usual.
 
-OsmoDive has no account, no server and no tracking. Timings are written to `~/Library/Logs/Dive/timings.jsonl` on your Mac, without your words.
+OsmoDive has no account and no server of its own. Timings are written to `~/Library/Logs/Dive/timings.jsonl` on your Mac, without your words. Anonymous usage data, with nothing from the list above, is described in [Privacy and analytics](#privacy-and-analytics).
+
+## Privacy and analytics
+OsmoDive sends anonymous usage data so we can see what breaks, what is slow and which features people use. It is on by default, and one switch turns it off. It never sends what you said or typed, your speech, your screen or what is on it, the names of apps you open, window titles or file paths.
+
+**How to turn it off:**
+- Mac: in the OsmoDive window, switch off "Share anonymous usage data".
+- Windows: in settings, set "Share anonymous usage data" to Off.
+- Anywhere: set the environment variable `OSMODIVE_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. Either one overrides the switch.
+
+When it is off, the events still waiting are deleted and nothing more is sent.
+
+**Where it goes:** [PostHog](https://posthog.com) Cloud US (`us.i.posthog.com`). Every event says not to store your IP address (`$ip` is null), not to look up your location from it (`$geoip_disable`), and not to build a person profile (`$process_person_profile` is false). The project key in the code can only add events, never read them.
+
+**Who you are to us:** a random ID made on first use and kept in a file on your computer. It has no link to your hardware, your name or your account. Delete the `analytics` folder below to get a new one.
+
+**Every event and every property.** Each event also carries `app` (always `osmodive`), `platform` (`macos` or `windows`), `version` and the random ID. Code in `Sources/DiveCore/Analytics.swift` and `windows/src/OsmoDive.Core/Analytics.cs` drops any other key, and any value that does not fit its rule, before an event is queued. Tests check this.
+
+| Event | Properties | When |
+|---|---|---|
+| `osmodive_app_started` | `os`, `os_version` (such as 15.2.0), `arch`, `engine` (parakeet, whisper or apple), `ai_provider` (claude, chatgpt, local or api), `language` (two letters, such as en) | Each start |
+| `osmodive_daily_active` | none | At most once a day |
+| `osmodive_setup_step` | `step` (claude_code, speech, mic or permissions), `status` (started, done or failed), `error_kind` (a short code such as signed_out or denied), `seconds` | A setup step starts, ends or fails |
+| `osmodive_speech_engine` | `engine`, `install_seconds`, `load_ms` | The speech model is installed or loaded |
+| `osmodive_task` | `outcome` (finished, failed or cancelled), `steps` (how many actions), `total_ms`, `first_response_ms` (time to the first action), `error_kind` (the error's type name, such as Miss), `lane` (instant, live, plan or strong) | A request ends |
+| `osmodive_error` | `error_type` (the exception's type name), `frames` (up to six function names from the top of the stack, with no file paths), `source` (crash, ui, task, exception or unclean_exit), `fatal` | Something fails that should not |
+| `osmodive_settings_changed` | `setting` (its name), `value` (only for a switch or a choice, such as on, off, never or rightctrl) | You change a setting |
+
+Error messages are never sent, only type names, because a message can quote a window or a file.
+
+**How it is sent:** events wait in memory and in a small file, and go out in batches every 60 seconds and when you quit. A send that fails, or takes more than 5 seconds, is dropped quietly and tried again later. At most 500 events wait; older ones go first. Sending never holds up the talk key, the screen reading or the window.
+
+**On your computer:** Mac `~/Library/Application Support/Dive/analytics/`, Windows `%LOCALAPPDATA%\OsmoDive\analytics\`. The folder holds `install-id`, `queue.jsonl` (events not sent yet), `last-active` (the day of the last daily event) and `running` (to notice a crash at the next start).
 
 ## What it cannot do
 - Follow video or games live. It sees single pictures, and only with "Look at pictures" on.

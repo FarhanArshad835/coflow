@@ -20,6 +20,7 @@ import Foundation
     private var process: Process?
     private var pipe: FileHandle?
     private var starts = 0
+    private var launched = Date()
     private var number: UInt32 = 0
     private var waiting: (id: UInt32, reply: CheckedContinuation<String?, Never>)?
     private var resampler = Mono16()
@@ -52,6 +53,7 @@ import Foundation
             } }
         }
         do { try p.run() } catch { return }
+        launched = Date()
         process = p; pipe = stdin.fileHandleForWriting
     }
 
@@ -59,7 +61,7 @@ import Foundation
     func restart() { guard process == nil else { return }; starts = 0; launch() }
 
     private func read(_ row: [String: Any]) {
-        if row["ready"] != nil { ready = true; return }
+        if row["ready"] != nil { ready = true; Usage.speech("parakeet", loadMs: Date().timeIntervalSince(launched) * 1000); return }
         guard let id = row["id"] as? Int, let waiting, Int(waiting.id) == id else { return }
         self.waiting = nil
         waiting.reply.resume(returning: row["text"] as? String)

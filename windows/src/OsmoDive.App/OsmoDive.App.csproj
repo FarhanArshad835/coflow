@@ -44,6 +44,11 @@
     <EmbeddedResource Include="OsmoDive.ico" LogicalName="OsmoDive.ico" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(OsmoDivePostHogKey)' != ''">
+    <!-- A build can use its own PostHog project key: dotnet build -p:OsmoDivePostHogKey=phc_... Otherwise Core's constant is used. -->
+    <AssemblyMetadata Include="OsmoDivePostHogKey" Value="$(OsmoDivePostHogKey)" />
+  </ItemGroup>
+
   <ItemGroup>
     <!-- The functional check on a real Windows desktop calls the app's own Apps, Screen, Input and Speech. -->
     <InternalsVisibleTo Include="OsmoDive.WindowsCheck" />
