@@ -23,18 +23,16 @@ Control your Mac by talking. Hold **right Option**, say what you want, let go. O
 - macOS 13 or later (Intel or Apple silicon). "Look at pictures" needs macOS 14 or later.
 - Xcode with Swift 6.2 or later
 - One AI from the table below
-- For hands-free and the best speech recognition: Apple silicon, [uv](https://docs.astral.sh/uv/) and about 2.5 GB of disk space
+- For hands-free and the best speech recognition (NVIDIA Parakeet, recommended): Apple silicon and about 2.5 GB of disk space. Intel Macs use Apple's speech recognition.
 
 ## Install
-Run these inside this folder. The second one is optional and downloads the speech model.
+Run this inside this folder.
 
 ```bash
 Support/install
 ```
 
-```bash
-Support/setup-speech
-```
+On Apple silicon, OsmoDive then offers "Set up Parakeet speech (recommended, about 2.5 GB)" in its window. Click it and keep the app open. It installs on its own, with no Homebrew needed, and starts Parakeet when it finishes. Until then holding right Option uses Apple's speech recognition. You can also run `Support/setup-speech` in this folder.
 
 Then allow three things when macOS asks: **Accessibility** (to read controls and click), **Microphone** and **Speech Recognition**. Eye tracking also asks for the camera, and "Look at pictures" for **Screen & System Audio Recording**. Both only if you turn them on. macOS wants OsmoDive reopened after you allow pictures, and may ask you again from time to time. Without an Apple Development certificate (free with an Apple ID in Xcode), `Support/install` signs the app ad hoc, so macOS asks again after each new build.
 
