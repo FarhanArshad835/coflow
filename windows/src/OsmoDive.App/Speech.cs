@@ -1,175 +1,167 @@
 using System.IO;
-using System.Net.Http;
-using System.Security.Cryptography;
-using NAudio.Wave;
-using Whisper.net;
+using OsmoDive.Core;
 
 namespace OsmoDive.App;
 
-/// <summary>
-/// The speech model file. Downloaded once from the official whisper.cpp repository and checked against its published
-/// SHA-256 before first use. Audio never leaves the PC.
-/// </summary>
-internal static class ModelStore
-{
-    private sealed record Model(string File, long Size, string Sha256);
+// =====================================================================================================================
+// Speech on Windows: public API for Program and the settings window (wire these after the merge).
+//
+// Engines: NVIDIA Parakeet TDT 0.6B v2 (sherpa-onnx, the default) and Whisper (whisper.net, the fallback). The
+// transcription uses SpeechSetup.Status.Active: the preferred engine when installed, else the other one when installed.
+//
+// Setup (static, any thread; events come on worker threads):
+//   SpeechSetup.Status                     -> SpeechStatus snapshot: Preferred, Active (null = nothing installed, Ready
+//                                             false), ParakeetInstalled, WhisperInstalled, WhisperModel, Installing
+//                                             (SpeechProgress or null), Error (text for the owner or null).
+//   SpeechSetup.Changed                    -> event, raised on worker threads; marshal to the UI thread.
+//   SpeechSetup.StartInstall(engine, progress, ct) -> Task. Downloads (resumes), checks SHA-256, unpacks, loads.
+//                                             Throws DiveError with owner-facing text; OperationCanceledException on cancel.
+//                                             Call it from the settings window only, never from the talk key.
+//   SpeechSetup.Cancel()                   -> stops a running install; the .part file stays for resume.
+//   SpeechSetup.Preferred                  -> SpeechEngine.Parakeet (default) or SpeechEngine.Whisper. Persist it in
+//                                             Settings and set it at start.
+//   SpeechSetup.WhisperModel               -> "base.en" or "small.en" (Settings.Speech).
+//   SpeechSetup.SizeText(engine)           -> "482 MB" style text for the download button.
+//
+// Per instance (Program owns one Speech):
+//   new Speech()                           -> also loads the active engine in the background and runs a second of
+//                                             silence through it (warm-up), so the first request is fast.
+//   speech.Devices()                       -> List<MicDevice(Id, Name, IsDefault)>, active recording devices.
+//   speech.DeviceId                        -> null follows the Windows default device (and its changes); else an Id.
+//   speech.PreRoll                         -> off by default; on keeps the mic open and keeps 300 ms before the key.
+//   speech.Vocabulary                      -> app names; Whisper gets them as its prompt (set after Apps load).
+//   speech.Start() / Finish() / Stop() / Transcribe(audio, whisperModel, ct) -> as before. Finish records 250 ms more
+//                                             after the key comes up. Transcribe throws DiveError("Speech is not set up
+//                                             yet...") when no engine is installed, and DiveError(SpeechSetup.RuntimeMessage)
+//                                             when the native library cannot load (Visual C++ Redistributable link).
+// =====================================================================================================================
 
-    // From https://huggingface.co/api/models/ggerganov/whisper.cpp/tree/main (lfs.oid is the file's SHA-256).
-    private static readonly Dictionary<string, Model> Models = new()
-    {
-        ["base.en"] = new("ggml-base.en.bin", 147_964_211, "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002"),
-        ["small.en"] = new("ggml-small.en.bin", 487_614_201, "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d"),
-    };
-
-    public static string Folder => Path.Combine(Settings.LocalFolder, "models");
-
-    public static string PathOf(string name) => Path.Combine(Folder, Models[Models.ContainsKey(name) ? name : "base.en"].File);
-
-    public static bool Ready(string name) =>
-        File.Exists(PathOf(name)) && new FileInfo(PathOf(name)).Length == Models[Models.ContainsKey(name) ? name : "base.en"].Size;
-
-    public static string SizeText(string name) => $"{Models[name].Size / 1_000_000} MB";
-
-    /// <summary>Downloads to a .part file, checks size and SHA-256, then moves it into place. Progress is 0 to 1.</summary>
-    public static async Task Download(string name, IProgress<double> progress, CancellationToken token)
-    {
-        var m = Models[Models.ContainsKey(name) ? name : "base.en"];
-        Directory.CreateDirectory(Folder);
-        var target = PathOf(name);
-        var part = target + ".part";
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("OsmoDive");
-        var url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + m.File;
-        using (var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token))
-        {
-            response.EnsureSuccessStatusCode();
-            await using var input = await response.Content.ReadAsStreamAsync(token);
-            await using var output = File.Create(part);
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[1 << 16];
-            long got = 0;
-            int read;
-            while ((read = await input.ReadAsync(buffer, token)) > 0)
-            {
-                await output.WriteAsync(buffer.AsMemory(0, read), token);
-                sha.AppendData(buffer, 0, read);
-                got += read;
-                progress.Report(Math.Min(1, (double)got / m.Size));
-            }
-            var hash = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
-            if (got != m.Size || hash != m.Sha256)
-            {
-                output.Close();
-                File.Delete(part);
-                throw new DiveError("The speech model download was damaged. Try again.");
-            }
-        }
-        File.Move(part, target, true);
-    }
-}
-
-/// <summary>Records while the talk key is held and turns the words into text on this PC with Whisper.</summary>
+/// <summary>Records while the talk key is held and turns the words into text on this PC (Parakeet, or Whisper as fallback).</summary>
 internal sealed class Speech : IDisposable
 {
-    private WaveIn? mic;
-    private TaskCompletionSource? stopped;
-    private readonly List<float> samples = new();
-    private readonly object gate = new();
-    private float loudest;
-    private DateTime started;
-    private WhisperFactory? factory;
-    private string? loaded;
+    private readonly Mic mic = new();
     private readonly SemaphoreSlim busy = new(1, 1);
+    private IRecognizer? recognizer;
+    private string? loadedKey;
+    private volatile bool disposed;
 
-    public bool Recording => mic is not null;
+    public bool Recording => mic.Taking;
 
-    /// <summary>Opens the default microphone. False when there is none or Windows privacy settings block it.</summary>
+    /// <summary>App names for Whisper's prompt. Parakeet has no prompt.</summary>
+    public IReadOnlyList<string> Vocabulary { get; set; } = Array.Empty<string>();
+
+    public string? DeviceId { get => mic.DeviceId; set => mic.DeviceId = value; }
+    public bool PreRoll { get => mic.PreRoll; set => mic.PreRoll = value; }
+    public List<MicDevice> Devices() => mic.Devices();
+
+    public Speech()
+    {
+        SpeechSetup.Warmer = WarmUp;
+        SpeechSetup.Changed += OnChanged;
+        if (SpeechSetup.Status.Ready) _ = Quiet(WarmUp(CancellationToken.None));
+    }
+
+    /// <summary>The preferred engine or the Whisper model changed: load the new active engine ahead of use.</summary>
+    private void OnChanged()
+    {
+        if (disposed || SpeechSetup.Status is not { Active: { } engine } s || s.Installing is not null) return;
+        if (loadedKey != Key(engine)) _ = Quiet(WarmUp(CancellationToken.None));
+    }
+
+    private static async Task Quiet(Task t)
+    {
+        try { await t; } catch (Exception e) { Native.Log("speech warm-up", e); }
+    }
+
+    private static string Key(SpeechEngine e) => e == SpeechEngine.Parakeet ? "parakeet" : "whisper:" + SpeechSetup.WhisperModel;
+
+    /// <summary>Opens the microphone. False when there is none or Windows privacy settings block it.</summary>
     public bool Start()
     {
         Stop();
-        lock (gate) { samples.Clear(); loudest = 0; }
-        try
-        {
-            var m = new WaveIn { WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 50, NumberOfBuffers = 4 };
-            m.DataAvailable += (_, e) =>
-            {
-                lock (gate)
-                {
-                    for (int i = 0; i + 1 < e.BytesRecorded; i += 2)
-                    {
-                        var v = BitConverter.ToInt16(e.Buffer, i) / 32768f;
-                        samples.Add(v);
-                        if (Math.Abs(v) > loudest) loudest = Math.Abs(v);
-                    }
-                }
-            };
-            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            m.RecordingStopped += (_, _) => done.TrySetResult();
-            stopped = done;
-            m.StartRecording();
-            mic = m;
-            started = DateTime.UtcNow;
-            return true;
-        }
-        catch (Exception e) { Native.Log("mic", e); return false; }
+        return mic.Begin();
     }
 
-    /// <summary>Stops recording and returns the audio, or null for a tap, silence or a stop.</summary>
+    /// <summary>Records 250 ms more, stops and returns the audio (16 kHz mono), or null for a tap, silence or a stop.</summary>
     public async Task<(float[] Audio, string? Why)?> Finish()
     {
-        if (mic is null) return null;
-        var held = DateTime.UtcNow - started;
-        var m = mic; mic = null;
-        var done = stopped;
-        try { m.StopRecording(); } catch (Exception e) { Native.Log("mic stop", e); done?.TrySetResult(); }
-        // The last buffer arrives before RecordingStopped. Waiting here keeps the pump free for it; the limit keeps a stuck device from hanging.
-        if (done is not null) await Task.WhenAny(done.Task, Task.Delay(500));
-        m.Dispose();
-        lock (gate)
-        {
-            if (held.TotalSeconds < 0.3) return null;
-            if (loudest < 0.01) return (Array.Empty<float>(), "I did not hear anything. Check the microphone in Windows Settings, Privacy, Microphone.");
-            // Whisper needs at least a second of audio.
-            var audio = samples.ToList();
-            while (audio.Count < 16000 * 1.1) audio.Add(0);
-            return (audio.ToArray(), null);
-        }
+        if (await mic.End() is not { } got) return null;
+        if (got.Held.TotalSeconds < 0.3) return null;
+        if (got.Loudest < 0.01) return (Array.Empty<float>(), "I did not hear anything. Check the microphone in Windows Settings, Privacy, Microphone.");
+        return (got.Audio, null);
     }
 
-    public void Stop()
-    {
-        var m = mic; mic = null;
-        if (m is null) return;
-        try { m.StopRecording(); } catch (Exception e) { Native.Log("mic stop", e); }
-        m.Dispose();
-    }
+    public void Stop() => mic.Abort();
 
-    /// <summary>The words, on a worker thread. The model stays loaded between requests.</summary>
+    /// <summary>
+    /// The words, on a worker thread. The engine stays loaded between requests. Cancelling stops the wait at once;
+    /// a decode already inside the native engine finishes in the background and its words are dropped.
+    /// </summary>
+    /// <param name="model">The Whisper model ("base.en" or "small.en") for the fallback.</param>
     public async Task<string> Transcribe(float[] audio, string model, CancellationToken token)
     {
-        await busy.WaitAsync(token);
-        try
+        SpeechSetup.WhisperModel = model;
+        var prompt = SpeechModels.Prompt(Vocabulary);
+        var work = Task.Run(async () =>
         {
-            return await Task.Run(async () =>
+            await busy.WaitAsync(token);
+            try
             {
-                if (factory is null || loaded != model)
-                {
-                    factory?.Dispose();
-                    factory = WhisperFactory.FromPath(ModelStore.PathOf(model));
-                    loaded = model;
-                }
-                await using var processor = factory.CreateBuilder()
-                    .WithLanguage("en")
-                    .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 2, 8))
-                    .WithNoContext()
-                    .WithSingleSegment()
-                    .Build();
-                var words = new List<string>();
-                await foreach (var segment in processor.ProcessAsync(audio, token)) words.Add(segment.Text);
-                return Clean(string.Join(" ", words));
-            }, token);
+                token.ThrowIfCancellationRequested();
+                var r = Loaded();
+                return Clean(await r.Transcribe(audio, prompt, token));
+            }
+            finally { busy.Release(); }
+        }, token);
+        _ = work.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        return await work.WaitAsync(token);
+    }
+
+    /// <summary>Loads the active engine and runs one second of silence through it, so the first request does not pay for it.</summary>
+    public async Task WarmUp(CancellationToken token)
+    {
+        await Task.Run(async () =>
+        {
+            await busy.WaitAsync(token);
+            try
+            {
+                if (disposed || !SpeechSetup.Status.Ready) return;
+                var r = Loaded();
+                await r.Transcribe(new float[AudioMath.SpeechRate], "", token);
+            }
+            finally { busy.Release(); }
+        }, token);
+    }
+
+    /// <summary>The active engine, loaded. Holds <see cref="busy"/>. A model that will not load is marked broken, and the other engine is tried.</summary>
+    private IRecognizer Loaded()
+    {
+        for (int tries = 0; tries < 2; tries++)
+        {
+            var engine = SpeechSetup.Status.Active ?? throw new DiveError("Speech is not set up yet. Open OsmoDive and set up Parakeet speech.");
+            var key = Key(engine);
+            if (recognizer is not null && loadedKey == key) return recognizer;
+            recognizer?.Dispose();
+            recognizer = null; loadedKey = null;
+            try
+            {
+                recognizer = Recognizers.Load(engine, SpeechSetup.WhisperModel);
+                loadedKey = key;
+                return recognizer;
+            }
+            catch (DiveError e)
+            {
+                // The native runtime is missing: the other engine would fail the same way.
+                SpeechSetup.MarkBroken(engine, e.Message);
+                throw;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                Native.Log("speech load", e);
+                SpeechSetup.MarkBroken(engine, "The speech model could not load. Download it again in OsmoDive settings.");
+            }
         }
-        finally { busy.Release(); }
+        throw new DiveError("The speech model could not load. Download it again in OsmoDive settings.");
     }
 
     /// <summary>Whisper marks silence and noise in brackets, such as [BLANK_AUDIO] or (wind blowing). Those are not words.</summary>
@@ -181,7 +173,11 @@ internal sealed class Speech : IDisposable
 
     public void Dispose()
     {
-        Stop();
-        factory?.Dispose();
+        disposed = true;
+        SpeechSetup.Changed -= OnChanged;
+        if (SpeechSetup.Warmer == WarmUp) SpeechSetup.Warmer = null;
+        mic.Dispose();
+        // A decode may still run; free the engine only when it is done.
+        if (busy.Wait(2000)) { recognizer?.Dispose(); recognizer = null; busy.Release(); }
     }
 }

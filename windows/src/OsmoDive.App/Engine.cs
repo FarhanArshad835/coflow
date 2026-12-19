@@ -77,7 +77,6 @@ internal sealed class Engine
     /// <summary>The last eight requests, what came of them and where. Memory only, never on disk.</summary>
     private readonly List<(long At, Front? Home, Done Done)> talk = new();
     private readonly List<string> waiting = new();
-    private readonly HashSet<int> awake = new();
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private Job? job;
     private int count;
@@ -95,6 +94,9 @@ internal sealed class Engine
     };
     private static readonly string[] YesWords = { "yes", "yes please", "yeah", "yep", "do it", "go ahead", "confirm" };
 
+    /// <summary>Raised on a worker thread when the installed app names are known.</summary>
+    public event Action<IReadOnlyList<string>>? AppsLoaded;
+
     public Engine(Settings settings) { this.settings = settings; }
 
     /// <summary>Reads the installed apps (their names go in the AI's instructions), then starts the AI and checks the Claude sign-in.</summary>
@@ -103,6 +105,7 @@ internal sealed class Engine
         try
         {
             apps = await Apps.LoadAsync();
+            AppsLoaded?.Invoke(apps.Names.ToArray());
             (fast, spare, strong) = settings.Model.Brains(BrainFolder, apps.Names, null);
             _ = CheckClaude();
         }
@@ -139,6 +142,8 @@ internal sealed class Engine
         {
             await foreach (var _ in fast.Lines("App: none\nTargets:\n(none)\nRequest: reply done")) { }
             SetClaude("Claude Code for Windows, signed in", true);
+            // The second quick session has its own slow first turn. Spend it now too.
+            if (spare is not null && !ReferenceEquals(spare, fast)) spare.Warm();
         }
         catch (BrainError e) { SetClaude(e.Message + " " + SignInText, false); }
         catch (OperationCanceledException) { SetClaude("Claude Code for Windows is installed", false); }
@@ -158,8 +163,12 @@ internal sealed class Engine
     {
         if (Question is null)
         {
-            if (job is null) StepAside();
-            if (Front.Current() is { } front) early = Task.Run(() => screen.Scan(front));
+            // A running request keeps its app in front, and reads the screen itself.
+            if (job is null)
+            {
+                StepAside();
+                if (Front.Current() is { } front) early = Task.Run(() => screen.Scan(front));
+            }
         }
         Listening = true;
         Phase = Phase.Listening;
@@ -191,11 +200,11 @@ internal sealed class Engine
         Handle(text);
     }
 
-    /// <summary>OsmoDive's own window is never the thing to control.</summary>
+    /// <summary>OsmoDive's own windows, the taskbar, Start and search are never the thing to control: go back to the last app.</summary>
     public void StepAside()
     {
         var front = Native.GetForegroundWindow();
-        if (front != 0 && Native.Pid(front) == Environment.ProcessId && LastApp != 0) Native.Raise(LastApp);
+        if (LastApp != 0 && (front == 0 || Native.Pid(front) == Environment.ProcessId || Front.IsShell(front))) Native.Raise(LastApp);
     }
 
     /// <summary>The owner used the mouse or keyboard. While a question is open that is expected, so only Escape ends it.</summary>
@@ -367,19 +376,23 @@ internal sealed class Engine
         for (int n = 0; n < 25 && Front.Current() is null; n++) await Task.Delay(20, token);
         var front = Here(j) ?? throw new DiveError("No app in front.");
         if (Blocked(front)) return new Shot(front, RectD.Zero, Array.Empty<Item>(), true, 0) { Blocked = true };
-        if (head is not null && await head is { } ready && ready.Front.Same(front) && (ready.HasPage || awake.Contains(front.Pid))) { j.Mark.Scan = ready.Ms; return ready; }
+        if (head is not null && await head is { } ready && ready.Front.Same(front) && (ready.HasPage || awakeWindows.Contains(front.Hwnd))) { j.Mark.Scan = ready.Ms; return ready; }
         var found = await Task.Run(() => screen.Scan(front), token);
         // A window that is still loading, or a browser that only now turns on UI Automation, lists almost nothing.
-        if (!awake.Contains(front.Pid) && (found?.HasPage != true || Browsers.Contains(front.Exe)))
+        // Per window: a new browser window or Electron window wakes on its own, even when the program is awake.
+        if (!awakeWindows.Contains(front.Hwnd) && found?.HasPage != true)
         {
-            var fresh = Fresh(front.AppPid);
-            for (int n = 0; n < (fresh ? 40 : 15) && found?.HasPage != true; n++)
+            var limit = Fresh(front.AppPid) ? 8000 : 3000;
+            var waited = Stopwatch.StartNew();
+            while (waited.ElapsedMilliseconds < limit && found?.HasPage != true)
             {
                 await Task.Delay(200, token);
                 found = await Task.Run(() => screen.Scan(front), token);
             }
-            awake.Add(front.Pid);
         }
+        // Waited once: this window does not make later looks wait again.
+        if (awakeWindows.Count > 500) awakeWindows.Clear();
+        awakeWindows.Add(front.Hwnd);
         var shot = found ?? new Shot(front, RectD.Zero, Array.Empty<Item>(), false, 0);
         j.Mark.Scan = shot.Ms;
         return shot;
@@ -391,16 +404,26 @@ internal sealed class Engine
         catch (Exception) { return false; }
     }
 
-    /// <summary>After an action, wait until two reads agree.</summary>
+    /// <summary>Windows whose UI Automation tree has been woken (or waited for once). Per window, not per program.</summary>
+    private readonly HashSet<nint> awakeWindows = new();
+
+    /// <summary>Longest wait for the screen to settle after an action.</summary>
+    private const int SettleMs = 1200;
+
+    /// <summary>
+    /// After an action, wait until two reads agree on roles and labels (positions may still move), for at most 1.2 s.
+    /// Complete reads must match in full; a read that ran out of time is compared on its first 60 controls.
+    /// </summary>
     private async Task<Shot> Settled(Job j)
     {
+        var clock = Stopwatch.StartNew();
         await Task.Delay(100, j.Token);
         var last = await Look(j);
-        for (int n = 0; n < 8; n++)
+        while (clock.ElapsedMilliseconds + 70 < SettleMs)
         {
             await Task.Delay(70, j.Token);
             var next = await Look(j);
-            if (next.Pid == last.Pid && next.Targets.SequenceEqual(last.Targets) && next.Items.Count > 0) return next;
+            if (Settling.Same(next.Front.Same(last.Front), last.Targets, last.Complete, next.Targets, next.Complete)) return next;
             last = next;
         }
         return last;
@@ -717,9 +740,14 @@ internal sealed class Engine
                 return $"scrolled {s.Lines}";
             }
             case Step.Notifications:
-                // Windows has no notification list to read through UI Automation reliably yet; Win+N opens it and the next look reads it.
-                Input.Keys(new[] { "win", "n" }); j.Acted();
+                // Windows has no notification list to read through UI Automation reliably yet; the panel opens and the next look reads it.
+                // Win+N on Windows 11; Win+A (Action Center) on Windows 10, where Win+N does nothing.
+                // This step never reads the front window, so it works whether or not Front.Current() filters shell windows.
+                // The panel is a ShellExperienceHost CoreWindow, which Front.Current() returns as null, so the next look
+                // reads it through Front.CurrentAny() (Here keeps j.Home when Front.Current() has nothing).
+                Input.Keys(Launch.NotificationKeys(Environment.OSVersion.Version.Build)); j.Acted();
                 await Task.Delay(700, token);
+                if (Front.CurrentAny() is { } panel) j.Home = panel;
                 return "opened notifications";
             case Step.Open o:
             {
@@ -740,9 +768,20 @@ internal sealed class Engine
                 token.ThrowIfCancellationRequested();
                 j.Acted();
                 var was = Native.GetForegroundWindow();
+                var title = Native.Title(was);
+                var inBrowser = Front.Of(was) is { } f && Browsers.Contains(f.Exe);
                 // The default browser, or the app that owns the address (spotify:).
                 Apps.Shell(url.AbsoluteUri);
-                for (int n = 0; n < 100 && Native.GetForegroundWindow() == was; n++) await Task.Delay(20, token);
+                // A new tab keeps the same window, so the title tells when it is there. A browser in front shows it fast,
+                // and the next look waits for the page itself; a browser that starts or comes forward gets up to 2 s.
+                var limit = inBrowser ? 300 : 2000;
+                var waited = Stopwatch.StartNew();
+                while (waited.ElapsedMilliseconds < limit)
+                {
+                    var now = Native.GetForegroundWindow();
+                    if (now != 0 && (now != was || Native.Title(now) != title)) break;
+                    await Task.Delay(20, token);
+                }
                 return w.Query.Length == 0 ? "opened " + w.Site : "searched " + w.Site;
             }
         }

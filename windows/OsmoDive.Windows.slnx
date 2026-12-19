@@ -5,5 +5,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OsmoDive.Core.Tests/OsmoDive.Core.Tests.csproj" />
+    <Project Path="tests/OsmoDive.WindowsCheck/OsmoDive.WindowsCheck.csproj" />
   </Folder>
 </Solution>

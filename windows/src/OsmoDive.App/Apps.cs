@@ -8,13 +8,17 @@ using OsmoDive.Core;
 namespace OsmoDive.App;
 
 /// <summary>One thing that open can start.</summary>
-/// <param name="Kind">lnk (a Start menu shortcut), store (a packaged app by its AUMID), exe, or folder.</param>
-/// <param name="Exe">The program's file name for Safety, the AUMID for Store apps, null for a folder.</param>
+/// <param name="Kind">
+/// lnk (a Start menu shortcut), url (an internet shortcut such as a Steam game), store (a packaged app by its AUMID),
+/// apps (any other shell:AppsFolder entry: desktop apps, installed web apps), exe, or folder.
+/// </param>
+/// <param name="Exe">The program's file name for Safety, the AUMID for Store apps, null for a folder or when unknown.</param>
 internal sealed record AppEntry(string Name, string Kind, string Target, string? Exe);
 
 /// <summary>
 /// Finds an installed app or a home folder by spoken name (the Windows twin of Apps in Input.swift).
-/// Reads the Start menu shortcuts of all users and this user, and every app in shell:AppsFolder (Store apps too).
+/// Reads the Start menu shortcuts (.lnk and .url) of all users and this user, and every app in shell:AppsFolder
+/// (Store apps, installed web apps, Steam games and desktop apps).
 /// </summary>
 internal sealed class Apps
 {
@@ -64,23 +68,32 @@ internal sealed class Apps
         foreach (var root in roots.Where(Directory.Exists))
         {
             IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories).ToList(); }
+            try { files = Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories).ToList(); }
             catch (Exception e) { Native.Log("start menu", e); continue; }
             foreach (var file in files)
             {
                 var name = Path.GetFileNameWithoutExtension(file);
                 if (Skip(name)) continue;
-                var target = Shortcut(file);
-                Add(new AppEntry(name, "lnk", file, target is null ? Path.GetFileName(file) : Path.GetFileName(target)));
+                if (file.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                {
+                    var target = Shortcut(file);
+                    Add(new AppEntry(name, "lnk", file, target is null ? Path.GetFileName(file) : Path.GetFileName(target)));
+                }
+                // Steam, Epic and some installers put internet shortcuts (steam://rungameid/...) in the Start menu.
+                // Plain web links (an installer's "Visit website") open by their exact name but stay out of the app list the AI sees.
+                else if (file.EndsWith(".url", StringComparison.OrdinalIgnoreCase) && Link(file) is { } url)
+                    Add(new AppEntry(name, "url", file, UrlShortcut.Program(url)), shown: !IsWeb(url.Scheme));
             }
         }
         foreach (var (name, id) in AppsFolder())
         {
             if (Skip(name)) continue;
-            // Packaged apps have an AUMID with "!". Others are a path or an app ID of a desktop program.
+            // Packaged apps have an AUMID with "!". Every other id (a program path, a desktop app ID, an installed web
+            // app such as Chrome._crx_..., a Steam link) opens through shell:AppsFolder\<id>.
             if (id.Contains('!')) Add(new AppEntry(name, "store", id, id));
-            else if (id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !index.ContainsKey(Router.Key(name)))
-                Add(new AppEntry(name, "apps", id, Path.GetFileName(id)));
+            else if (!index.ContainsKey(Router.Key(name)))
+                Add(new AppEntry(name, "apps", id, id.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? Path.GetFileName(id) : null),
+                    shown: !(Uri.TryCreate(id, UriKind.Absolute, out var u) && IsWeb(u.Scheme)));
         }
         if (!index.ContainsKey("file explorer")) Add(new AppEntry("File Explorer", "exe", "explorer.exe", "explorer.exe"));
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -98,6 +111,15 @@ internal sealed class Apps
         if (Native.DefaultBrowser() is { } browser) index["browser"] = new AppEntry(Path.GetFileNameWithoutExtension(browser), "exe", browser, Path.GetFileName(browser));
     }
 
+    private static bool IsWeb(string scheme) => scheme is "http" or "https";
+
+    /// <summary>The address in a .url file, or null.</summary>
+    private static Uri? Link(string file)
+    {
+        try { return new FileInfo(file).Length < 64_000 ? UrlShortcut.Parse(File.ReadAllText(file)) : null; }
+        catch (Exception e) { Native.Log("url shortcut", e); return null; }
+    }
+
     private static bool Skip(string name) =>
         name.Contains("uninstall", StringComparison.OrdinalIgnoreCase) || name.Contains("readme", StringComparison.OrdinalIgnoreCase);
 
@@ -113,34 +135,46 @@ internal sealed class Apps
         return close.Count == 1 ? (close[0], false) : null;
     }
 
-    /// <summary>Opens or brings forward the app, and returns once it is in front (or after about three seconds).</summary>
+    /// <summary>
+    /// Opens or brings forward the app, and returns once it is in front (or after three seconds). Returns at once when
+    /// the app is already the front app.
+    /// </summary>
     public async Task Open(AppEntry e, CancellationToken token)
     {
+        if (Front.Current() is { } current && Launch.AlreadyFront(e.Kind, e.Exe, current.Exe)) return;
         var before = Native.GetForegroundWindow();
         int? pid = null;
         // Like the Mac, an app that runs already comes to the front instead of starting again. Folders always open.
-        if (e.Kind != "folder" && e.Kind != "store" && Running(e.Exe) is { } window) Native.Raise(window);
+        if (e.Kind is not ("folder" or "store" or "url") && Running(e.Exe) is { } window) Native.Raise(window);
         else if (e.Kind == "store") pid = Activate(e.Target);
-        else Shell(e.Kind == "apps" ? "shell:AppsFolder\\" + e.Target : e.Target);
-        for (int n = 0; n < 150; n++)
+        else pid = Shell(e.Kind == "apps" ? "shell:AppsFolder\\" + e.Target : e.Target);
+        var clock = Stopwatch.StartNew();
+        long raised = 0;
+        nint checkedWindow = 0;
+        while (clock.ElapsedMilliseconds < 3000)
         {
             token.ThrowIfCancellationRequested();
             var now = Front.Current();
-            if (now is not null && now.Hwnd != before && (Matches(now, e) || (pid is { } p && now.AppPid == p))) return;
+            // Each new front window is judged once; the process tree is read only then.
+            if (now is not null && now.Hwnd != before && now.Hwnd != checkedWindow)
+            {
+                checkedWindow = now.Hwnd;
+                if (Launch.Arrived(e.Kind, e.Exe, pid, now.Exe, pid is null ? Array.Empty<int>() : Lineage(now))) return;
+            }
             // Windows may start the app behind the front one. Bring its window up once it is there.
-            if (n % 10 == 9 && Running(e.Exe) is { } w && w != Native.GetForegroundWindow()) Native.Raise(w);
+            if (clock.ElapsedMilliseconds - raised >= 200)
+            {
+                raised = clock.ElapsedMilliseconds;
+                if (Running(e.Exe) is { } w && w != Native.GetForegroundWindow()) Native.Raise(w);
+            }
             await Task.Delay(20, token);
         }
     }
 
-    private static bool Matches(Front f, AppEntry e) =>
-        e.Kind == "folder" ? f.Exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)
-        : e.Exe is null || e.Exe.Contains('!') || e.Exe.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || f.Exe.Equals(e.Exe, StringComparison.OrdinalIgnoreCase);
-
     /// <summary>The main window of a running copy of this program.</summary>
     private static nint? Running(string? exe)
     {
-        if (exe is null || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)) return null;
+        if (exe is null || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase) || Launch.IsStub(exe)) return null;
         try
         {
             foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
@@ -150,11 +184,82 @@ internal sealed class Apps
         return null;
     }
 
-    /// <summary>Opens a file, folder, shortcut or web address the way a double click would.</summary>
-    public static void Shell(string target)
+    /// <summary>
+    /// Opens a file, folder, shortcut or web address the way a double click would. Returns the started process's ID
+    /// when Windows reports one (programs and most shortcuts; not addresses or apps that hand off to a running copy).
+    /// </summary>
+    public static int? Shell(string target)
     {
-        try { using var _ = Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            try { return p?.Id; } catch (InvalidOperationException) { return null; }
+        }
         catch (Exception e) { Native.Log("shell", e); throw new Miss("Windows could not open that."); }
+    }
+
+    // ---- the process tree ----------------------------------------------------------------------------------------
+
+    /// <summary>The front window's process and app process, then their parents up to six levels, nearest first.</summary>
+    private static List<int> Lineage(Front f)
+    {
+        var list = new List<int>();
+        var parents = Parents();
+        foreach (var start in new[] { f.Pid, f.AppPid }.Distinct())
+        {
+            var pid = start;
+            for (int depth = 0; depth < 7 && pid > 4 && !list.Contains(pid); depth++)
+            {
+                list.Add(pid);
+                if (!parents.TryGetValue(pid, out pid)) break;
+            }
+        }
+        return list;
+    }
+
+    private const uint TH32CS_SNAPPROCESS = 0x2;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32W
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public nint th32DefaultHeapID;      // ULONG_PTR
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint CreateToolhelp32Snapshot(uint flags, uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Process32FirstW(nint snapshot, ref PROCESSENTRY32W entry);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Process32NextW(nint snapshot, ref PROCESSENTRY32W entry);
+
+    /// <summary>Process ID to parent process ID, from one snapshot of all processes.</summary>
+    private static Dictionary<int, int> Parents()
+    {
+        var map = new Dictionary<int, int>();
+        var snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == -1 || snap == 0) return map;
+        try
+        {
+            var entry = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            for (var ok = Process32FirstW(snap, ref entry); ok; ok = Process32NextW(snap, ref entry))
+                map[(int)entry.th32ProcessID] = (int)entry.th32ParentProcessID;
+        }
+        catch (Exception e) { Native.Log("process tree", e); }
+        finally { Native.CloseHandle(snap); }
+        return map;
     }
 
     // ---- COM by hand -------------------------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using OsmoDive.Core;
 
 namespace OsmoDive.App;
 
@@ -21,12 +22,32 @@ internal sealed record Front(nint Hwnd, int Pid, int AppPid, string Exe, string 
     /// <summary>The window title. It is app text, so it never goes in the "App:" line.</summary>
     public string Title => Native.Title(Hwnd);
 
-    /// <summary>The front window, or null when it is OsmoDive's own or there is none.</summary>
+    /// <summary>The front window, or null when it is OsmoDive's own, a shell surface (taskbar, Start, search) or there is none.</summary>
     public static Front? Current() => Of(Native.GetForegroundWindow());
 
-    public static Front? Of(nint hwnd)
+    /// <summary>Like <see cref="Current"/>, but a shell surface counts. For steps that open one on purpose, such as the notification panel.</summary>
+    public static Front? CurrentAny() => Of(Native.GetForegroundWindow(), shell: true);
+
+    /// <summary>
+    /// True for the taskbar, the tray and its overflow, task view, Start, search, the action centre and other shell
+    /// surfaces, and for invisible or cloaked windows. None of them is an app to control or return to.
+    /// </summary>
+    public static bool IsShell(nint hwnd)
+    {
+        if (hwnd == 0) return true;
+        try
+        {
+            var cls = Native.ClassName(hwnd);
+            var exe = cls == "Windows.UI.Core.CoreWindow" ? Native.ExePath(Native.Pid(hwnd)) : null;
+            return Desktop.IsShell(cls, exe, Native.IsWindowVisible(hwnd), Native.Cloaked(hwnd));
+        }
+        catch (Exception e) { Native.Log("shell check", e); return false; }
+    }
+
+    public static Front? Of(nint hwnd, bool shell = false)
     {
         if (hwnd == 0) return null;
+        if (!shell && IsShell(hwnd)) return null;
         var pid = Native.Pid(hwnd);
         if (pid == 0 || pid == Environment.ProcessId) return null;
         var appPid = pid;
@@ -65,23 +86,50 @@ internal sealed record Front(nint Hwnd, int Pid, int AppPid, string Exe, string 
         });
     }
 
-    /// <summary>Other visible top-level windows of the same program that lie above this one: open menus, drop-down lists, popups.</summary>
+    /// <summary>
+    /// Windows of the same program above this one that belong to it: owned by it, or a menu, a combo list or a Chromium
+    /// popup. Shell windows, the desktop, tooltips and tool windows never count. A Store app's frame host holds every
+    /// Store app, so it has none.
+    /// </summary>
     public List<nint> Popups(int most = 4)
     {
         var found = new List<nint>();
+        if (IsFrameHost) return found;
         var self = Hwnd;
         var pid = Pid;
         Native.EnumWindows((h, _) =>
         {
             // EnumWindows goes from the top of the Z order down, so everything before this window is above it.
             if (h == self) return false;
-            if (Native.IsWindowVisible(h) && Native.Pid(h) == pid)
+            try
             {
-                var r = Native.Rect(h);
-                if (r.Right - r.Left > 4 && r.Bottom - r.Top > 4) found.Add(h);
+                if (Native.IsWindowVisible(h) && Native.Pid(h) == pid && !Native.Cloaked(h))
+                {
+                    var r = Native.Rect(h);
+                    if (r.Right - r.Left > 4 && r.Bottom - r.Top > 4)
+                    {
+                        var style = (long)Native.GetWindowLongPtr(h, Native.GWL_STYLE);
+                        var ex = (long)Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE);
+                        if (Desktop.IsPopupOf(Native.ClassName(h), OwnedBy(h, self), (style & Native.WS_POPUP) != 0, (ex & Native.WS_EX_TOOLWINDOW) != 0, Exe))
+                            found.Add(h);
+                    }
+                }
             }
+            catch (Exception e) { Native.Log("popups", e); }
             return found.Count < most;
         }, 0);
         return found;
+    }
+
+    /// <summary>True when the owner chain of <paramref name="h"/> reaches <paramref name="top"/>.</summary>
+    private static bool OwnedBy(nint h, nint top)
+    {
+        var owner = Native.GetWindow(h, Native.GW_OWNER);
+        for (int n = 0; n < 8 && owner != 0; n++)
+        {
+            if (owner == top) return true;
+            owner = Native.GetWindow(owner, Native.GW_OWNER);
+        }
+        return false;
     }
 }

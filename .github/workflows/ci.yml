@@ -40,6 +40,65 @@ jobs:
         run: |
           dotnet publish src/OsmoDive.App -c Release -r win-x64 --self-contained false -o out/win-x64
           dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained false -o out/win-arm64
+      - name: Smoke test (start the app on real Windows)
+        shell: pwsh
+        run: ./ci/smoke.ps1 -Exe out/win-x64/OsmoDive.exe -Shots out/smoke
+      # The functional check (tests/OsmoDive.WindowsCheck) needs the 482 MB Parakeet archive. It is cached by its
+      # SHA-256 from SpeechModels.cs. On a hit the app still checks the hash, unpacks and loads it; on a miss it downloads.
+      - name: Parakeet model from SpeechModels.cs
+        id: model
+        shell: pwsh
+        run: |
+          $src = Get-Content -Raw src/OsmoDive.Core/SpeechModels.cs
+          $sha = [regex]::Match($src, '"([0-9a-f]{64})", true').Groups[1].Value
+          $url = [regex]::Match($src, '"(https://github\.com/k2-fsa/[^"]+parakeet[^"]+\.tar\.bz2)"').Groups[1].Value
+          if (-not $sha -or -not $url) { throw "Could not read the Parakeet model from SpeechModels.cs" }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "url=$url" >> $env:GITHUB_OUTPUT
+      - name: Restore the Parakeet archive
+        id: model-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/parakeet-cache
+          key: parakeet-${{ steps.model.outputs.sha }}
+      - name: Put the cached archive where the app downloads it
+        if: steps.model-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $models = Join-Path $env:LOCALAPPDATA "OsmoDive\models"
+          New-Item -ItemType Directory -Force -Path $models | Out-Null
+          Copy-Item (Join-Path $env:RUNNER_TEMP "parakeet-cache\parakeet-tdt-0.6b-v2-int8.tar.bz2") $models
+      - name: Functional check (open Notepad, read it, type, Parakeet and Whisper speech)
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "check-bin"
+          dotnet publish tests/OsmoDive.WindowsCheck -c Release -r win-x64 --self-contained false -o $bin
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $bin "OsmoDive.WindowsCheck.exe") --out out/smoke/check
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: osmodive-windows-smoke
+          path: windows/out/smoke
+          retention-days: 14
+      - name: Fetch the Parakeet archive for the cache
+        if: always() && steps.model-cache.outputs.cache-hit != 'true' && steps.model.outputs.sha != ''
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "parakeet-cache"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $file = Join-Path $dir "parakeet-tdt-0.6b-v2-int8.tar.bz2"
+          curl.exe -fsSL --retry 3 -o $file "${{ steps.model.outputs.url }}"
+          if ($LASTEXITCODE -ne 0) { throw "Download failed" }
+          $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()
+          if ($hash -ne "${{ steps.model.outputs.sha }}") { Remove-Item $file; throw "Archive hash $hash does not match SpeechModels.cs" }
+      - uses: actions/cache/save@v4
+        if: always() && steps.model-cache.outputs.cache-hit != 'true' && steps.model.outputs.sha != ''
+        with:
+          path: ${{ runner.temp }}/parakeet-cache
+          key: parakeet-${{ steps.model.outputs.sha }}
       - uses: actions/upload-artifact@v4
         with:
           name: osmodive-windows-early

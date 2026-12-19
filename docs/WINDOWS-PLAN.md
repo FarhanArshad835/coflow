@@ -84,9 +84,9 @@ Swift on Windows would save the 1,500-line port but costs more everywhere else, 
 ## 6. AI models and the Claude login on Windows
 
 - **Claude plan:** Claude Code runs natively on Windows. The user installs it and signs in once (`claude`, then follow the login). OsmoDive starts the same command with the same flags as on the Mac (`-p`, `stream-json`, `--tools ""`, no settings, no session files). OsmoDive never reads the login. Claude Code keeps it.
-- **Where we look for `claude`:** `%USERPROFILE%\.local\bin\claude.exe` (native installer), then `PATH`. An npm install gives a `claude.cmd` shim, which goes through `cmd.exe` and its 8,191-character command line limit.
-- **Prompt length risk:** our system prompt is about 11,500 characters and is passed as an argument. That fits the 32,767 limit of a direct `.exe` start but not the `.cmd` limit. Plan: require the native `claude.exe`, or pass the prompt through a file if the CLI supports it. To verify on Windows in phase 2.
-- **Claude Code and Git Bash:** Claude Code on Windows has needed Git for Windows for its shell tool. We switch all tools off, but the CLI may still check for it at start. To verify in phase 2. If it does, the README says "install Git for Windows".
+- **Where we look for `claude`:** `%USERPROFILE%\.local\bin\claude.exe` (native installer), `%LOCALAPPDATA%\Microsoft\WinGet\Links\claude.exe`, then each `PATH` entry with `%VARS%` expanded. An npm install gives a `claude.cmd` shim; OsmoDive never runs it through `cmd.exe`, but uses a native `claude.exe` inside the npm package when there is one.
+- **Prompt length:** the system prompt is written to a per-process UTF-8 file under `%LOCALAPPDATA%\OsmoDive\brain\prompts` and passed with `--system-prompt-file`, so the command line stays short. At most 150 installed app names go in it.
+- **Claude Code and Git Bash:** Claude Code on Windows has needed Git for Windows at start. OsmoDive keeps `CLAUDE_CODE_GIT_BASH_PATH` and `CLAUDE_CONFIG_DIR` from the environment and, when the first is unset, passes the first Git Bash it finds in the usual install folders. When Claude Code exits, the pill shows its exit code and last error lines. To verify on Windows.
 - **ChatGPT plan (Codex CLI):** Codex on Windows is still experimental. Not in the first release.
 - **Local model and API key:** plain HTTP, ports directly. Phase 4.
 
