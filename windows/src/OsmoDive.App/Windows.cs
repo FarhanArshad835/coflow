@@ -433,7 +433,23 @@ internal sealed class SettingsWindow : Window
         s.Children.Add(bottom);
 
         Content = new ScrollViewer { Content = s, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        // The microphone list changes rarely: read it when the window opens or comes back, not on every pill update.
+        Activated += (_, _) => RefreshMic();
+        RefreshMic();
         Refresh();
+    }
+
+    private void RefreshMic()
+    {
+        var count = 0;
+        try { count = NAudio.Wave.WaveIn.DeviceCount; } catch (Exception ex) { Log("mic count", ex); }
+        mic.Text = count switch
+        {
+            0 => "No microphone found. Plug one in, or let desktop apps use the microphone in Windows Settings, Privacy, Microphone.",
+            1 => "1 microphone found. OsmoDive uses the Windows default.",
+            _ => $"{count} microphones found. OsmoDive uses the Windows default.",
+        };
+        mic.Foreground = count == 0 ? Look.Warn : Look.Good;
     }
 
     private static string Capital(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
@@ -470,15 +486,6 @@ internal sealed class SettingsWindow : Window
         var e = main.Engine;
         claude.Text = e.Claude;
         claude.Foreground = e.ClaudeReady ? Look.Good : e.Claude.StartsWith("Checking", StringComparison.Ordinal) ? Look.Soft : Look.Warn;
-        var count = 0;
-        try { count = NAudio.Wave.WaveIn.DeviceCount; } catch (Exception ex) { Log("mic count", ex); }
-        mic.Text = count switch
-        {
-            0 => "No microphone found. Plug one in, or let desktop apps use the microphone in Windows Settings, Privacy, Microphone.",
-            1 => "1 microphone found. OsmoDive uses the Windows default.",
-            _ => $"{count} microphones found. OsmoDive uses the Windows default.",
-        };
-        mic.Foreground = count == 0 ? Look.Warn : Look.Good;
         typed.Text = main.TypeComboText;
         hooks.Text = main.HooksProblem ?? "";
         hooks.Visibility = main.HooksProblem is null ? Visibility.Collapsed : Visibility.Visible;
