@@ -5,7 +5,7 @@ import Foundation
 /// text of a request. Any failure returns nil and Apple's result is used instead.
 @MainActor final class Parakeet {
     private static let home = FileManager.default.homeDirectoryForCurrentUser.path
-    /// Made by Support/setup-speech.
+    /// Made by Support/setup-speech, which the app runs from its window.
     private static let python = home + "/Library/Application Support/Dive/speech/bin/python"
     private static let snapshots = home + "/.cache/huggingface/hub/models--mlx-community--parakeet-tdt-0.6b-v2/snapshots"
     static let longest = 45.0   // seconds of audio
@@ -54,6 +54,9 @@ import Foundation
         do { try p.run() } catch { return }
         process = p; pipe = stdin.fileHandleForWriting
     }
+
+    /// After a fresh install: start the helper without reopening the app.
+    func restart() { guard process == nil else { return }; starts = 0; launch() }
 
     private func read(_ row: [String: Any]) {
         if row["ready"] != nil { ready = true; return }

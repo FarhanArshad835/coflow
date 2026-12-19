@@ -29,6 +29,33 @@ struct Pill: View {
     }
 }
 
+/// Offers Parakeet speech on Apple silicon until it is installed. Apple's speech recognition keeps working meanwhile.
+struct SpeechSetupView: View {
+    @ObservedObject var engine: Engine
+    @ObservedObject var setup: SpeechSetup
+    var body: some View {
+        if !SpeechSetup.supported {
+            Text(SpeechSetup.intel).foregroundStyle(.secondary).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+        } else if setup.state == .done {
+            Label(engine.parakeet.ready ? "Parakeet speech is on." : "Parakeet speech is installed. If it does not start, reopen OsmoDive.", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+        } else if setup.needed {
+            VStack(alignment: .leading, spacing: 8) {
+                switch setup.state {
+                case .running(let step):
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(step).font(.subheadline) }
+                    Text("Keep OsmoDive open. Holding right Option still works with Apple speech meanwhile.").foregroundStyle(.secondary).font(.subheadline)
+                case .failed(let why):
+                    Text("Speech setup failed: \(why)").foregroundStyle(.orange).font(.subheadline)
+                    Button("Try again") { engine.setUpSpeech() }
+                default:
+                    Text("Parakeet understands you far better than Apple's speech recognition. It runs on this Mac.").foregroundStyle(.secondary).font(.subheadline)
+                    Button("Set up Parakeet speech (recommended, about 2.5 GB)") { engine.setUpSpeech() }.buttonStyle(.borderedProminent)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 struct Home: View {
     @ObservedObject var engine: Engine
     @State private var trusted = AXIsProcessTrusted()
@@ -50,6 +77,7 @@ struct Home: View {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 ForEach(tips, id: \.0) { tip in GridRow { Text(tip.0).foregroundStyle(.secondary); Text(tip.1) } }
             }
+            SpeechSetupView(engine: engine, setup: engine.speechSetup)
             if let hears {
                 HStack {
                     Text(hears.note).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
@@ -57,7 +85,7 @@ struct Home: View {
                 }
             }
             Toggle(isOn: Binding(get: { engine.handsFree }, set: { engine.setHandsFree($0) })) {
-                VStack(alignment: .leading, spacing: 2) { Text("Hands-free").font(.headline); Text(Parakeet.installed ? "Just talk. Double-tap right Option to switch. Say “stop listening” to end." : "Needs the speech model first: run Support/setup-speech in the OsmoDive folder, then reopen OsmoDive.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) { Text("Hands-free").font(.headline); Text(Parakeet.installed ? "Just talk. Double-tap right Option to switch. Say “stop listening” to end." : "Needs the speech model first. Set it up above.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch).disabled(!Parakeet.installed && !engine.handsFree)
             Toggle(isOn: $engine.nameOnly) {
                 VStack(alignment: .leading, spacing: 2) { Text("Only listen after “OsmoDive”").font(.headline); Text("Hands-free ignores all talk that does not start with its name. “Stop” always works.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
