@@ -36,7 +36,7 @@ Static members:
 ### Keys
 
 `static class Keys`
-- `List<string>? Keys.Parse(string raw)`: `"ctrl+shift+z"`, `"win+n"`, `"alt+f4"`. Modifiers: `ctrl alt shift win`. Aliases: `cmd`/`command`/`control` become `ctrl`, `option`/`opt` become `alt`, `windows`/`super`/`meta` become `win`, `enter` becomes `return`, `esc` becomes `escape`, `backspace` becomes `delete`, `del` becomes `forwarddelete`, `pgup`/`pgdn`, `plus`/`minus`.
+- `List<string>? Keys.Parse(string raw)`: `"ctrl+shift+z"`, `"win+n"`, `"alt+f4"`. Modifiers: `ctrl alt shift win`. Aliases: `cmd`/`command`/`control` become `ctrl`, `option`/`opt` become `alt`, `windows`/`super`/`meta` become `win`, `enter` becomes `return`, `esc` becomes `escape`, `backspace` becomes `delete`, `del` becomes `forwarddelete`, `pgup`/`pgdn`, `plus`/`minus`. A bare `win` (or `windows`) becomes `win+s`, which Safety asks about.
 - `IReadOnlyList<string> Keys.Modifiers` = `ctrl, alt, shift, win`.
 - `IReadOnlySet<string> Keys.Names`: every valid last key: `a-z`, `0-9`, `= - ] [ ' ; , / . \ `` ` ``, `return tab space delete escape forwarddelete home end pageup pagedown left right up down`, `f1`..`f12`. `delete` is Backspace, `forwarddelete` is Delete, `return` is Enter. The app layer maps these to virtual keys.
 
@@ -81,7 +81,7 @@ static bool    Safety.RunsCode(string bundle);
 static bool    Safety.IsPasswordApp(string nameOrExe);   // 1Password, Bitwarden, KeePass(XC), Dashlane, Credential Manager
 ```
 `bundle` is the process executable name (`WindowsTerminal.exe`, `Code.exe`, `powershell.exe`). Empty string means unknown and is treated as a code app (asks). `target` is the control a click or type step points at; `focus` is the control that has the keyboard. Run `verdict.InMode(asks)` for the "never ask" setting; it never unlocks `Deny`.
-`win+r` and `win+x` always return `Deny` (they reach a shell; `open` starts apps instead). `ctrl+alt+delete` and `ctrl+shift+escape` always return `Confirm`. `alt+f4` is `Confirm` everywhere.
+`win+r` and `win+x` always return `Deny` (they reach a shell; `open` starts apps instead). `ctrl+alt+delete` and `ctrl+shift+escape` always return `Confirm`. `alt+f4` and `win+s` are `Confirm` everywhere. Start and search (`SearchHost.exe`, `SearchApp.exe`, `StartMenuExperienceHost.exe`) count as code apps, so typing and Return there ask and are checked against the shell deny list (which also covers `Format-Volume`, `Clear-Disk`, `Remove-Partition`, `shutdown /s`, `net user`, `schtasks /create`, `wmic`, `takeown`, `icacls`, `reg add`, `rundll32`, `regsvr32`).
 
 ## Prompt
 
@@ -97,7 +97,7 @@ static IReadOnlyList<string> Prompt.Recent(IReadOnlyList<string> history);
 static string Prompt.Quote(string s, int max = 60);
 static string Prompt.Cut(string s, int max);
 ```
-`Prompt.Instructions` is what `ClaudeSession` and `ServerSession` send as the system prompt (about 11.5k characters plus app names).
+`Prompt.Instructions` is what `ClaudeSession` and `ServerSession` send as the system prompt (about 11.5k characters plus at most `Prompt.MostApps` = 150 app names, the first ones given).
 
 ## Brains
 
@@ -114,9 +114,18 @@ sealed class BrainError : Exception  // message is safe to show the owner
 
 `sealed class ClaudeSession : IBrain, IDisposable`
 - `ClaudeSession(string model, bool quick, string folder, IEnumerable<string>? apps = null, string? executable = null)`; `executable` is for tests.
-- `static string? Executable()`: `%USERPROFILE%\.local\bin\claude.exe`, then each PATH entry. Throws `BrainError` when only `claude.cmd` exists. Never uses `.cmd`.
-- Pure helpers: `static List<string> Candidates(string home, string? pathVar, char separator = ';')`, `static string? Locate(string home, string? pathVar, Func<string,bool> exists, char separator = ';')`.
-- Same arguments as the Mac, strips `CLAUDE*` and `ANTHROPIC*` env vars, stall watchdog (quick: 20 s first turn or picture, else 6 s; strong: 60 s), restarts after 16 turns or after `Forget()` when a picture was used. One turn at a time; extra calls queue.
+- `static string? Executable()`: `%USERPROFILE%\.local\bin\claude.exe`, `%LOCALAPPDATA%\Microsoft\WinGet\Links\claude.exe`, then each PATH entry (`%VARS%` expanded). When only an npm `claude.cmd` exists, a native `claude.exe` inside its package is used (`NativeBesideShim`); otherwise it throws `BrainError` (`ShimOnlyText`). Never runs `.cmd`.
+- Pure helpers: `Candidates(home, pathVar, separator = ';', localAppData = null, env = null)`, `Locate(home, pathVar, exists, separator = ';', localAppData = null, env = null)`, `Expand(text, env)`, `NativeBesideShim(shim)`, `Drops(envKey)`, `GitBash(exists, programFiles, programFilesX86, localAppData)`, `Limit(quick, turns, picture)`, `PromptFile(folder, pid, system)`.
+- Same arguments as the Mac, except the prompt goes in a UTF-8 file (no BOM) passed with `--system-prompt-file`. Strips `CLAUDE*` and `ANTHROPIC*` env vars but keeps `CLAUDE_CODE_GIT_BASH_PATH` and `CLAUDE_CONFIG_DIR`, and sets the first when Git Bash is found. Stall watchdog (quick: 40 s first turn or picture, else 10 s; strong: 60 s), restarts after 16 turns or after `Forget()` when a picture was used. One turn at a time; extra calls queue. Cancelling the running turn kills that process, starts the next queued turn, or warms a fresh process.
+- When the process ends on its own, the error is `Tail.Format(exitCode)`: the exit code and the last stderr lines. `static Action<string>? Diagnostics` receives short diagnostics for the app log.
+
+`static class Desktop` (pure rules for the app layer)
+- `IsShell(className, exe, visible = true, cloaked = false)`: taskbar, tray, task view, Start and search surfaces, invisible or cloaked windows.
+- `IsPopupOf(className, ownedByFront, popupStyle, toolWindow, exe)`: menus, combo lists, Chromium popups and owned windows; never the desktop, tooltips or tool windows.
+- `TalkKeys`, `Talk(id)`, `DefaultTalkKey` (`rightctrl`), `FreshPress(holding, lastDownMs, nowMs)`, `TalkShowMs` (250).
+- `TypingPace(exe)`: 8 characters per batch and 10 ms, or 4 and 15 ms for browsers, terminals and Electron apps.
+- `TypeCombos`, `TypeCombo(id)`, `TypeComboOrder(id)`: the typed-box hotkeys, Ctrl+Alt+Space first.
+- `HeldModifiers`: Shift, Ctrl, Alt, both Win keys.
 
 `sealed class ServerSession : IBrain, IDisposable` (OpenAI chat format over HTTP, no redirects)
 - `ServerSession(Uri server, string model, string? key, bool local, IEnumerable<string>? apps = null, HttpMessageHandler? handler = null)`
@@ -149,11 +158,11 @@ Use `ModelChoice.KeyName` as the `server` argument.
 
 - Types: `AsyncThrowingStream<String>` became `IAsyncEnumerable<string>` plus `CancellationToken`. `CGRect`/`CGPoint` became `RectD`/`PointD`. `URL` became `Uri`. Swift enums with payloads became sealed record hierarchies (`Step`, `Local`, `Verdict`). `OpenTalk` is a static class with `OpenTalkKind`.
 - `Router`, `RoomEar` and `Glimpse` are classes, not structs.
-- Prompt: Windows text ("Windows PC", ctrl, Start menu and `win+s`, File Explorer, title bar menus, Settings, `alt+f4` to close, `ctrl+w` for a tab) and a `Platform` switch. All step verbs, safety, picture and note rules are unchanged in meaning. A new bullet teaches Windows habits.
-- Keys: Mac virtual key codes are gone; `Keys.Names` is a name set (adds `f1`..`f12`, `\` and backtick). Modifiers are `ctrl alt shift win`; `cmd` and `option` are aliases. A lone `win` is not a valid key step; use `win+s` or `win+n`.
+- Prompt: Windows text ("Windows PC", ctrl, start apps with `open`, `delete` is Backspace, File Explorer, title bar menus, Settings, `alt+f4` to close, `ctrl+w` for a tab) and a `Platform` switch. All step verbs, safety, picture and note rules are unchanged in meaning. A new bullet teaches Windows habits.
+- Keys: Mac virtual key codes are gone; `Keys.Names` is a name set (adds `f1`..`f12`, `\` and backtick). Modifiers are `ctrl alt shift win`; `cmd` and `option` are aliases. A lone `win` becomes `win+s`.
 - Router fixed phrases use ctrl (`redo` is `ctrl+y`).
 - Safety: `bundle` is an executable name. New code-app, guarded-app and password-app lists; PowerShell and cmd danger patterns added; `win+r` and `win+x` are refused, `ctrl+alt+delete` and `ctrl+shift+escape` always ask; shell text check strips cmd carets and covers PowerShell aliases, encoded commands and download cradles; safe combos use ctrl (`alt+tab` replaces `cmd+tab`, `ctrl+y` added). `MeantCode` also accepts "powershell" and "cmd".
-- `ClaudeSession`: claude.exe lookup is a pure function (`Candidates`, `Locate`). Process via `System.Diagnostics.Process`, UTF-8, async line reading. No `F_SETNOSIGPIPE`; a broken pipe throws and becomes "Claude stopped. Try again." PATH gets the claude folder prepended instead of replaced. Cancelling the token of the running turn stops the caller waiting; the process finishes that turn in the background (the Mac has no per-turn cancel either).
+- `ClaudeSession`: claude.exe lookup is a pure function (`Candidates`, `Locate`). Process via `System.Diagnostics.Process`, UTF-8, async line reading. No `F_SETNOSIGPIPE`; a broken pipe throws and becomes "Claude stopped. Try again." PATH gets the claude folder prepended instead of replaced. Cancelling the token of the running turn tears that process down, so the next request never waits behind it.
 - `ServerSession`: `HttpClient` with a "no redirects" handler. Idle and total timeouts are the same numbers (45/90 s remote, 90/180 s local) but are enforced per read and per request. `Models()` takes an optional handler for tests.
 - `ModelChoice.Brains` throws for ChatGPT (no `CodexSession`). `KeyName` omits the port only when it is the scheme default (`Uri` cannot tell an explicit `:443` from none).
 - `Sites.Url` percent-encodes with `Uri.EscapeDataString` (same unreserved set as the Swift code).
