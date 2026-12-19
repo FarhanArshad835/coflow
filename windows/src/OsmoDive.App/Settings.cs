@@ -26,6 +26,8 @@ internal sealed class Settings
     [JsonPropertyName("model")] public ModelChoice Model { get; set; } = new(ModelKind.Claude);
     /// <summary>Ask GitHub once a day for a newer OsmoDive. On by default.</summary>
     [JsonPropertyName("checkUpdates")] public bool CheckUpdates { get; set; } = true;
+    /// <summary>Share anonymous usage data (on by default). See <see cref="Usage"/> and the README's privacy section.</summary>
+    [JsonPropertyName("analytics")] public bool Analytics { get; set; } = true;
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OsmoDive");
     public static string LocalFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OsmoDive");
@@ -63,5 +65,6 @@ internal sealed class Settings
             System.IO.File.Move(temp, File, true);
         }
         catch (Exception e) { Native.Log("save settings", e); }
+        Usage.Saved(this);
     }
 }

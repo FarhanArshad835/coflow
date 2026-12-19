@@ -19,11 +19,11 @@ internal static class Program
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            if (e.ExceptionObject is Exception ex) Log("crash", ex);
+            if (e.ExceptionObject is Exception ex) { Log("crash", ex); Usage.Error(ex, "crash", true); }
             // The process ends now. Without this the tray keeps a dead icon until the mouse passes over it.
             running?.RemoveTray();
         };
-        TaskScheduler.UnobservedTaskException += (_, e) => { Log("task", e.Exception); e.SetObserved(); };
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log("task", e.Exception); Usage.Error(e.Exception, "task", false); e.SetObserved(); };
 
         using var mutex = new Mutex(true, MutexName, out var first);
         if (!first)
@@ -47,6 +47,7 @@ internal static class Program
         app.DispatcherUnhandledException += (_, e) =>
         {
             Log("ui", e.Exception);
+            Usage.Error(e.Exception, "ui", false);
             e.Handled = true;
             main.Oops();
         };
@@ -101,6 +102,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     public void Start()
     {
+        Usage.Start(Settings);
         // Speech comes first so the warm-up starts at once, with the saved choices.
         Try("speech", () =>
         {
@@ -362,5 +364,6 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             messages.Dispose();
         }
         RemoveTray();
+        Usage.Finish();
     }
 }

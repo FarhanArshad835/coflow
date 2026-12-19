@@ -154,10 +154,14 @@ internal static class SpeechSetup
 
     private static async Task Install(SpeechModel m, IProgress<SpeechProgress>? progress, CancellationToken token)
     {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var fresh = false;
         try
         {
             if (!Installed(m.Engine, m.Id))
             {
+                fresh = true;
+                Usage.Setup("speech", "started");
                 Directory.CreateDirectory(ModelsFolder);
                 var download = Path.Combine(ModelsFolder, m.Archive ? m.Id + ".tar.bz2" : m.Files[0]);
                 var part = download + ".part";
@@ -181,9 +185,15 @@ internal static class SpeechSetup
                 await warm(token);
             }
             Report(progress, new SpeechProgress(m.Engine, SpeechStage.Ready, 1));
+            if (fresh)
+            {
+                Usage.Setup("speech", "done", seconds: clock.Elapsed.TotalSeconds);
+                Usage.Speech(m.Engine, installSeconds: clock.Elapsed.TotalSeconds);
+            }
         }
         catch (OperationCanceledException)
         {
+            if (fresh) Usage.Setup("speech", "failed", "cancelled", clock.Elapsed.TotalSeconds);
             lock (gate) progressNow = null;
             Raise();
             throw;
@@ -191,6 +201,7 @@ internal static class SpeechSetup
         catch (Exception e)
         {
             Native.Log("speech install", e);
+            Usage.Setup("speech", "failed", e.GetType().Name, clock.Elapsed.TotalSeconds);
             var text = e switch
             {
                 DiveError d => d.Message,

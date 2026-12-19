@@ -441,6 +441,7 @@ internal sealed class SettingsWindow : Window
         {
             s.Children.Add(new TextBlock { Text = "Welcome to OsmoDive", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
             s.Children.Add(Note("Hold a key, say what you want done on this PC, let go. Check these once, then you are set."));
+            s.Children.Add(Usage.Notice(welcome));
         }
 
         var claudeCard = Card("Claude Code");
@@ -516,6 +517,7 @@ internal sealed class SettingsWindow : Window
         }
 
         if (!welcome) s.Children.Add(UpdateCard.Build(main.Updater));
+        s.Children.Add(Usage.Card(main));
         s.Children.Add(hooks);
 
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };

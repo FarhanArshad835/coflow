@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+# The smoke test and the functional check start the real app. CI runs send no usage data.
+env:
+  OSMODIVE_NO_ANALYTICS: "1"
+
 jobs:
   mac:
     name: macOS (Swift build and tests)

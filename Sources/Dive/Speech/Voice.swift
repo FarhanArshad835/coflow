@@ -56,7 +56,9 @@ final class Voice {
         let id = generation
         startup = Task { [weak self] in
             guard !Task.isCancelled else { return }
+            let first = AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
             let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+            if first { Usage.setup("mic", allowed ? "done" : "failed", kind: allowed ? nil : "denied") }
             guard let self, id == self.generation else { return }
             guard allowed else {
                 self.fail("Enable Microphone for OsmoDive under Privacy & Security.")
