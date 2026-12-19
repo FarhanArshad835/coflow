@@ -77,7 +77,6 @@ internal sealed class Engine
     /// <summary>The last eight requests, what came of them and where. Memory only, never on disk.</summary>
     private readonly List<(long At, Front? Home, Done Done)> talk = new();
     private readonly List<string> waiting = new();
-    private readonly HashSet<int> awake = new();
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private Job? job;
     private int count;
@@ -95,6 +94,9 @@ internal sealed class Engine
     };
     private static readonly string[] YesWords = { "yes", "yes please", "yeah", "yep", "do it", "go ahead", "confirm" };
 
+    /// <summary>Raised on a worker thread when the installed app names are known.</summary>
+    public event Action<IReadOnlyList<string>>? AppsLoaded;
+
     public Engine(Settings settings) { this.settings = settings; }
 
     /// <summary>Reads the installed apps (their names go in the AI's instructions), then starts the AI and checks the Claude sign-in.</summary>
@@ -103,6 +105,7 @@ internal sealed class Engine
         try
         {
             apps = await Apps.LoadAsync();
+            AppsLoaded?.Invoke(apps.Names.ToArray());
             (fast, spare, strong) = settings.Model.Brains(BrainFolder, apps.Names, null);
             _ = CheckClaude();
         }
@@ -740,10 +743,11 @@ internal sealed class Engine
                 // Windows has no notification list to read through UI Automation reliably yet; the panel opens and the next look reads it.
                 // Win+N on Windows 11; Win+A (Action Center) on Windows 10, where Win+N does nothing.
                 // This step never reads the front window, so it works whether or not Front.Current() filters shell windows.
-                // TODO(merge with fix/windows-quality): the panel is a ShellExperienceHost CoreWindow, which Front.Current()
-                // returns as null there. The next look must read it through Front.CurrentAny().
+                // The panel is a ShellExperienceHost CoreWindow, which Front.Current() returns as null, so the next look
+                // reads it through Front.CurrentAny() (Here keeps j.Home when Front.Current() has nothing).
                 Input.Keys(Launch.NotificationKeys(Environment.OSVersion.Version.Build)); j.Acted();
                 await Task.Delay(700, token);
+                if (Front.CurrentAny() is { } panel) j.Home = panel;
                 return "opened notifications";
             case Step.Open o:
             {
