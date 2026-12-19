@@ -40,6 +40,15 @@ jobs:
         run: |
           dotnet publish src/OsmoDive.App -c Release -r win-x64 --self-contained false -o out/win-x64
           dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained false -o out/win-arm64
+      - name: Smoke test (start the app on real Windows)
+        shell: pwsh
+        run: ./ci/smoke.ps1 -Exe out/win-x64/OsmoDive.exe -Shots out/smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: osmodive-windows-smoke
+          path: windows/out/smoke
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: osmodive-windows-early
