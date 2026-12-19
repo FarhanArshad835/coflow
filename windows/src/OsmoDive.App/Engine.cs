@@ -139,6 +139,8 @@ internal sealed class Engine
         {
             await foreach (var _ in fast.Lines("App: none\nTargets:\n(none)\nRequest: reply done")) { }
             SetClaude("Claude Code for Windows, signed in", true);
+            // The second quick session has its own slow first turn. Spend it now too.
+            if (spare is not null && !ReferenceEquals(spare, fast)) spare.Warm();
         }
         catch (BrainError e) { SetClaude(e.Message + " " + SignInText, false); }
         catch (OperationCanceledException) { SetClaude("Claude Code for Windows is installed", false); }
@@ -158,8 +160,12 @@ internal sealed class Engine
     {
         if (Question is null)
         {
-            if (job is null) StepAside();
-            if (Front.Current() is { } front) early = Task.Run(() => screen.Scan(front));
+            // A running request keeps its app in front, and reads the screen itself.
+            if (job is null)
+            {
+                StepAside();
+                if (Front.Current() is { } front) early = Task.Run(() => screen.Scan(front));
+            }
         }
         Listening = true;
         Phase = Phase.Listening;
@@ -191,11 +197,11 @@ internal sealed class Engine
         Handle(text);
     }
 
-    /// <summary>OsmoDive's own window is never the thing to control.</summary>
+    /// <summary>OsmoDive's own windows, the taskbar, Start and search are never the thing to control: go back to the last app.</summary>
     public void StepAside()
     {
         var front = Native.GetForegroundWindow();
-        if (front != 0 && Native.Pid(front) == Environment.ProcessId && LastApp != 0) Native.Raise(LastApp);
+        if (LastApp != 0 && (front == 0 || Native.Pid(front) == Environment.ProcessId || Front.IsShell(front))) Native.Raise(LastApp);
     }
 
     /// <summary>The owner used the mouse or keyboard. While a question is open that is expected, so only Escape ends it.</summary>
