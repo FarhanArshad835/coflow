@@ -55,6 +55,7 @@ public sealed class ClaudeSession : IBrain, IDisposable
     private long lastWord = Environment.TickCount64;
     private Request? reply;
     private bool busy, pictured, stale;
+    private Tail errors = new();
 
     public ClaudeSession(string model, bool quick, string folder, IEnumerable<string>? apps = null, string? executable = null)
     {
@@ -65,35 +66,90 @@ public sealed class ClaudeSession : IBrain, IDisposable
     // ---- Finding claude.exe -------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The places to look for claude.exe, in order: the native installer's folder under the home folder, then each PATH entry.
-    /// Pure, so tests can run it on any system. claude.cmd is never a candidate: cmd.exe cuts a command line at 8,191 characters
-    /// and the system prompt alone is longer.
+    /// The places to look for claude.exe, in order: the native installer's folder under the home folder, the WinGet links
+    /// folder, then each PATH entry (with %VARS% expanded). Pure, so tests can run it on any system. claude.cmd is never a
+    /// candidate: cmd.exe cuts a command line at 8,191 characters and quoting through it is unsafe.
     /// </summary>
-    public static List<string> Candidates(string home, string? pathVar, char separator = ';')
+    public static List<string> Candidates(string home, string? pathVar, char separator = ';', string? localAppData = null, Func<string, string?>? env = null)
     {
         var list = new List<string>();
         if (!string.IsNullOrEmpty(home)) list.Add(Path.Combine(home, ".local", "bin", "claude.exe"));
-        foreach (var raw in (pathVar ?? "").Split(separator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var dir = raw.Trim().Trim('"');
-            if (dir.Length > 0) list.Add(Path.Combine(dir, "claude.exe"));
-        }
+        if (!string.IsNullOrEmpty(localAppData)) list.Add(Path.Combine(localAppData, "Microsoft", "WinGet", "Links", "claude.exe"));
+        foreach (var dir in PathDirs(pathVar, separator, env)) list.Add(Path.Combine(dir, "claude.exe"));
         return list.Distinct().ToList();
     }
 
-    /// <summary>The same folders, looking for the .cmd wrapper only to tell the owner what to install.</summary>
-    internal static List<string> CmdCandidates(string home, string? pathVar, char separator = ';') =>
-        Candidates(home, pathVar, separator).Select(p => Path.ChangeExtension(p, ".cmd")).ToList();
+    /// <summary>PATH entries, trimmed, unquoted and with %NAME% expanded. Windows stores some entries unexpanded.</summary>
+    internal static IEnumerable<string> PathDirs(string? pathVar, char separator, Func<string, string?>? env)
+    {
+        foreach (var raw in (pathVar ?? "").Split(separator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var dir = Expand(raw.Trim().Trim('"'), env);
+            if (dir.Length > 0) yield return dir;
+        }
+    }
+
+    /// <summary>Replaces %NAME% with its value. Unknown names stay as written, as cmd.exe does.</summary>
+    public static string Expand(string text, Func<string, string?>? env)
+    {
+        if (env is null || !text.Contains('%')) return text;
+        var sb = new StringBuilder();
+        int i = 0;
+        while (i < text.Length)
+        {
+            var start = text.IndexOf('%', i);
+            var end = start < 0 ? -1 : text.IndexOf('%', start + 1);
+            if (start < 0 || end < 0) { sb.Append(text, i, text.Length - i); break; }
+            sb.Append(text, i, start - i);
+            var name = text[(start + 1)..end];
+            if (name.Length > 0 && env(name) is { } value) { sb.Append(value); i = end + 1; }
+            else { sb.Append('%').Append(name); i = end; }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The same folders, looking for the npm .cmd shim.</summary>
+    internal static List<string> CmdCandidates(string home, string? pathVar, char separator = ';', string? localAppData = null, Func<string, string?>? env = null) =>
+        Candidates(home, pathVar, separator, localAppData, env).Select(p => Path.ChangeExtension(p, ".cmd")).ToList();
 
     /// <summary>
-    /// The first claude.exe that exists, or null. Throws a <see cref="BrainError"/> when only a claude.cmd exists.
+    /// Where an npm install keeps a native claude.exe next to its claude.cmd shim. The shim itself is never run:
+    /// it goes through cmd.exe, which cuts long command lines and re-reads quotes.
     /// </summary>
-    public static string? Locate(string home, string? pathVar, Func<string, bool> exists, char separator = ';')
+    public static List<string> NativeBesideShim(string shim)
     {
-        var exe = Candidates(home, pathVar, separator).FirstOrDefault(exists);
+        var dir = Path.GetDirectoryName(shim) ?? "";
+        var package = Path.Combine(dir, "node_modules", "@anthropic-ai", "claude-code");
+        var list = new List<string>
+        {
+            Path.Combine(package, "bin", "claude.exe"),
+            Path.Combine(package, "claude.exe"),
+        };
+        foreach (var arch in new[] { "win32-x64", "win32-arm64" })
+        {
+            var native = "claude-code-" + arch;
+            list.Add(Path.Combine(dir, "node_modules", "@anthropic-ai", native, "claude.exe"));
+            list.Add(Path.Combine(dir, "node_modules", "@anthropic-ai", native, "bin", "claude.exe"));
+            list.Add(Path.Combine(package, "node_modules", "@anthropic-ai", native, "claude.exe"));
+            list.Add(Path.Combine(package, "node_modules", "@anthropic-ai", native, "bin", "claude.exe"));
+        }
+        return list;
+    }
+
+    public const string ShimOnlyText = "Only the npm claude.cmd was found, without a native claude.exe. OsmoDive needs the native Claude Code for Windows (claude.exe): in PowerShell run irm https://claude.ai/install.ps1 | iex, sign in, then try again.";
+
+    /// <summary>
+    /// The first claude.exe that exists, or null. An npm install counts when its package holds a native claude.exe.
+    /// Throws a <see cref="BrainError"/> when only a claude.cmd shim exists.
+    /// </summary>
+    public static string? Locate(string home, string? pathVar, Func<string, bool> exists, char separator = ';', string? localAppData = null, Func<string, string?>? env = null)
+    {
+        var exe = Candidates(home, pathVar, separator, localAppData, env).FirstOrDefault(exists);
         if (exe is not null) return exe;
-        if (CmdCandidates(home, pathVar, separator).Any(exists))
-            throw new BrainError("Only claude.cmd was found. OsmoDive needs the native Claude Code for Windows (claude.exe). Install the native Claude Code, sign in, then try again.");
+        var shims = CmdCandidates(home, pathVar, separator, localAppData, env).Where(exists).ToList();
+        foreach (var shim in shims)
+            if (NativeBesideShim(shim).FirstOrDefault(exists) is { } native) return native;
+        if (shims.Count > 0) throw new BrainError(ShimOnlyText);
         return null;
     }
 
@@ -101,8 +157,49 @@ public sealed class ClaudeSession : IBrain, IDisposable
     {
         var home = Environment.GetEnvironmentVariable("USERPROFILE");
         if (string.IsNullOrEmpty(home)) home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return Locate(home, Environment.GetEnvironmentVariable("PATH"), File.Exists, Path.PathSeparator);
+        var local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        if (string.IsNullOrEmpty(local)) local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Locate(home, Environment.GetEnvironmentVariable("PATH"), File.Exists, Path.PathSeparator, local, Environment.GetEnvironmentVariable);
     }
+
+    // ---- The child's environment ---------------------------------------------------------------------------------
+
+    /// <summary>Claude Code reads these two to find Git Bash and its login folder. Every other CLAUDE* and ANTHROPIC* variable is dropped.</summary>
+    private static readonly HashSet<string> KeptClaudeVars = new(StringComparer.OrdinalIgnoreCase) { "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR" };
+
+    /// <summary>True for a variable the child must not inherit (it could point Claude Code at another account, key or setting).</summary>
+    public static bool Drops(string key) =>
+        (key.StartsWith("CLAUDE", StringComparison.OrdinalIgnoreCase) || key.StartsWith("ANTHROPIC", StringComparison.OrdinalIgnoreCase)) && !KeptClaudeVars.Contains(key);
+
+    /// <summary>Git Bash in its usual places. Claude Code for Windows looks for it at start; the first that exists wins.</summary>
+    public static string? GitBash(Func<string, bool> exists, string? programFiles, string? programFilesX86, string? localAppData)
+    {
+        var list = new List<string>();
+        foreach (var pf in new[] { programFiles, @"C:\Program Files" })
+            if (!string.IsNullOrEmpty(pf)) list.Add(Path.Combine(pf, "Git", "bin", "bash.exe"));
+        foreach (var pf in new[] { programFilesX86, @"C:\Program Files (x86)" })
+            if (!string.IsNullOrEmpty(pf)) list.Add(Path.Combine(pf, "Git", "bin", "bash.exe"));
+        if (!string.IsNullOrEmpty(localAppData)) list.Add(Path.Combine(localAppData, "Programs", "Git", "bin", "bash.exe"));
+        return list.Distinct().FirstOrDefault(exists);
+    }
+
+    // ---- Timing --------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// How long a turn may go without a new word. The first turn of a fresh process loads Claude Code and is slow on
+    /// Windows, so it gets 40 s; later quick turns 10 s. The strong model thinks, so it gets a minute.
+    /// </summary>
+    public static int Limit(bool quick, int turns, bool picture) => quick ? (turns <= 1 || picture ? 40_000 : 10_000) : 60_000;
+
+    /// <summary>Where the system prompt is written for --system-prompt-file: one file per process and prompt.</summary>
+    public static string PromptFile(string folder, int pid, string system)
+    {
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(system)))[..12].ToLowerInvariant();
+        return Path.Combine(folder, "prompts", $"system-{pid}-{hash}.txt");
+    }
+
+    /// <summary>Set by the app to write short diagnostics (never the owner's words) to its log.</summary>
+    public static Action<string>? Diagnostics { get; set; }
 
     // ---- IBrain --------------------------------------------------------------------------------------------------
 
@@ -121,12 +218,30 @@ public sealed class ClaudeSession : IBrain, IDisposable
         var channel = Channel.CreateUnbounded<string>();
         var request = new Request { Turn = turn, Picture = picture, Out = channel.Writer };
         lock (gate) { waiting.Add(request); Next(); }
-        using var registration = cancellationToken.Register(() =>
-        {
-            lock (gate) { waiting.Remove(request); }
-            request.Finish(new OperationCanceledException(cancellationToken));
-        });
+        using var registration = cancellationToken.Register(() => Cancel(request, cancellationToken));
         await foreach (var line in channel.Reader.ReadAllAsync(CancellationToken.None)) yield return line;
+    }
+
+    /// <summary>
+    /// A cancelled request leaves the queue. When it is the one Claude is answering, that turn is torn down and a fresh
+    /// process warms up, so the next request never waits behind a reply nobody reads.
+    /// </summary>
+    private void Cancel(Request request, CancellationToken token)
+    {
+        var rewarm = false;
+        lock (gate)
+        {
+            if (!waiting.Remove(request) && ReferenceEquals(reply, request))
+            {
+                var old = process;
+                process = null; input = null; busy = false; reply = null;
+                Kill(old);
+                Next();
+                rewarm = !busy && waiting.Count == 0;
+            }
+        }
+        request.Finish(new OperationCanceledException(token));
+        if (rewarm) Warm();
     }
 
     public void Stop() { lock (gate) Teardown(null); }
@@ -196,7 +311,7 @@ public sealed class ClaudeSession : IBrain, IDisposable
                 {
                     if (!busy || turnId != id) return;
                     // The first turn of a fresh process is slower.
-                    var limit = quick ? (turns <= 1 || slow ? 20_000 : 6_000) : 60_000;
+                    var limit = Limit(quick, turns, slow);
                     if (Environment.TickCount64 - lastWord < limit) continue;
                     Teardown(new BrainError("Claude took too long, so I stopped. Try again."));
                     if (!busy && waiting.Count == 0) Warm();
@@ -212,6 +327,14 @@ public sealed class ClaudeSession : IBrain, IDisposable
         var path = executableOverride ?? Executable()
             ?? throw new BrainError("Claude Code is not installed. Install it and sign in, or choose another AI model in the OsmoDive window.");
         Directory.CreateDirectory(folder);
+        // The prompt goes in a file: a long command line is fragile on Windows, and the file keeps quotes and line breaks exact.
+        var promptFile = PromptFile(folder, Environment.ProcessId, system);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(promptFile)!);
+            File.WriteAllText(promptFile, system, new UTF8Encoding(false));
+        }
+        catch (Exception e) { throw new BrainError("OsmoDive could not write its instructions file: " + e.GetType().Name); }
         var info = new ProcessStartInfo(path)
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder,
@@ -220,12 +343,15 @@ public sealed class ClaudeSession : IBrain, IDisposable
         };
         foreach (var a in new[] { "-p", "--model", model, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                                   "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-                                  "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system })
+                                  "--disable-slash-commands", "--no-session-persistence", "--system-prompt-file", promptFile })
             info.ArgumentList.Add(a);
         if (!quick) { info.ArgumentList.Add("--effort"); info.ArgumentList.Add("low"); }
         foreach (var key in info.Environment.Keys.ToList())
-            if (key.StartsWith("CLAUDE", StringComparison.OrdinalIgnoreCase) || key.StartsWith("ANTHROPIC", StringComparison.OrdinalIgnoreCase))
-                info.Environment.Remove(key);
+            if (Drops(key)) info.Environment.Remove(key);
+        if (OperatingSystem.IsWindows() && !info.Environment.Keys.Any(k => k.Equals("CLAUDE_CODE_GIT_BASH_PATH", StringComparison.OrdinalIgnoreCase))
+            && GitBash(File.Exists, Environment.GetEnvironmentVariable("ProgramFiles"), Environment.GetEnvironmentVariable("ProgramFiles(x86)"),
+                       Environment.GetEnvironmentVariable("LOCALAPPDATA")) is { } bash)
+            info.Environment["CLAUDE_CODE_GIT_BASH_PATH"] = bash;
         if (quick) info.Environment["MAX_THINKING_TOKENS"] = "0";
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
@@ -235,10 +361,16 @@ public sealed class ClaudeSession : IBrain, IDisposable
         }
         var p = new Process { StartInfo = info };
         text = ""; turns = 0; pictured = false; stale = false;
-        p.Start();
+        var tail = errors = new Tail();
+        p.ErrorDataReceived += (_, e) => { if (e.Data is { } line) tail.Add(line); };
+        try { p.Start(); }
+        catch (Exception e)
+        {
+            Diagnostics?.Invoke("claude start failed: " + e.GetType().Name + ": " + e.Message);
+            throw new BrainError("Claude Code could not start: " + Core.Text.Prefix(e.Message, 120));
+        }
         process = p; input = p.StandardInput;
         input.AutoFlush = false;
-        p.ErrorDataReceived += (_, _) => { };
         p.BeginErrorReadLine();
         _ = Task.Run(() => ReadLoop(p));
     }
@@ -258,9 +390,25 @@ public sealed class ClaudeSession : IBrain, IDisposable
             }
         }
         catch (Exception) { }
+        lock (gate) { if (!ReferenceEquals(p, process)) return; }
+        // The output ended. Give the process a moment to exit and its error stream to drain, so the owner hears the real reason.
+        int? code = null;
+        try
+        {
+            if (await Task.Run(() => p.WaitForExit(2000)).ConfigureAwait(false))
+            {
+                await Task.WhenAny(Task.Run(() => p.WaitForExit()), Task.Delay(500)).ConfigureAwait(false);
+                code = p.ExitCode;
+            }
+        }
+        catch (Exception) { }
+        Tail tail;
+        lock (gate) tail = errors;
+        var said = tail.Format(code);
+        Diagnostics?.Invoke("claude exited" + (code is { } c ? $" with code {c}" : "") + (tail.Lines.Count > 0 ? ": " + string.Join(" | ", tail.Lines) : ""));
         lock (gate)
         {
-            if (ReferenceEquals(p, process)) Teardown(new BrainError("Claude stopped. Open Claude Code and check you are signed in."));
+            if (ReferenceEquals(p, process)) Teardown(new BrainError(said));
         }
     }
 
@@ -324,5 +472,42 @@ public sealed class ClaudeSession : IBrain, IDisposable
                 return;
             }
         }
+    }
+}
+
+/// <summary>The last lines Claude Code wrote to its error stream, so a failed start can say why.</summary>
+public sealed class Tail
+{
+    private readonly object gate = new();
+    private readonly Queue<string> lines = new();
+    public const int Most = 10;
+
+    public void Add(string line)
+    {
+        var t = line.Trim();
+        if (t.Length == 0) return;
+        lock (gate)
+        {
+            lines.Enqueue(Text.Prefix(t, 300));
+            while (lines.Count > Most) lines.Dequeue();
+        }
+    }
+
+    public IReadOnlyList<string> Lines { get { lock (gate) return lines.ToList(); } }
+
+    /// <summary>
+    /// What the owner sees when the process ended: the exit code and the last error lines, short. Without any error
+    /// text a signed-out login is the usual reason.
+    /// </summary>
+    public string Format(int? exitCode)
+    {
+        var last = Lines.Skip(Math.Max(0, Lines.Count - 2)).ToList();
+        var code = exitCode is { } c ? $" (exit code {c})" : "";
+        if (last.Count == 0) return $"Claude stopped{code}. Open Claude Code and check you are signed in.";
+        var why = Text.Prefix(string.Join(" | ", last), 220);
+        var login = last.Any(l => l.Contains("login", StringComparison.OrdinalIgnoreCase) || l.Contains("log in", StringComparison.OrdinalIgnoreCase)
+                                  || l.Contains("sign in", StringComparison.OrdinalIgnoreCase) || l.Contains("signed in", StringComparison.OrdinalIgnoreCase)
+                                  || l.Contains("auth", StringComparison.OrdinalIgnoreCase) || l.Contains("api key", StringComparison.OrdinalIgnoreCase));
+        return $"Claude stopped{code}: {why}" + (login ? " Check you are signed in." : "");
     }
 }

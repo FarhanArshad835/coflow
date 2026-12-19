@@ -206,9 +206,55 @@ public class ModelTests
             var text = File.ReadAllText(seen);
             Assert.DoesNotContain("ANTHROPIC_API_KEY", text);
             Assert.Contains("MAX_THINKING_TOKENS=0", text);
-            Assert.Contains("--system-prompt You control a Windows PC", text);
+            Assert.Contains("--system-prompt-file ", text);
+            var prompt = Directory.GetFiles(Path.Combine(dir, "prompts"), "system-*.txt").Single();
+            var bytes = File.ReadAllBytes(prompt);
+            Assert.False(bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF);
+            Assert.StartsWith("You control a Windows PC", File.ReadAllText(prompt));
+            Assert.Contains(prompt, text);
         }
         finally { Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", null); }
+    }
+
+    [Fact]
+    public async Task ClaudeSessionSaysWhyTheProcessEnded()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var exe = Fake("""
+            echo "Claude Code on Windows requires git-bash" >&2
+            exit 3
+            """);
+        using var s = new ClaudeSession("m", true, Path.GetDirectoryName(exe)!, null, exe);
+        var r = await Collect(s);
+        Assert.Empty(r.Lines);
+        Assert.Equal("Claude stopped (exit code 3): Claude Code on Windows requires git-bash", r.Error);
+    }
+
+    [Fact]
+    public async Task ACancelledTurnDoesNotHoldUpTheNextOne()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        // A turn that says "slow" never gets an answer; every other turn is answered at once.
+        var exe = Fake("""
+            while IFS= read -r line; do
+              case "$line" in
+                *slow*) ;;
+                *) printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"done\n"}}}'
+                   printf '%s\n' '{"type":"result","is_error":false,"result":"x"}' ;;
+              esac
+            done
+            """);
+        using var s = new ClaudeSession("m", true, Path.GetDirectoryName(exe)!, null, exe);
+        using var cts = new CancellationTokenSource();
+        var slow = Task.Run(async () => { await foreach (var _ in s.Lines("slow", null, cts.Token)) { } });
+        await Task.Delay(300);
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => slow);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var next = await Collect(s, "quick");
+        Assert.Null(next.Error);
+        Assert.Equal(new[] { "done" }, next.Lines);
+        Assert.True(clock.ElapsedMilliseconds < 5000);
     }
 
     [Fact]
