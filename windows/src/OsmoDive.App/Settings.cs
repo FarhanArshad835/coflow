@@ -24,6 +24,8 @@ internal sealed class Settings
     [JsonPropertyName("micDevice")] public string? MicDevice { get; set; }
     /// <summary>Only the Claude plan works on Windows for now. Local models and API keys come later.</summary>
     [JsonPropertyName("model")] public ModelChoice Model { get; set; } = new(ModelKind.Claude);
+    /// <summary>Share anonymous usage data (on by default). See <see cref="Usage"/> and the README's privacy section.</summary>
+    [JsonPropertyName("analytics")] public bool Analytics { get; set; } = true;
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OsmoDive");
     public static string LocalFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OsmoDive");
@@ -61,5 +63,6 @@ internal sealed class Settings
             System.IO.File.Move(temp, File, true);
         }
         catch (Exception e) { Native.Log("save settings", e); }
+        Usage.Saved(this);
     }
 }

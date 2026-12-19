@@ -79,7 +79,9 @@ internal sealed class Speech : IDisposable
     public bool Start()
     {
         Stop();
-        return mic.Begin();
+        var ok = mic.Begin();
+        Usage.Mic(ok);
+        return ok;
     }
 
     /// <summary>Records 250 ms more, stops and returns the audio (16 kHz mono), or null for a tap, silence or a stop.</summary>
@@ -145,8 +147,10 @@ internal sealed class Speech : IDisposable
             recognizer = null; loadedKey = null;
             try
             {
+                var loading = System.Diagnostics.Stopwatch.StartNew();
                 recognizer = Recognizers.Load(engine, SpeechSetup.WhisperModel);
                 loadedKey = key;
+                Usage.Speech(engine, loadMs: loading.Elapsed.TotalMilliseconds);
                 return recognizer;
             }
             catch (DiveError e)

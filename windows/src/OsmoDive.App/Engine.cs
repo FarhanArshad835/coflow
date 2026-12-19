@@ -134,18 +134,19 @@ internal sealed class Engine
         if (fast is null) return;
         try
         {
-            if (ClaudeSession.Executable() is null) { SetClaude(InstallText, false); return; }
+            if (ClaudeSession.Executable() is null) { SetClaude(InstallText, false); Usage.Setup("claude_code", "failed", "not_installed"); return; }
         }
-        catch (BrainError e) { SetClaude(e.Message, false); return; }
+        catch (BrainError e) { SetClaude(e.Message, false); Usage.Setup("claude_code", "failed", "not_installed"); return; }
         SetClaude("Checking Claude Code for Windows", false);
         try
         {
             await foreach (var _ in fast.Lines("App: none\nTargets:\n(none)\nRequest: reply done")) { }
             SetClaude("Claude Code for Windows, signed in", true);
+            Usage.Setup("claude_code", "done");
             // The second quick session has its own slow first turn. Spend it now too.
             if (spare is not null && !ReferenceEquals(spare, fast)) spare.Warm();
         }
-        catch (BrainError e) { SetClaude(e.Message + " " + SignInText, false); }
+        catch (BrainError e) { SetClaude(e.Message + " " + SignInText, false); Usage.Setup("claude_code", "failed", "signed_out"); }
         catch (OperationCanceledException) { SetClaude("Claude Code for Windows is installed", false); }
     }
 
@@ -850,6 +851,7 @@ internal sealed class Engine
             File.AppendAllText(Path.Combine(folder, "timings.jsonl"), JsonSerializer.Serialize(row) + "\n");
         }
         catch (Exception e) { Native.Log("log", e); }
+        if (!m.Ignored) Usage.Task(m.Failed, m.Stopped, m.Steps, j.Clock.Elapsed.TotalMilliseconds, m.First, m.Why, m.Lane);
     }
 
     private void Show(Job j, string text)
