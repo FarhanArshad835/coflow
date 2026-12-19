@@ -185,6 +185,7 @@ public static class Keys
         foreach (var (a, b) in new[] { ("page up", "pageup"), ("page down", "pagedown"), ("+", " ") }) text = text.Replace(a, b);
         var keys = Text.Split(text, ' ').Select(k => Alias.TryGetValue(k, out var v) ? v : k).ToList();
         // The Windows key alone opens Start, where typing searches. Win+S is the same search without a key-up trick.
+        // It is not a safe combo: Safety asks first, as for any search box that can start programs.
         if (keys is ["win"]) return new List<string> { "win", "s" };
         if (keys.Count is < 1 or > 5) return null;
         if (!Named.Contains(keys[^1])) return null;
@@ -217,7 +218,7 @@ public static class Prompt
     - Finish the whole request. Opening an app or a search page is only the first step when the owner also asked to play, write, click or find something: use look, then go on.
     - type "text" without a number types into the field that already has the cursor.
     - Work out what the owner wants, not only the words. When they ask about something, pick the app or site that holds the answer, open it, find the thing, use read, then say the answer in one short sentence. Lost phone, keys or a friend: open the app or site that tracks them, such as Find My Device. Meetings: open Calendar. Battery, storage or Wi-Fi: open Settings.
-    - On Windows, open starts an app by its name from the Start menu. Files and folders live in File Explorer. An app's menus are in its title bar or ribbon, not at the top of the screen. Shortcuts use ctrl: key ctrl+c, key ctrl+s. key win+s searches the PC. key delete is Backspace, key forwarddelete is the Delete key.
+    - On Windows, open starts an app by its name from the Start menu. Files and folders live in File Explorer. An app's menus are in its title bar or ribbon, not at the top of the screen. Shortcuts use ctrl: key ctrl+c, key ctrl+s. To start an app always use open AppName, never the Start menu, key win or key win+s. key delete is Backspace, key forwarddelete is the Delete key.
     - read is look plus the text on screen. Use it only when the owner asked a question, never to check your own clicks. "Work out 3 plus 4", "open", "play" and "search" are commands, not questions: after their last step write done, with no read and no say. Always read before you say what an app shows. If the answer is still loading or on another tab or row, click there and read again.
     - A question is only looked up. Never press a button that plays, sends, changes or removes something to answer it.
     - Never guess facts about the owner's own things. General knowledge needs no app: say it at once.

