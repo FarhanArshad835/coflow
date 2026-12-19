@@ -72,6 +72,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private AskBox? ask;
     private SettingsWindow? window;
     private Tray? tray;
+    public Updater? Updater { get; private set; }
     private Hooks? hooks;
     private Speech speech = null!;
     private HwndSource? messages;
@@ -158,6 +159,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             if (!WTSRegisterSessionNotification(messages.Handle, NOTIFY_FOR_THIS_SESSION)) AppLog.Info("session", "lock notifications are off");
         });
         UpdateTray();
+        Try("updates", () => { Updater = new Updater(Settings, ui, tray, () => Application.Current.Shutdown()); Updater.Start(); });
         _ = Engine.StartAsync();
         if (!Settings.Welcomed) ui.BeginInvoke(OpenWelcome, DispatcherPriority.ApplicationIdle);
     }
@@ -350,6 +352,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     public void Dispose()
     {
         SpeechSetup.Cancel();
+        Updater?.Dispose();
         Screen.RestoreAppAccessibility();
         try { Engine?.Shutdown(); } catch (Exception e) { Log("shutdown", e); }
         hooks?.Dispose();

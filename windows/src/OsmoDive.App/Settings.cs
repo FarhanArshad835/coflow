@@ -24,6 +24,8 @@ internal sealed class Settings
     [JsonPropertyName("micDevice")] public string? MicDevice { get; set; }
     /// <summary>Only the Claude plan works on Windows for now. Local models and API keys come later.</summary>
     [JsonPropertyName("model")] public ModelChoice Model { get; set; } = new(ModelKind.Claude);
+    /// <summary>Ask GitHub once a day for a newer OsmoDive. On by default.</summary>
+    [JsonPropertyName("checkUpdates")] public bool CheckUpdates { get; set; } = true;
     /// <summary>Share anonymous usage data (on by default). See <see cref="Usage"/> and the README's privacy section.</summary>
     [JsonPropertyName("analytics")] public bool Analytics { get; set; } = true;
 

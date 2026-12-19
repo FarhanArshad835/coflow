@@ -14,7 +14,8 @@
     <RootNamespace>OsmoDive.App</RootNamespace>
     <AssemblyName>OsmoDive</AssemblyName>
     <Product>OsmoDive</Product>
-    <Version>0.1.0</Version>
+    <!-- One version for Mac and Windows: the VERSION file at the top of the clone. -->
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../../VERSION').Trim())</Version>
     <StartupObject>OsmoDive.App.Program</StartupObject>
     <ApplicationIcon>OsmoDive.ico</ApplicationIcon>
     <!-- WFO0003 is for WinForms apps. This is a WPF app, and WPF takes Per-Monitor V2 from app.manifest. -->
@@ -37,6 +38,11 @@
     <PackageReference Include="SharpCompress" Version="1.0.0" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The swap step of an update. It runs from %LOCALAPPDATA%\OsmoDive\update after OsmoDive quits. -->
+    <None Include="Update.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

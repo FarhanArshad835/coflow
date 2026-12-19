@@ -73,6 +73,7 @@ struct Home: View {
     private let tips = [("Open", "“open Notes”, “go to youtube”"), ("Search", "“search Wikipedia for Saturn”"), ("Click", "“click Save”"), ("Move", "“scroll down”, “next tab”"), ("Together", "Keep talking: up to three requests run at once")]
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            UpdateBanner()
             Text("Hold right Option and speak").font(.title2.bold())
             UsageNotice()
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
@@ -108,6 +109,7 @@ struct Home: View {
                 }
             }
             ModelPicker(engine: engine)
+            UpdateToggle()
             Picker("Mode", selection: $engine.asks) {
                 Text("Never ask").tag(false)
                 Text("Ask before risky steps").tag(true)
@@ -198,6 +200,7 @@ struct Home: View {
         menu.addItem(withTitle: "Accessibility Settings…", action: #selector(settings), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit OsmoDive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
+        if !testing { Updater.shared.attach(menu); Updater.shared.start() }
 
         // Shows Apple's own prompt. Only the owner can turn the switch on.
         let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)

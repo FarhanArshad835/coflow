@@ -516,6 +516,7 @@ internal sealed class SettingsWindow : Window
             s.Children.Add(modeCard.Parent as UIElement);
         }
 
+        if (!welcome) s.Children.Add(UpdateCard.Build(main.Updater));
         s.Children.Add(Usage.Card(main));
         s.Children.Add(hooks);
 
@@ -625,12 +626,18 @@ internal sealed class Tray : IDisposable
     private readonly Forms.NotifyIcon icon;
     private readonly Drawing.Icon image;
     private readonly Forms.ToolStripMenuItem hint, typeItem, problem;
+    private readonly Forms.ToolStripMenuItem update = new("") { Visible = false };
+    private readonly Forms.ToolStripSeparator updateGap = new() { Visible = false };
+    private Action? onUpdate;
 
     public Tray(Action type, Action settings, Action logs, Action quit)
     {
         var menu = new Forms.ContextMenuStrip();
         hint = new Forms.ToolStripMenuItem("") { Enabled = false };
         problem = new Forms.ToolStripMenuItem("") { Enabled = false, Visible = false };
+        update.Click += (_, _) => onUpdate?.Invoke();
+        menu.Items.Add(update);
+        menu.Items.Add(updateGap);
         menu.Items.Add(hint);
         menu.Items.Add(new Forms.ToolStripMenuItem("Any click or key press stops it") { Enabled = false });
         menu.Items.Add(problem);
@@ -654,6 +661,14 @@ internal sealed class Tray : IDisposable
         problem.Text = trouble is null ? "" : Clip(trouble, 90);
         problem.Visible = trouble is not null;
         icon.Text = trouble is null ? "OsmoDive" : "OsmoDive: something needs a look";
+    }
+
+    /// <summary>"Update available: vX" at the top of the menu, or nothing.</summary>
+    public void ShowUpdate(string? text, Action click)
+    {
+        onUpdate = click;
+        update.Text = text ?? "";
+        update.Visible = updateGap.Visible = text is not null;
     }
 
     private static string Clip(string s, int n) => s.Length <= n ? s : s[..(n - 3)] + "...";

@@ -29,6 +29,20 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 
 Apps that run as administrator are out of reach: Windows blocks a normal app from controlling them, and OsmoDive says so.
 
+## Install and update
+
+Download `OsmoDive-win-x64.zip` (most PCs) or `OsmoDive-win-arm64.zip` (Snapdragon and other ARM PCs) from the [releases page](https://github.com/shreyvaughn/osmodive/releases), unpack it into a folder you can write to, such as `%LOCALAPPDATA%\Programs\OsmoDive`, and run `OsmoDive.exe`.
+
+OsmoDive asks GitHub for the newest release when it starts and once a day, with no sign-in and nothing about you. When a newer one is out, the tray menu and settings show "Update available" with an Update button. Update:
+
+1. Downloads the zip for this PC and checks its name, size and the SHA-256 GitHub lists for it.
+2. Unpacks it into `%LOCALAPPDATA%\OsmoDive\update\staging`.
+3. Starts `Update.cmd` and quits. The helper waits for OsmoDive to close, copies the new files over the old ones and starts OsmoDive again.
+
+If a step fails, or the folder cannot be written (such as under Program Files), the releases page opens instead. Your settings and speech models live in `%APPDATA%` and `%LOCALAPPDATA%`, so an update keeps them. To switch the checks off, untick "Check for updates once a day" in settings.
+
+Copies built before v0.6.0 have no update check: download the zip once by hand.
+
 ## Requirements
 
 - Windows 10 version 2004 or later, or Windows 11. x64 or ARM64.
@@ -50,6 +64,8 @@ dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained false -
 ```
 
 Run `OsmoDive.exe` from the output folder. It lives in the notification area.
+
+The version comes from the `VERSION` file at the top of the repository. CI zips both outputs, runs the update swap for real (`ci/update-swap.ps1`) and, on `main`, publishes a release when `VERSION` has no tag yet.
 
 The functional check runs on Windows only and takes over the keyboard for a minute. It downloads the speech models into `%LOCALAPPDATA%\OsmoDive\models` (skip them with `--no-speech` or `--no-whisper`):
 
