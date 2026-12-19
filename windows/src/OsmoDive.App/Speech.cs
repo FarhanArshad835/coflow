@@ -138,7 +138,7 @@ internal sealed class Speech : IDisposable
     {
         for (int tries = 0; tries < 2; tries++)
         {
-            var engine = SpeechSetup.Status.Active ?? throw new DiveError("Speech is not set up yet. Open OsmoDive settings and download the speech model.");
+            var engine = SpeechSetup.Status.Active ?? throw new DiveError("Speech is not set up yet. Open OsmoDive and set up Parakeet speech.");
             var key = Key(engine);
             if (recognizer is not null && loadedKey == key) return recognizer;
             recognizer?.Dispose();
