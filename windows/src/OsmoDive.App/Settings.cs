@@ -10,8 +10,12 @@ internal sealed class Settings
 {
     /// <summary>True: risky steps ask first. False: nothing asks. Password fields and dangerous shell text stay refused in both.</summary>
     [JsonPropertyName("asks")] public bool Asks { get; set; } = true;
-    /// <summary>"rightctrl" or "rightalt". Right Alt is AltGr on many layouts, so it is not the default.</summary>
-    [JsonPropertyName("hotkey")] public string Hotkey { get; set; } = "rightctrl";
+    /// <summary>The talk key: an id from <see cref="Desktop.TalkKeys"/>. Right Alt is AltGr on many layouts, so right Ctrl is the default.</summary>
+    [JsonPropertyName("hotkey")] public string Hotkey { get; set; } = Desktop.DefaultTalkKey;
+    /// <summary>The typed-box hotkey: an id from <see cref="Desktop.TypeCombos"/>.</summary>
+    [JsonPropertyName("typeHotkey")] public string TypeHotkey { get; set; } = Desktop.TypeCombos[0].Id;
+    /// <summary>The welcome window was closed with Done once.</summary>
+    [JsonPropertyName("welcomed")] public bool Welcomed { get; set; }
     /// <summary>"base.en" or "small.en".</summary>
     [JsonPropertyName("speech")] public string Speech { get; set; } = "base.en";
     /// <summary>Only the Claude plan works on Windows for now. Local models and API keys come later.</summary>
@@ -22,7 +26,7 @@ internal sealed class Settings
     private static string File => Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
-    public string HotkeyName => Hotkey == "rightalt" ? "right Alt" : "right Ctrl";
+    public string HotkeyName => Desktop.Talk(Hotkey).Name;
 
     public static Settings Load()
     {
@@ -30,7 +34,8 @@ internal sealed class Settings
         {
             if (System.IO.File.Exists(File) && JsonSerializer.Deserialize<Settings>(System.IO.File.ReadAllText(File), Options) is { } s)
             {
-                if (s.Hotkey is not ("rightctrl" or "rightalt")) s.Hotkey = "rightctrl";
+                if (!Desktop.TalkKeys.Any(k => k.Id == s.Hotkey)) s.Hotkey = Desktop.DefaultTalkKey;
+                if (!Desktop.TypeCombos.Any(c => c.Id == s.TypeHotkey)) s.TypeHotkey = Desktop.TypeCombos[0].Id;
                 if (s.Speech is not ("base.en" or "small.en")) s.Speech = "base.en";
                 // Later: local models and API keys. Until then a saved choice of another AI falls back to the Claude plan.
                 if (s.Model.Kind != ModelKind.Claude) s.Model = new ModelChoice(ModelKind.Claude);

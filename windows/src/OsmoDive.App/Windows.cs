@@ -1,10 +1,12 @@
-using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using OsmoDive.Core;
 using static OsmoDive.App.Native;
 using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
@@ -13,35 +15,134 @@ namespace OsmoDive.App;
 
 internal static class Look
 {
-    public static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(0xF2, 0xF2, 0xF2));
-    public static readonly Brush Soft = new SolidColorBrush(Color.FromRgb(0xA8, 0xA8, 0xA8));
-    public static readonly Brush Panel = new SolidColorBrush(Color.FromArgb(0xEE, 0x16, 0x16, 0x18));
-    public static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(0xE8, 0x8A, 0x3C));
+    public static readonly Brush Ink = Frozen(Color.FromRgb(0xF2, 0xF2, 0xF2));
+    public static readonly Brush Soft = Frozen(Color.FromRgb(0xA8, 0xA8, 0xA8));
+    public static readonly Brush Panel = Frozen(Color.FromArgb(0xEE, 0x16, 0x16, 0x18));
+    public static readonly Brush Ground = Frozen(Color.FromRgb(0x16, 0x16, 0x18));
+    public static readonly Brush Card = Frozen(Color.FromRgb(0x1F, 0x1F, 0x23));
+    public static readonly Brush Line = Frozen(Color.FromRgb(0x2E, 0x2E, 0x34));
+    public static readonly Brush Accent = Frozen(Color.FromRgb(0xE8, 0x8A, 0x3C));
+    public static readonly Brush Good = Frozen(Color.FromRgb(0x6F, 0xCF, 0x97));
+    public static readonly Brush Warn = Frozen(Color.FromRgb(0xF0, 0xB4, 0x6A));
+    public static readonly FontFamily Font = new("Segoe UI Variable Text, Segoe UI");
 
-    /// <summary>Every OsmoDive window is left out of screenshots and screen recordings, so the AI and recordings never see it.</summary>
+    private static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
+    /// <summary>
+    /// Only the pill is left out of screenshots and screen recordings, so the AI and recordings never see it. Settings and the
+    /// typed box stay visible, so the owner can share them when asking for help. A refusal (older Windows) changes nothing.
+    /// </summary>
     public static void Protect(Window w)
     {
         var hwnd = new WindowInteropHelper(w).Handle;
-        if (hwnd != 0) SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        if (hwnd != 0) _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     }
+
+    private const string StylesXaml = """
+        <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <Style TargetType="Button">
+            <Setter Property="Foreground" Value="#F2F2F2"/>
+            <Setter Property="Background" Value="#2A2A2E"/>
+            <Setter Property="BorderBrush" Value="#3A3A40"/>
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                  <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#38383E"/></Trigger>
+                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="b" Property="Background" Value="#44444A"/></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#E88A3C"/></Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+          <Style x:Key="Chip" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#D8D8D8"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                  <Border x:Name="b" Background="#242428" BorderBrush="#3A3A40" BorderThickness="1" CornerRadius="14" Padding="12,5">
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#303036"/></Trigger>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="b" Property="Background" Value="#3A2A1E"/>
+                      <Setter TargetName="b" Property="BorderBrush" Value="#E88A3C"/>
+                      <Setter Property="Foreground" Value="#FFFFFF"/>
+                    </Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#E88A3C"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </ResourceDictionary>
+        """;
+
+    private static ResourceDictionary? styles;
+    private static bool stylesFailed;
+
+    /// <summary>The dark button and chip styles. A parse failure is logged once and leaves the default look.</summary>
+    public static ResourceDictionary? Styles()
+    {
+        if (styles is not null || stylesFailed) return styles;
+        try { styles = (ResourceDictionary)XamlReader.Parse(StylesXaml); }
+        catch (Exception e) { stylesFailed = true; Log("styles", e); }
+        return styles;
+    }
+
+    /// <summary>The pill's colours for a normal window: dark ground, light text, a dark title bar.</summary>
+    public static void Dark(Window w)
+    {
+        w.Background = Ground;
+        w.Foreground = Ink;
+        w.FontFamily = Font;
+        w.FontSize = 13;
+        if (Styles() is { } s) w.Resources.MergedDictionaries.Add(s);
+        w.SourceInitialized += (_, _) =>
+        {
+            try { DarkTitle(new WindowInteropHelper(w).Handle); } catch (Exception e) { Log("dark title", e); }
+        };
+    }
+
+    public static Style? Chip => Styles()?["Chip"] as Style;
 }
 
-/// <summary>The pill at the bottom centre: listening, thinking, the current step, the result. It never takes focus or clicks, except Yes and No while it asks.</summary>
+/// <summary>
+/// The pill at the bottom centre: listening, thinking, the current step, the result. One fixed window spans the bottom of the
+/// work area, so a new text never resizes or moves it; the pill sits centred inside. It never takes focus. It lets clicks
+/// through, except on Yes and No while it asks (the clear part around the pill always lets clicks through).
+/// </summary>
 internal sealed class Overlay : Window
 {
-    private readonly TextBlock text = new() { Foreground = Look.Ink, FontSize = 15, TextWrapping = TextWrapping.Wrap, MaxWidth = 560, VerticalAlignment = VerticalAlignment.Center };
+    private const double StripDip = 170;
+    private readonly TextBlock text = new() { Foreground = Look.Ink, FontSize = 15, TextWrapping = TextWrapping.Wrap, MaxWidth = 560, VerticalAlignment = VerticalAlignment.Center, FontFamily = Look.Font };
     private readonly Ellipse dot = new() { Width = 9, Height = 9, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel buttons = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 0, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly StackPanel buttons = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 0, 0, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
     private nint hwnd;
     private bool clickable;
+    /// <summary>The monitor's work area and DPI while a request runs, so the pill does not jump between screens mid-job.</summary>
+    private (RECT Work, uint Dpi)? locked;
+    private (RECT Work, uint Dpi)? last;
 
     public event Action<bool>? Answered;
 
     public Overlay()
     {
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true;
-        ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.WidthAndHeight;
+        ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.Manual;
+        Width = 10; Height = 10; Left = -32000; Top = -32000;
         Title = "OsmoDive";
+        if (Look.Styles() is { } s) Resources.MergedDictionaries.Add(s);
         Button Make(string label, bool yes)
         {
             var b = new Button { Content = label, Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(6, 0, 0, 0), Focusable = false };
@@ -52,14 +153,26 @@ internal sealed class Overlay : Window
         buttons.Children.Add(Make("No", false));
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(dot); row.Children.Add(text); row.Children.Add(buttons);
-        Content = new Border { Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(18, 10, 18, 10), Child = row };
+        var pill = new Border
+        {
+            Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(18, 10, 18, 10), Child = row,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 24), MaxWidth = 720,
+        };
+        Content = new Grid { Background = Brushes.Transparent, Children = { pill } };
         SourceInitialized += (_, _) =>
         {
             hwnd = new WindowInteropHelper(this).Handle;
             Restyle(false);
             Look.Protect(this);
+            HwndSource.FromHwnd(hwnd)?.AddHook(OnMessage);
         };
-        SizeChanged += (_, _) => Place();
+    }
+
+    /// <summary>WPF resizes the window itself when it moves to a screen with another scale. Put it back afterwards.</summary>
+    private nint OnMessage(nint h, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == WM_DPICHANGED) Dispatcher.BeginInvoke(() => { if (last is { } a) Place(a, true); });
+        return 0;
     }
 
     /// <summary>Click-through unless it asks a question. Never activates, never shows in Alt+Tab.</summary>
@@ -72,46 +185,84 @@ internal sealed class Overlay : Window
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)ex);
     }
 
-    /// <summary>Bottom centre of the screen the front app is on, above the taskbar. Physical pixels, so every monitor scale works.</summary>
-    private void Place()
+    /// <summary>The screen of the app being worked on: the front app, else the last app, else the one under the pointer.</summary>
+    private static (RECT Work, uint Dpi) AreaFor(Engine e)
+    {
+        var target = GetForegroundWindow();
+        if (target == 0 || Pid(target) == Environment.ProcessId || Front.IsShell(target)) target = e.LastApp;
+        nint mon;
+        if (target != 0 && IsWindow(target)) mon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
+        else { GetCursorPos(out var p); mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST); }
+        var info = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<MONITORINFO>() };
+        var work = GetMonitorInfoW(mon, ref info) ? info.rcWork : new RECT { Right = 1280, Bottom = 800 };
+        uint dpi = 96;
+        try { if (GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, out var x, out _) == 0 && x > 0) dpi = x; } catch (Exception ex) { Log("dpi", ex); }
+        return (work, dpi);
+    }
+
+    /// <summary>Across the bottom of the work area, above the taskbar. Physical pixels, so every monitor scale works.</summary>
+    private void Place((RECT Work, uint Dpi) area, bool force = false)
     {
         if (hwnd == 0) return;
-        var area = WorkArea(GetForegroundWindow());
+        last = area;
+        var w = area.Work;
+        var height = (int)Math.Ceiling(StripDip * area.Dpi / 96.0);
+        int x = w.Left, y = w.Bottom - height, width = w.Right - w.Left;
         var me = Rect(hwnd);
-        int w = me.Right - me.Left, h = me.Bottom - me.Top;
-        SetWindowPos(hwnd, HWND_TOPMOST, area.Left + (area.Right - area.Left - w) / 2, area.Bottom - h - 28, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        if (!force && me.Left == x && me.Top == y && me.Right - me.Left == width && me.Bottom - me.Top == height)
+        {
+            // Same place: only make sure it is still above other top-most windows.
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            return;
+        }
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
     }
 
     public void Show(Engine e)
     {
-        if (!e.Visible) { Hide(); return; }
+        if (!e.Visible)
+        {
+            Hide();
+            if (!e.Running) locked = null;
+            return;
+        }
         text.Text = e.Status;
         dot.Fill = e.Listening ? Brushes.IndianRed : e.Phase == Phase.Idle ? Look.Soft : Look.Accent;
         var asking = e.Question is not null && !e.Listening;
         buttons.Visibility = asking ? Visibility.Visible : Visibility.Collapsed;
+        if (hwnd == 0) new WindowInteropHelper(this).EnsureHandle();
         if (asking != clickable) Restyle(asking);
+        (RECT, uint) area;
+        if (e.Running && locked is { } l) area = l;
+        else
+        {
+            area = AreaFor(e);
+            locked = e.Running ? area : null;
+        }
+        Place(area);
         if (!IsVisible) Show();
-        Place();
     }
 }
 
-/// <summary>The typed request box (Ctrl+Space or the tray). It hands the request back to the app that was in front.</summary>
+/// <summary>The typed request box (the typed-box hotkey or the tray). It hands the request back to the app that was in front.</summary>
 internal sealed class AskBox : Window
 {
-    private readonly TextBox box = new() { FontSize = 16, Padding = new Thickness(8), BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Ink };
+    private readonly TextBox box = new() { FontSize = 16, Padding = new Thickness(8), BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = Look.Ink, CaretBrush = Look.Ink, FontFamily = Look.Font };
+    private readonly TextBlock hint = new() { Foreground = Look.Soft, FontSize = 12, Margin = new Thickness(8, 0, 8, 6), FontFamily = Look.Font };
+    private nint target;
 
-    public event Action<string>? Sent;
+    /// <summary>The words and the app that was in front when the box opened.</summary>
+    public event Action<string, nint>? Sent;
 
     public AskBox()
     {
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true;
         ShowInTaskbar = false; ResizeMode = ResizeMode.NoResize; Width = 620; SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterScreen; Title = "Type a request";
-        var hint = new TextBlock { Text = "Type a request, then press Enter. Esc closes.", Foreground = Look.Soft, FontSize = 12, Margin = new Thickness(8, 0, 8, 6) };
+        hint.Text = "Type a request, then press Enter. Esc closes.";
         var stack = new StackPanel();
         stack.Children.Add(box); stack.Children.Add(hint);
         Content = new Border { Background = Look.Panel, CornerRadius = new CornerRadius(14), Padding = new Thickness(10), Child = stack };
-        SourceInitialized += (_, _) => Look.Protect(this);
         Deactivated += (_, _) => Hide();
         box.KeyDown += (_, e) =>
         {
@@ -120,86 +271,228 @@ internal sealed class AskBox : Window
             {
                 var t = box.Text.Trim();
                 box.Clear();
-                Hide();
                 e.Handled = true;
-                Sent?.Invoke(t);
+                Sent?.Invoke(t, target);
             }
         };
     }
 
-    public void Open()
+    /// <summary>Opens in front with the cursor in the box. <paramref name="app"/> is the app the request is for.</summary>
+    public void Open(nint app)
     {
+        target = app;
         Show();
         Activate();
+        var me = new WindowInteropHelper(this).Handle;
+        if (!IsActive && me != 0) Raise(me);
         box.Focus();
         Keyboard.Focus(box);
     }
 }
 
-/// <summary>Settings: the AI, when to ask, the talk key, the speech model.</summary>
-internal sealed class SettingsWindow : Window
+/// <summary>
+/// The speech part of settings and the welcome window. Today it offers the Whisper models that ship with this build.
+/// A later pass fills it with the "Parakeet (recommended)" setup: replace <see cref="Build"/> and <see cref="Refresh"/>,
+/// keep the class name, the window code needs no change.
+/// </summary>
+internal sealed class SpeechSetupPanel : StackPanel
 {
-    private readonly Settings settings;
-    private readonly Engine engine;
-    private readonly TextBlock claude = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
-    private readonly TextBlock speechState = new() { Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+    private readonly Main main;
+    private readonly TextBlock state = new() { Foreground = Look.Soft, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+    private readonly Button download = new() { Content = "Download the speech model", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
 
-    public event Action? Saved;
-
-    public SettingsWindow(Settings settings, Engine engine)
+    public SpeechSetupPanel(Main main)
     {
-        this.settings = settings; this.engine = engine;
-        Title = "OsmoDive settings"; Width = 460; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        var s = new StackPanel { Margin = new Thickness(20) };
-
-        s.Children.Add(Head("AI model"));
-        s.Children.Add(Pick(new[] { "Claude plan (Claude Code for Windows)" }, 0, _ => { }));
-        s.Children.Add(claude);
-        var link = new TextBlock { Margin = new Thickness(0, 4, 0, 0) };
-        var h = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("How to install Claude Code for Windows"));
-        h.Click += (_, _) => Apps.Shell("https://code.claude.com/docs/en/setup");
-        link.Inlines.Add(h);
-        s.Children.Add(link);
-        var check = new Button { Content = "Check again", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(0, 6, 0, 0) };
-        check.Click += (_, _) => _ = engine.CheckClaude();
-        s.Children.Add(check);
-
-        s.Children.Add(Head("Mode"));
-        s.Children.Add(Pick(new[] { "Ask before risky steps", "Never ask" }, settings.Asks ? 0 : 1, i => { settings.Asks = i == 0; Save(); }));
-        s.Children.Add(Note("Password fields and dangerous commands are refused in both modes."));
-
-        s.Children.Add(Head("Talk key"));
-        s.Children.Add(Pick(new[] { "Hold right Ctrl", "Hold right Alt" }, settings.Hotkey == "rightalt" ? 1 : 0, i => { settings.Hotkey = i == 1 ? "rightalt" : "rightctrl"; Save(); }));
-        s.Children.Add(Note("Hold it and speak, let go to send. Ctrl+Space opens the typed box."));
-
-        s.Children.Add(Head("Speech model"));
-        s.Children.Add(Pick(new[] { "Fast (base.en)", "More accurate (small.en)" }, settings.Speech == "small.en" ? 1 : 0, i => { settings.Speech = i == 1 ? "small.en" : "base.en"; Save(); }));
-        s.Children.Add(speechState);
-        s.Children.Add(Note("Speech is turned into text on this PC. Audio never leaves it."));
-
-        Content = s;
-        SourceInitialized += (_, _) => Look.Protect(this);
-        Refresh();
+        this.main = main;
+        Build();
     }
 
-    private static TextBlock Head(string t) => new() { Text = t, FontWeight = FontWeights.SemiBold, FontSize = 14, Margin = new Thickness(0, 16, 0, 6) };
-    private static TextBlock Note(string t) => new() { Text = t, Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
-
-    private static ComboBox Pick(string[] items, int selected, Action<int> changed)
+    private void Build()
     {
-        var c = new ComboBox { ItemsSource = items, SelectedIndex = selected };
-        c.SelectionChanged += (_, _) => changed(c.SelectedIndex);
-        return c;
+        var s = main.Settings;
+        Children.Add(SettingsWindow.Chips("speech", new[] { "Fast (base.en)", "More accurate (small.en)" }, s.Speech == "small.en" ? 1 : 0, i =>
+        {
+            s.Speech = i == 1 ? "small.en" : "base.en";
+            main.Save();
+        }));
+        Children.Add(state);
+        download.Click += (_, _) => _ = main.DownloadSpeech();
+        Children.Add(download);
+        Children.Add(SettingsWindow.Note("Speech is turned into text on this PC. Audio never leaves it."));
     }
-
-    private void Save() { settings.Save(); Saved?.Invoke(); Refresh(); }
 
     public void Refresh()
     {
-        claude.Text = engine.Claude;
-        claude.Foreground = engine.ClaudeReady ? Brushes.SeaGreen : Brushes.DimGray;
-        speechState.Text = ModelStore.Ready(settings.Speech) ? "Downloaded." : $"Downloads on first use ({ModelStore.SizeText(settings.Speech)}).";
+        var name = main.Settings.Speech;
+        var ready = ModelStore.Ready(name);
+        state.Text = main.SpeechProgress ?? (ready ? "Ready." : $"Not downloaded yet ({ModelStore.SizeText(name)}). The talk key works once it is here.");
+        state.Foreground = ready ? Look.Good : Look.Warn;
+        download.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+        download.IsEnabled = main.SpeechProgress is null;
+    }
+}
+
+/// <summary>
+/// Settings, and on first launch the welcome window: Claude Code, the microphone, the talk key, the typed-box hotkey,
+/// speech. Dark, in the pill's colours.
+/// </summary>
+internal sealed class SettingsWindow : Window
+{
+    private readonly Main main;
+    private readonly bool welcome;
+    private readonly TextBlock claude = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+    private readonly TextBlock mic = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+    private readonly TextBlock typed = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Soft, Margin = new Thickness(0, 2, 0, 0) };
+    private readonly TextBlock hooks = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Warn, Margin = new Thickness(0, 12, 0, 0) };
+    private readonly SpeechSetupPanel speech;
+
+    public SettingsWindow(Main main, bool welcome)
+    {
+        this.main = main; this.welcome = welcome;
+        var settings = main.Settings;
+        Look.Dark(this);
+        Title = welcome ? "Welcome to OsmoDive" : "OsmoDive settings";
+        Width = 520; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize;
+        MaxHeight = SystemParameters.WorkArea.Height * 0.92;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        speech = new SpeechSetupPanel(main);
+        var s = new StackPanel { Margin = new Thickness(24, 18, 24, 22) };
+
+        if (welcome)
+        {
+            s.Children.Add(new TextBlock { Text = "Welcome to OsmoDive", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+            s.Children.Add(Note("Hold a key, say what you want done on this PC, let go. Check these once, then you are set."));
+        }
+
+        var claudeCard = Card("Claude Code");
+        claudeCard.Children.Add(claude);
+        var link = new TextBlock { Margin = new Thickness(0, 6, 0, 0) };
+        var h = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("How to install Claude Code for Windows")) { Foreground = Look.Accent };
+        h.Click += (_, _) => Apps.Shell("https://code.claude.com/docs/en/setup");
+        link.Inlines.Add(h);
+        claudeCard.Children.Add(link);
+        var check = new Button { Content = "Check again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+        check.Click += (_, _) => _ = main.Engine.CheckClaude();
+        claudeCard.Children.Add(check);
+        s.Children.Add(claudeCard.Parent as UIElement);
+
+        var micCard = Card("Microphone");
+        micCard.Children.Add(mic);
+        var privacy = new Button { Content = "Open microphone privacy settings", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+        privacy.Click += (_, _) => Apps.Shell("ms-settings:privacy-microphone");
+        micCard.Children.Add(privacy);
+        s.Children.Add(micCard.Parent as UIElement);
+
+        var talkCard = Card("Talk key");
+        var keys = Desktop.TalkKeys.ToList();
+        var main4 = keys.Take(4).ToList();
+        var fkeys = keys.Skip(4).ToList();
+        void PickTalk(Desktop.TalkKey k) { settings.Hotkey = k.Id; main.Save(); }
+        talkCard.Children.Add(Chips("talk", main4.Select(k => Capital(k.Name)).ToArray(), main4.FindIndex(k => k.Id == settings.Hotkey), i => PickTalk(main4[i])));
+        talkCard.Children.Add(Chips("talk", fkeys.Select(k => k.Name).ToArray(), fkeys.FindIndex(k => k.Id == settings.Hotkey), i => PickTalk(fkeys[i])));
+        talkCard.Children.Add(Note("Hold it and speak, let go to send. Caps Lock, the Copilot key and F13 to F24 stop doing their usual job while chosen."));
+        s.Children.Add(talkCard.Parent as UIElement);
+
+        var typeCard = Card("Typed box");
+        var combos = Desktop.TypeCombos.ToList();
+        typeCard.Children.Add(Chips("typed", combos.Select(c => c.Name).ToArray(), combos.FindIndex(c => c.Id == settings.TypeHotkey), i =>
+        {
+            settings.TypeHotkey = combos[i].Id;
+            main.Save();
+        }));
+        typeCard.Children.Add(typed);
+        s.Children.Add(typeCard.Parent as UIElement);
+
+        if (!welcome)
+        {
+            var modeCard = Card("When to ask");
+            modeCard.Children.Add(Chips("mode", new[] { "Ask before risky steps", "Never ask" }, settings.Asks ? 0 : 1, i => { settings.Asks = i == 0; main.Save(); }));
+            modeCard.Children.Add(Note("Password fields and dangerous commands are refused in both modes."));
+            s.Children.Add(modeCard.Parent as UIElement);
+        }
+
+        var speechCard = Card("Speech");
+        speechCard.Children.Add(speech);
+        s.Children.Add(speechCard.Parent as UIElement);
+
+        s.Children.Add(hooks);
+
+        var bottom = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        if (!welcome)
+        {
+            var logs = new Button { Content = "Open logs folder" };
+            logs.Click += (_, _) => main.OpenLogs();
+            bottom.Children.Add(logs);
+        }
+        else
+        {
+            var done = new Button { Content = "Done", Padding = new Thickness(22, 7, 22, 7), BorderBrush = Look.Accent };
+            done.Click += (_, _) => { settings.Welcomed = true; main.Save(); Close(); };
+            bottom.Children.Add(done);
+        }
+        s.Children.Add(bottom);
+
+        Content = new ScrollViewer { Content = s, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        Refresh();
+    }
+
+    private static string Capital(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+
+    /// <summary>A rounded card with a heading. Returns the inner stack; its parent is the card.</summary>
+    private static StackPanel Card(string head)
+    {
+        var inner = new StackPanel();
+        inner.Children.Add(new TextBlock { Text = head, FontWeight = FontWeights.SemiBold, FontSize = 14, Margin = new Thickness(0, 0, 0, 8) });
+        _ = new Border { Background = Look.Card, BorderBrush = Look.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(16, 12, 16, 14), Margin = new Thickness(0, 12, 0, 0), Child = inner };
+        return inner;
+    }
+
+    public static TextBlock Note(string t) => new() { Text = t, Foreground = Look.Soft, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+
+    /// <summary>One choice as a row of chips. Chips with the same group name share one selection, even across rows.</summary>
+    public static WrapPanel Chips(string group, string[] items, int selected, Action<int> changed)
+    {
+        var panel = new WrapPanel();
+        for (int i = 0; i < items.Length; i++)
+        {
+            var n = i;
+            var r = new RadioButton { Content = items[i], GroupName = "osmodive-" + group, IsChecked = i == selected };
+            if (Look.Chip is { } style) r.Style = style; else r.Margin = new Thickness(0, 0, 12, 6);
+            if (Look.Chip is null) r.Foreground = Look.Ink;
+            r.Checked += (_, _) => changed(n);
+            panel.Children.Add(r);
+        }
+        return panel;
+    }
+
+    public void Refresh()
+    {
+        var e = main.Engine;
+        claude.Text = e.Claude;
+        claude.Foreground = e.ClaudeReady ? Look.Good : e.Claude.StartsWith("Checking", StringComparison.Ordinal) ? Look.Soft : Look.Warn;
+        var count = 0;
+        try { count = NAudio.Wave.WaveIn.DeviceCount; } catch (Exception ex) { Log("mic count", ex); }
+        mic.Text = count switch
+        {
+            0 => "No microphone found. Plug one in, or let desktop apps use the microphone in Windows Settings, Privacy, Microphone.",
+            1 => "1 microphone found. OsmoDive uses the Windows default.",
+            _ => $"{count} microphones found. OsmoDive uses the Windows default.",
+        };
+        mic.Foreground = count == 0 ? Look.Warn : Look.Good;
+        typed.Text = main.TypeComboText;
+        hooks.Text = main.HooksProblem ?? "";
+        hooks.Visibility = main.HooksProblem is null ? Visibility.Collapsed : Visibility.Visible;
+        speech.Refresh();
+    }
+
+    /// <summary>Brings the window in front, even when another app has the focus.</summary>
+    public void Bring()
+    {
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        var me = new WindowInteropHelper(this).Handle;
+        if (me != 0 && GetForegroundWindow() != me) Raise(me);
     }
 }
 
@@ -207,26 +500,54 @@ internal sealed class SettingsWindow : Window
 internal sealed class Tray : IDisposable
 {
     private readonly Forms.NotifyIcon icon;
-    private readonly Forms.ToolStripMenuItem hint;
+    private readonly Drawing.Icon image;
+    private readonly Forms.ToolStripMenuItem hint, typeItem, problem;
 
-    public Tray(string hotkeyName, Action type, Action settings, Action quit)
+    public Tray(Action type, Action settings, Action logs, Action quit)
     {
         var menu = new Forms.ContextMenuStrip();
-        hint = new Forms.ToolStripMenuItem($"Hold {hotkeyName} and speak") { Enabled = false };
+        hint = new Forms.ToolStripMenuItem("") { Enabled = false };
+        problem = new Forms.ToolStripMenuItem("") { Enabled = false, Visible = false };
         menu.Items.Add(hint);
         menu.Items.Add(new Forms.ToolStripMenuItem("Any click or key press stops it") { Enabled = false });
+        menu.Items.Add(problem);
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Type a request", null, (_, _) => type());
+        typeItem = new Forms.ToolStripMenuItem("Type a request", null, (_, _) => type());
+        menu.Items.Add(typeItem);
         menu.Items.Add("Open settings", null, (_, _) => settings());
+        menu.Items.Add("Open logs", null, (_, _) => logs());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Quit OsmoDive", null, (_, _) => quit());
-        icon = new Forms.NotifyIcon { Text = "OsmoDive", Icon = Draw(), ContextMenuStrip = menu, Visible = true };
+        image = Load();
+        icon = new Forms.NotifyIcon { Text = "OsmoDive", Icon = image, ContextMenuStrip = menu, Visible = true };
         icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) settings(); };
     }
 
-    public void SetHotkey(string name) => hint.Text = $"Hold {name} and speak";
+    /// <summary>Updates the menu with the real keys, and a line when something does not work.</summary>
+    public void SetText(string talkName, string? typeCombo, string? trouble)
+    {
+        hint.Text = $"Hold {talkName} and speak";
+        typeItem.Text = typeCombo is null ? "Type a request" : $"Type a request ({typeCombo})";
+        problem.Text = trouble is null ? "" : Clip(trouble, 90);
+        problem.Visible = trouble is not null;
+        icon.Text = trouble is null ? "OsmoDive" : "OsmoDive: something needs a look";
+    }
 
-    /// <summary>A plain ring, drawn here so the app needs no icon file.</summary>
+    private static string Clip(string s, int n) => s.Length <= n ? s : s[..(n - 3)] + "...";
+
+    /// <summary>The app icon in every size Windows asks for. Drawn by hand only when the resource is missing.</summary>
+    private static Drawing.Icon Load()
+    {
+        try
+        {
+            using var stream = typeof(Tray).Assembly.GetManifestResourceStream("OsmoDive.ico");
+            if (stream is not null) return new Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
+        }
+        catch (Exception e) { Log("tray icon", e); }
+        return Draw();
+    }
+
+    /// <summary>A plain ring. The handle from GetHicon is copied into a managed icon and then freed.</summary>
     private static Drawing.Icon Draw()
     {
         using var bmp = new Drawing.Bitmap(32, 32);
@@ -239,12 +560,23 @@ internal sealed class Tray : IDisposable
             using var dot = new Drawing.SolidBrush(Drawing.Color.White);
             g.FillEllipse(dot, 13, 13, 6, 6);
         }
-        return Drawing.Icon.FromHandle(bmp.GetHicon());
+        var handle = bmp.GetHicon();
+        try
+        {
+            using var borrowed = Drawing.Icon.FromHandle(handle);
+            return (Drawing.Icon)borrowed.Clone();
+        }
+        finally { DestroyIcon(handle); }
     }
 
     public void Dispose()
     {
-        icon.Visible = false;
-        icon.Dispose();
+        try
+        {
+            icon.Visible = false;
+            icon.Dispose();
+            image.Dispose();
+        }
+        catch (Exception e) { Log("tray", e); }
     }
 }

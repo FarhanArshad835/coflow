@@ -1,6 +1,9 @@
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using OsmoDive.Core;
 using static OsmoDive.App.Native;
 
 namespace OsmoDive.App;
@@ -9,23 +12,44 @@ internal static class Program
 {
     private const string MutexName = "Local\\OsmoDive.Windows.SingleInstance";
     private const string ShowName = "Local\\OsmoDive.Windows.ShowSettings";
+    private static Main? running;
 
     [STAThread]
     public static int Main()
     {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception ex) Log("crash", ex);
+            // The process ends now. Without this the tray keeps a dead icon until the mouse passes over it.
+            running?.RemoveTray();
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log("task", e.Exception); e.SetObserved(); };
+
         using var mutex = new Mutex(true, MutexName, out var first);
         if (!first)
         {
-            // OsmoDive runs already. Started again, it opens the settings of the running one.
-            try { using var show = EventWaitHandle.OpenExisting(ShowName); show.Set(); }
+            // OsmoDive runs already. Started again, it opens the settings of the running one. This process was just started
+            // by the owner, so it may hand the right to come to the front over to the running one.
+            try
+            {
+                AllowSetForegroundWindow(ASFW_ANY);
+                using var show = EventWaitHandle.OpenExisting(ShowName);
+                show.Set();
+            }
             catch (Exception e) { Log("second start", e); }
             return 0;
         }
+        AppLog.Info("start", $"OsmoDive {typeof(Program).Assembly.GetName().Version} on {Environment.OSVersion.VersionString}, {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
+        ClaudeSession.Diagnostics = text => AppLog.Info("claude", text);
         using var signal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.DispatcherUnhandledException += (_, e) => Log("ui", e.Exception);
-        TaskScheduler.UnobservedTaskException += (_, e) => Log("task", e.Exception);
-        var main = new Main(app.Dispatcher);
+        var main = running = new Main(app.Dispatcher);
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            Log("ui", e.Exception);
+            e.Handled = true;
+            main.Oops();
+        };
         app.Startup += (_, _) => main.Start();
         app.Exit += (_, _) => main.Dispose();
         var waiter = new Thread(() =>
@@ -41,44 +65,113 @@ internal static class Program
 internal sealed class Main(Dispatcher ui) : IDisposable
 {
     private const int TypeHotkey = 1;
-    private readonly Settings settings = Settings.Load();
-    private Engine engine = null!;
-    private Overlay overlay = null!;
-    private AskBox ask = null!;
+    public Settings Settings { get; } = Settings.Load();
+    public Engine Engine { get; private set; } = null!;
+    private Overlay? overlay;
+    private AskBox? ask;
     private SettingsWindow? window;
-    private Tray tray = null!;
-    private Hooks hooks = null!;
+    private Tray? tray;
+    private Hooks? hooks;
     private readonly Speech speech = new();
     private HwndSource? messages;
     private CancellationTokenSource? download;
-    private bool downloading;
+    private Desktop.Combo? typeCombo;
+    private string? typeComboTaken;
+
+    // The talk key: the microphone starts at once, the pill only after the key was held alone for a moment.
+    private DispatcherTimer? talkTimer;
+    private bool talkShown, micOn, warnedClaude;
+
+    /// <summary>Download progress for the speech panel, or null when no download runs.</summary>
+    public string? SpeechProgress { get; private set; }
+    public string? HooksProblem => hooks?.Problem;
+
+    /// <summary>What settings say about the typed-box hotkey.</summary>
+    public string TypeComboText => typeCombo is null
+        ? "No hotkey is free right now. Use Type a request in the tray menu."
+        : typeComboTaken is null ? $"{typeCombo.Name} opens the typed box." : $"{typeComboTaken} is used by another app, so {typeCombo.Name} opens the typed box.";
 
     public void Start()
     {
-        engine = new Engine(settings);
-        overlay = new Overlay();
-        ask = new AskBox();
-        tray = new Tray(settings.HotkeyName, OpenAsk, OpenSettings, () => Application.Current.Shutdown());
-        overlay.Answered += yes => engine.Reply(yes);
-        ask.Sent += text => { engine.StepAside(); engine.Handle(text); };
-        engine.Changed += () => { overlay.Show(engine); window?.Refresh(); };
-        engine.Halted += () => speech.Stop();
-
-        hooks = new Hooks(ui, settings.Hotkey);
-        hooks.Talk += (down, alone) => { if (down) TalkDown(); else _ = TalkUp(alone); };
-        hooks.Touched += escape => engine.Touched(escape);
-        hooks.Front += hwnd => engine.LastApp = hwnd;
-        if (Front.Current() is { } f) engine.LastApp = f.Hwnd;
-
-        // A hidden top-level window gets the typed-box hotkey, the session lock and sleep. Message-only windows miss broadcasts.
-        var p = new HwndSourceParameters("OsmoDive messages") { Width = 0, Height = 0, WindowStyle = 0, ExtendedWindowStyle = (int)WS_EX_TOOLWINDOW };
-        messages = new HwndSource(p);
-        messages.AddHook(OnMessage);
-        RegisterHotKey(messages.Handle, TypeHotkey, MOD_CONTROL | MOD_NOREPEAT, 0x20);
-        WTSRegisterSessionNotification(messages.Handle, NOTIFY_FOR_THIS_SESSION);
-
-        _ = engine.StartAsync();
+        // The tray comes first: whatever fails after it, the owner can still open settings, read the log or quit.
+        Try("tray", () => tray = new Tray(() => ui.BeginInvoke(OpenAsk, DispatcherPriority.ApplicationIdle), OpenSettings, OpenLogs, () => Application.Current.Shutdown()));
+        Try("engine", () =>
+        {
+            Engine = new Engine(Settings);
+            Engine.Changed += () => { overlay?.Show(Engine); window?.Refresh(); };
+            Engine.Halted += () => { CancelTalk(); speech.Stop(); };
+        });
+        if (Engine is null) { UpdateTray(); return; }
+        Try("overlay", () =>
+        {
+            overlay = new Overlay();
+            overlay.Answered += yes => Engine.Reply(yes);
+        });
+        Try("typed box", () =>
+        {
+            ask = new AskBox();
+            ask.Sent += (text, app) =>
+            {
+                // Give the request back to its app before the box goes, so the request never lands on OsmoDive.
+                if (app != 0) Raise(app);
+                ask.Hide();
+                Engine.StepAside();
+                Engine.Handle(text);
+            };
+        });
+        Try("hooks", () =>
+        {
+            hooks = new Hooks(ui, Settings.Hotkey);
+            hooks.Talk += (down, alone) => { if (down) TalkDown(); else _ = TalkUp(alone); };
+            hooks.TalkJoined += TalkJoined;
+            hooks.Touched += escape => Engine.Touched(escape);
+            hooks.Front += hwnd => Engine.LastApp = hwnd;
+            hooks.Health += _ => { UpdateTray(); window?.Refresh(); };
+            if (Front.Current() is { } f) Engine.LastApp = f.Hwnd;
+        });
+        Try("messages", () =>
+        {
+            // A hidden top-level window gets the typed-box hotkey, the session lock and sleep. Message-only windows miss broadcasts.
+            var p = new HwndSourceParameters("OsmoDive messages") { Width = 0, Height = 0, WindowStyle = 0, ExtendedWindowStyle = (int)WS_EX_TOOLWINDOW };
+            messages = new HwndSource(p);
+            messages.AddHook(OnMessage);
+            RegisterTypeHotkey();
+            if (!WTSRegisterSessionNotification(messages.Handle, NOTIFY_FOR_THIS_SESSION)) AppLog.Info("session", "lock notifications are off");
+        });
+        UpdateTray();
+        _ = Engine.StartAsync();
+        if (!Settings.Welcomed) ui.BeginInvoke(OpenWelcome, DispatcherPriority.ApplicationIdle);
     }
+
+    private static void Try(string part, Action a)
+    {
+        try { a(); }
+        catch (Exception e) { Log("start " + part, e); }
+    }
+
+    /// <summary>An unexpected failure on the UI thread. It is logged; the owner sees a short line, and OsmoDive keeps running.</summary>
+    public void Oops()
+    {
+        try { Engine?.Finish("Something went wrong. Try again."); } catch (Exception e) { Log("oops", e); }
+    }
+
+    /// <summary>Tries the saved combo, then the others, so a combo another app holds never leaves the box without a key.</summary>
+    private void RegisterTypeHotkey()
+    {
+        if (messages is null) return;
+        UnregisterHotKey(messages.Handle, TypeHotkey);
+        typeCombo = null; typeComboTaken = null;
+        foreach (var c in Desktop.TypeComboOrder(Settings.TypeHotkey))
+        {
+            if (RegisterHotKey(messages.Handle, TypeHotkey, c.Mods | MOD_NOREPEAT, c.Vk)) { typeCombo = c; break; }
+            AppLog.Info("hotkey", $"{c.Name} is taken (error {System.Runtime.InteropServices.Marshal.GetLastWin32Error()})");
+        }
+        var wanted = Desktop.TypeCombo(Settings.TypeHotkey);
+        if (typeCombo is not null && typeCombo != wanted) typeComboTaken = wanted.Name;
+        UpdateTray();
+    }
+
+    private void UpdateTray() => tray?.SetText(Settings.HotkeyName, typeCombo?.Name, hooks?.Problem);
 
     private nint OnMessage(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
@@ -88,100 +181,187 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             // Locked, switched user or asleep: nobody watches the screen, so everything stops.
             case WM_WTSSESSION_CHANGE when (int)wParam is WTS_SESSION_LOCK or WTS_CONSOLE_DISCONNECT or WTS_REMOTE_DISCONNECT:
             case WM_POWERBROADCAST when (int)wParam == PBT_APMSUSPEND:
-                engine.Stop();
+                Engine?.Stop();
                 break;
         }
         return 0;
     }
 
+    /// <summary>Opens the typed box for the app that was in front.</summary>
     public void OpenAsk()
     {
-        if (ask is null) return;
-        if (!ask.IsVisible) ask.Open();
+        if (ask is null || Engine is null) return;
+        if (ask.IsVisible) { ask.Open(Engine.LastApp); return; }
+        var front = GetForegroundWindow();
+        var app = front != 0 && Pid(front) != Environment.ProcessId && !Front.IsShell(front) ? front : Engine.LastApp;
+        ask.Open(app);
     }
 
-    public void OpenSettings()
+    public void OpenSettings() => Open(false);
+
+    private void OpenWelcome() => Open(true);
+
+    private void Open(bool welcome)
     {
         // The second-start signal can arrive before Start has built the parts.
-        if (engine is null || hooks is null || tray is null) return;
+        if (Engine is null) return;
         if (window is null)
         {
-            window = new SettingsWindow(settings, engine);
-            window.Saved += () => { hooks.SetKey(settings.Hotkey); tray.SetHotkey(settings.HotkeyName); };
+            window = new SettingsWindow(this, welcome);
             window.Closed += (_, _) => window = null;
         }
-        window.Show();
-        window.Activate();
+        window.Bring();
     }
+
+    /// <summary>Saves the settings and applies them: the talk key, the typed-box hotkey, the tray text.</summary>
+    public void Save()
+    {
+        Settings.Save();
+        hooks?.SetKey(Settings.Hotkey);
+        if (typeCombo?.Id != Settings.TypeHotkey || typeComboTaken is not null) RegisterTypeHotkey();
+        UpdateTray();
+        window?.Refresh();
+    }
+
+    public void OpenLogs()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppLog.Folder);
+            Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { AppLog.Folder }, UseShellExecute = false });
+        }
+        catch (Exception e) { Log("open logs", e); }
+    }
+
+    // ---- the talk key ----------------------------------------------------------------------------------------------
 
     private void TalkDown()
     {
-        if (downloading) return;
-        if (!ModelStore.Ready(settings.Speech)) { _ = Download(); return; }
-        if (!speech.Start()) { engine.Finish("No microphone. Check Windows Settings, Privacy, Microphone, and let desktop apps use it."); return; }
-        engine.BeginListening();
+        CancelTalk();
+        // Recording starts now so no word is lost. Nothing shows yet: this may be right Ctrl+C.
+        micOn = ModelStore.Ready(Settings.Speech) && speech.Start();
+        talkTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(Desktop.TalkShowMs), DispatcherPriority.Input, (_, _) => ShowTalk(), ui);
+        talkTimer.Start();
+    }
+
+    /// <summary>The key was held alone long enough: this is talk.</summary>
+    private void ShowTalk()
+    {
+        talkTimer?.Stop(); talkTimer = null;
+        if (!ModelStore.Ready(Settings.Speech))
+        {
+            Engine.Finish("Speech is not set up yet. Open OsmoDive settings from the tray and download the speech model.", true);
+            return;
+        }
+        if (!micOn)
+        {
+            Engine.Finish("No microphone. Check Windows Settings, Privacy, Microphone, and let desktop apps use it.", true);
+            return;
+        }
+        // Once, say plainly that Claude Code is missing or signed out, instead of failing after the words.
+        if (!warnedClaude && !Engine.ClaudeReady && !Engine.Claude.StartsWith("Checking", StringComparison.Ordinal))
+        {
+            warnedClaude = true;
+            speech.Stop(); micOn = false;
+            Engine.Finish(Engine.Claude, true);
+            return;
+        }
+        talkShown = true;
+        Engine.BeginListening();
+    }
+
+    /// <summary>Another key joined the talk key: a shortcut. Before the pill shows, drop it without a trace.</summary>
+    private void TalkJoined()
+    {
+        if (talkShown) return;
+        CancelTalk();
+    }
+
+    private void CancelTalk()
+    {
+        talkTimer?.Stop(); talkTimer = null;
+        if (!talkShown && micOn) speech.Stop();
+        micOn = false;
     }
 
     private async Task TalkUp(bool alone)
     {
+        talkTimer?.Stop(); talkTimer = null;
+        if (!talkShown)
+        {
+            // A tap or a shortcut: nothing showed, so nothing to undo.
+            if (micOn) speech.Stop();
+            micOn = false;
+            return;
+        }
+        talkShown = false; micOn = false;
+        // A stop already ended the listening and dropped the microphone.
         if (!speech.Recording) return;
         // Right Ctrl with another key is a shortcut, not talk.
-        if (!alone) { speech.Stop(); engine.EndListening(null); return; }
+        if (!alone) { speech.Stop(); Engine.EndListening(null); return; }
         // Read before any await: a Stop during the mic wait must also drop these words.
-        var generation = engine.Generation;
-        if (await speech.Finish() is not { } got) { engine.EndListening(null); return; }
-        if (engine.Generation != generation) return;
-        if (got.Why is not null) { engine.EndListening(got.Why); return; }
-        engine.Transcribing();
+        var generation = Engine.Generation;
+        if (await speech.Finish() is not { } got) { Engine.EndListening(null); return; }
+        if (Engine.Generation != generation) return;
+        if (got.Why is not null) { Engine.EndListening(got.Why); return; }
+        Engine.Transcribing();
         try
         {
-            var text = await speech.Transcribe(got.Audio, settings.Speech, CancellationToken.None);
+            var text = await speech.Transcribe(got.Audio, Settings.Speech, CancellationToken.None);
             // Stop, the session lock and sleep all go through Engine.Stop: words heard before it must not run after it.
-            if (engine.Generation != generation) return;
-            if (text.Length == 0) engine.EndListening("I did not catch that. Try again.");
-            else engine.Heard(text);
+            if (Engine.Generation != generation) return;
+            if (text.Length == 0) Engine.EndListening("I did not catch that. Try again.");
+            else Engine.Heard(text);
         }
         catch (Exception e)
         {
             Log("transcribe", e);
-            if (engine.Generation != generation) return;
-            engine.EndListening("Speech to text failed. Try the typed box: Ctrl+Space.");
+            if (Engine.Generation != generation) return;
+            Engine.EndListening("Speech to text failed. Try the typed box: " + (typeCombo?.Name ?? "the tray menu") + ".");
         }
     }
 
-    /// <summary>First use: fetch the speech model, with progress on the pill.</summary>
-    private async Task Download()
+    /// <summary>Fetches the speech model, started from the speech panel in settings, with progress there and on the pill.</summary>
+    public async Task DownloadSpeech()
     {
-        downloading = true;
+        if (SpeechProgress is not null) return;
         download = new CancellationTokenSource();
-        var name = settings.Speech;
+        var name = Settings.Speech;
         var shown = -1;
+        SpeechProgress = "Starting the download";
+        window?.Refresh();
         var progress = new Progress<double>(v =>
         {
             var pct = (int)(v * 100);
             if (pct == shown) return;
             shown = pct;
-            engine.Finish($"Downloading the speech model, {pct}%", true);
+            SpeechProgress = $"Downloading, {pct}%";
+            window?.Refresh();
         });
         try
         {
             await ModelStore.Download(name, progress, download.Token);
-            engine.Finish("Speech is ready. Hold " + settings.HotkeyName + " and speak.");
+            Engine.Finish("Speech is ready. Hold " + Settings.HotkeyName + " and speak.");
         }
         catch (OperationCanceledException) { }
-        catch (DiveError e) { engine.Finish(e.Message); }
+        catch (DiveError e) { Engine.Finish(e.Message); }
         catch (Exception e)
         {
             Log("download", e);
-            engine.Finish("Could not download the speech model. Check the internet connection and try again.");
+            Engine.Finish("Could not download the speech model. Check the internet connection and try again.");
         }
-        finally { downloading = false; window?.Refresh(); }
+        finally { SpeechProgress = null; window?.Refresh(); }
+    }
+
+    public void RemoveTray()
+    {
+        try { tray?.Dispose(); tray = null; } catch (Exception) { }
     }
 
     public void Dispose()
     {
         download?.Cancel();
-        engine?.Shutdown();
+        try { Engine?.Shutdown(); } catch (Exception e) { Log("shutdown", e); }
         hooks?.Dispose();
         speech.Dispose();
         if (messages is not null)
@@ -190,6 +370,6 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             WTSUnRegisterSessionNotification(messages.Handle);
             messages.Dispose();
         }
-        tray?.Dispose();
+        RemoveTray();
     }
 }

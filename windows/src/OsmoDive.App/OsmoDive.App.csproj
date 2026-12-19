@@ -16,6 +16,7 @@
     <Product>OsmoDive</Product>
     <Version>0.1.0</Version>
     <StartupObject>OsmoDive.App.Program</StartupObject>
+    <ApplicationIcon>OsmoDive.ico</ApplicationIcon>
     <!-- WFO0003 is for WinForms apps. This is a WPF app, and WPF takes Per-Monitor V2 from app.manifest. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
@@ -31,6 +32,11 @@
     <PackageReference Include="NAudio.WinMM" Version="3.4.0" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The tray icon, in every size Windows asks for. Made from Support/Dive.icns. -->
+    <EmbeddedResource Include="OsmoDive.ico" LogicalName="OsmoDive.ico" />
   </ItemGroup>
 
   <ItemGroup>
