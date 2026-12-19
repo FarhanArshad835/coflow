@@ -329,11 +329,7 @@ public sealed class ClaudeSession : IBrain, IDisposable
         Directory.CreateDirectory(folder);
         // The prompt goes in a file: a long command line is fragile on Windows, and the file keeps quotes and line breaks exact.
         var promptFile = PromptFile(folder, Environment.ProcessId, system);
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(promptFile)!);
-            File.WriteAllText(promptFile, system, new UTF8Encoding(false));
-        }
+        try { WritePrompt(promptFile, system); }
         catch (Exception e) { throw new BrainError("OsmoDive could not write its instructions file: " + e.GetType().Name); }
         var info = new ProcessStartInfo(path)
         {
@@ -373,6 +369,31 @@ public sealed class ClaudeSession : IBrain, IDisposable
         input.AutoFlush = false;
         p.BeginErrorReadLine();
         _ = Task.Run(() => ReadLoop(p));
+    }
+
+    private static readonly object PromptGate = new();
+
+    /// <summary>
+    /// Writes the prompt once per process and content. The quick and strong sessions share one file and may start at the same
+    /// moment, so writes are serialised and a file that is already there is left alone (a running claude.exe may be reading it).
+    /// Files older than a week, from earlier runs, are removed.
+    /// </summary>
+    private static void WritePrompt(string file, string system)
+    {
+        lock (PromptGate)
+        {
+            var dir = Path.GetDirectoryName(file)!;
+            Directory.CreateDirectory(dir);
+            if (File.Exists(file)) return;
+            foreach (var old in Directory.EnumerateFiles(dir, "system-*.txt"))
+            {
+                try { if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-7)) File.Delete(old); }
+                catch (Exception) { }
+            }
+            var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, system, new UTF8Encoding(false));
+            File.Move(temp, file, true);
+        }
     }
 
     private async Task ReadLoop(Process p)
