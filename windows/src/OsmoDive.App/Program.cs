@@ -72,9 +72,8 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private SettingsWindow? window;
     private Tray? tray;
     private Hooks? hooks;
-    private readonly Speech speech = new();
+    private Speech speech = null!;
     private HwndSource? messages;
-    private CancellationTokenSource? download;
     private Desktop.Combo? typeCombo;
     private string? typeComboTaken;
 
@@ -82,8 +81,16 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private DispatcherTimer? talkTimer;
     private bool talkShown, micOn, warnedClaude;
 
-    /// <summary>Download progress for the speech panel, or null when no download runs.</summary>
-    public string? SpeechProgress { get; private set; }
+    /// <summary>The active microphones for the settings window.</summary>
+    public List<MicDevice> MicDevices() => speech.Devices();
+
+    /// <summary>The owner picked a microphone (null: follow the Windows default).</summary>
+    public void SetMic(string? id)
+    {
+        Settings.MicDevice = id;
+        speech.DeviceId = id;
+        Settings.Save();
+    }
     public string? HooksProblem => hooks?.Problem;
 
     /// <summary>What settings say about the typed-box hotkey.</summary>
@@ -93,6 +100,15 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     public void Start()
     {
+        // Speech comes first so the warm-up starts at once, with the saved choices.
+        Try("speech", () =>
+        {
+            SpeechSetup.Preferred = Settings.Engine == "whisper" ? SpeechEngine.Whisper : SpeechEngine.Parakeet;
+            SpeechSetup.WhisperModel = Settings.Speech;
+            speech = new Speech { DeviceId = Settings.MicDevice };
+        });
+        speech ??= new Speech();
+        Screen.EnableAppAccessibility();
         // The tray comes first: whatever fails after it, the owner can still open settings, read the log or quit.
         Try("tray", () => tray = new Tray(() => ui.BeginInvoke(OpenAsk, DispatcherPriority.ApplicationIdle), OpenSettings, OpenLogs, () => Application.Current.Shutdown()));
         Try("engine", () =>
@@ -100,6 +116,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             Engine = new Engine(Settings);
             Engine.Changed += () => { overlay?.Show(Engine); window?.Refresh(); };
             Engine.Halted += () => { CancelTalk(); speech.Stop(); };
+            Engine.AppsLoaded += names => ui.BeginInvoke(() => speech.Vocabulary = names);
         });
         if (Engine is null) { UpdateTray(); return; }
         Try("overlay", () =>
@@ -239,7 +256,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     {
         CancelTalk();
         // Recording starts now so no word is lost. Nothing shows yet: this may be right Ctrl+C.
-        micOn = ModelStore.Ready(Settings.Speech) && speech.Start();
+        micOn = SpeechSetup.Status.Ready && speech.Start();
         talkTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(Desktop.TalkShowMs), DispatcherPriority.Input, (_, _) => ShowTalk(), ui);
         talkTimer.Start();
     }
@@ -248,9 +265,11 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private void ShowTalk()
     {
         talkTimer?.Stop(); talkTimer = null;
-        if (!ModelStore.Ready(Settings.Speech))
+        if (!SpeechSetup.Status.Ready)
         {
-            Engine.Finish("Speech is not set up yet. Open OsmoDive settings from the tray and download the speech model.", true);
+            // The talk key never starts a download. Setup happens in the window.
+            Engine.Finish(SpeechSetup.Status.Error ?? "Speech is not set up yet. Open OsmoDive to set up Parakeet.", true);
+            if (Settings.Welcomed) OpenSettings(); else OpenWelcome();
             return;
         }
         if (!micOn)
@@ -321,38 +340,6 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         }
     }
 
-    /// <summary>Fetches the speech model, started from the speech panel in settings, with progress there and on the pill.</summary>
-    public async Task DownloadSpeech()
-    {
-        if (SpeechProgress is not null) return;
-        download = new CancellationTokenSource();
-        var name = Settings.Speech;
-        var shown = -1;
-        SpeechProgress = "Starting the download";
-        window?.Refresh();
-        var progress = new Progress<double>(v =>
-        {
-            var pct = (int)(v * 100);
-            if (pct == shown) return;
-            shown = pct;
-            SpeechProgress = $"Downloading, {pct}%";
-            window?.Refresh();
-        });
-        try
-        {
-            await ModelStore.Download(name, progress, download.Token);
-            Engine.Finish("Speech is ready. Hold " + Settings.HotkeyName + " and speak.");
-        }
-        catch (OperationCanceledException) { }
-        catch (DiveError e) { Engine.Finish(e.Message); }
-        catch (Exception e)
-        {
-            Log("download", e);
-            Engine.Finish("Could not download the speech model. Check the internet connection and try again.");
-        }
-        finally { SpeechProgress = null; window?.Refresh(); }
-    }
-
     public void RemoveTray()
     {
         try { tray?.Dispose(); tray = null; } catch (Exception) { }
@@ -360,10 +347,11 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     public void Dispose()
     {
-        download?.Cancel();
+        SpeechSetup.Cancel();
+        Screen.RestoreAppAccessibility();
         try { Engine?.Shutdown(); } catch (Exception e) { Log("shutdown", e); }
         hooks?.Dispose();
-        speech.Dispose();
+        speech?.Dispose();
         if (messages is not null)
         {
             UnregisterHotKey(messages.Handle, TypeHotkey);

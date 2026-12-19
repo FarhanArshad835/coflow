@@ -291,44 +291,121 @@ internal sealed class AskBox : Window
 }
 
 /// <summary>
-/// The speech part of settings and the welcome window. Today it offers the Whisper models that ship with this build.
-/// A later pass fills it with the "Parakeet (recommended)" setup: replace <see cref="Build"/> and <see cref="Refresh"/>,
-/// keep the class name, the window code needs no change.
+/// The speech part of settings and the welcome window. Parakeet is the recommended default; Whisper is the smaller option.
+/// Only the buttons here start a download, never the talk key. It follows <see cref="SpeechSetup.Changed"/> (worker threads).
 /// </summary>
 internal sealed class SpeechSetupPanel : StackPanel
 {
     private readonly Main main;
-    private readonly TextBlock state = new() { Foreground = Look.Soft, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
-    private readonly Button download = new() { Content = "Download the speech model", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly TextBlock state = new() { Foreground = Look.Soft, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock stage = new() { Foreground = Look.Soft, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+    private readonly ProgressBar bar = new() { Height = 6, Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Foreground = Look.Accent, Background = Look.Line, BorderThickness = new Thickness(0) };
+    private readonly Button setup = new() { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(20, 10, 20, 10), FontWeight = FontWeights.SemiBold, Background = new SolidColorBrush(Color.FromRgb(0x5A, 0x3A, 0x1E)), BorderBrush = Look.Accent, Foreground = Brushes.White };
+    private readonly Button retry = new() { Content = "Try again", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
+    private readonly Button cancel = new() { Content = "Cancel", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly Button other = new() { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(10, 3, 10, 3), FontSize = 12 };
+    private readonly WrapPanel whisperChips;
+    private CancellationTokenSource? install;
 
     public SpeechSetupPanel(Main main)
     {
         this.main = main;
-        Build();
-    }
-
-    private void Build()
-    {
         var s = main.Settings;
-        Children.Add(SettingsWindow.Chips("speech", new[] { "Fast (base.en)", "More accurate (small.en)" }, s.Speech == "small.en" ? 1 : 0, i =>
+        Children.Add(state);
+        Children.Add(setup);
+        Children.Add(retry);
+        Children.Add(bar);
+        Children.Add(stage);
+        Children.Add(cancel);
+        Children.Add(other);
+        whisperChips = SettingsWindow.Chips("speech", new[] { "Whisper: fast (base.en)", "Whisper: more accurate (small.en)" }, s.Speech == "small.en" ? 1 : 0, i =>
         {
             s.Speech = i == 1 ? "small.en" : "base.en";
+            SpeechSetup.WhisperModel = s.Speech;
             main.Save();
-        }));
-        Children.Add(state);
-        download.Click += (_, _) => _ = main.DownloadSpeech();
-        Children.Add(download);
+        });
+        whisperChips.Margin = new Thickness(0, 10, 0, 0);
+        Children.Add(whisperChips);
         Children.Add(SettingsWindow.Note("Speech is turned into text on this PC. Audio never leaves it."));
+        setup.Click += (_, _) => Start(SpeechSetup.Preferred);
+        retry.Click += (_, _) => Start(SpeechSetup.Preferred);
+        cancel.Click += (_, _) => SpeechSetup.Cancel();
+        other.Click += (_, _) =>
+        {
+            var next = SpeechSetup.Preferred == SpeechEngine.Parakeet ? SpeechEngine.Whisper : SpeechEngine.Parakeet;
+            SpeechSetup.Preferred = next;
+            s.Engine = next == SpeechEngine.Whisper ? "whisper" : "parakeet";
+            main.Save();
+            if (!SpeechSetup.Installed(next)) Start(next);
+        };
+        Loaded += (_, _) => { SpeechSetup.Changed -= OnChanged; SpeechSetup.Changed += OnChanged; Refresh(); };
+        Unloaded += (_, _) => SpeechSetup.Changed -= OnChanged;
+        Refresh();
     }
+
+    /// <summary>Called on worker threads.</summary>
+    private void OnChanged() => Dispatcher.BeginInvoke(Refresh);
+
+    /// <summary>Stops listening for changes; the window calls this when it closes.</summary>
+    public void Detach() => SpeechSetup.Changed -= OnChanged;
+
+    private async void Start(SpeechEngine engine)
+    {
+        install?.Dispose();
+        install = new CancellationTokenSource();
+        try
+        {
+            await SpeechSetup.StartInstall(engine, new Progress<SpeechProgress>(_ => Refresh()), install.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) when (e is DiveError) { }
+        catch (Exception e) { Log("speech setup", e); }
+        Refresh();
+    }
+
+    private static string EngineName(SpeechEngine e) => e == SpeechEngine.Parakeet ? "Parakeet" : "Whisper";
 
     public void Refresh()
     {
-        var name = main.Settings.Speech;
-        var ready = ModelStore.Ready(name);
-        state.Text = main.SpeechProgress ?? (ready ? "Ready." : $"Not downloaded yet ({ModelStore.SizeText(name)}). The talk key works once it is here.");
-        state.Foreground = ready ? Look.Good : Look.Warn;
-        download.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
-        download.IsEnabled = main.SpeechProgress is null;
+        var st = SpeechSetup.Status;
+        var pref = st.Preferred;
+        var prefInstalled = pref == SpeechEngine.Parakeet ? st.ParakeetInstalled : st.WhisperInstalled;
+        var busy = st.Installing is not null;
+        var ready = st.Active == pref;
+        var errorText = busy ? null : st.Error;
+
+        state.Text = errorText ?? (busy ? $"Setting up {EngineName(st.Installing!.Engine)} speech." : ready ? $"{EngineName(pref)} speech is on."
+            : st.Active is { } a ? $"{EngineName(a)} speech is on. {EngineName(pref)} is not set up yet."
+            : "Speech is not set up yet. The talk key works once it is.");
+        state.Foreground = errorText is not null ? Look.Warn : ready || (st.Active is not null && !busy) ? Look.Good : busy ? Look.Soft : Look.Warn;
+
+        setup.Content = pref == SpeechEngine.Parakeet
+            ? "Set up Parakeet speech (recommended, " + SpeechSetup.SizeText(SpeechEngine.Parakeet) + ")"
+            : "Set up Whisper speech (" + SpeechSetup.SizeText(SpeechEngine.Whisper) + ")";
+        setup.Visibility = !prefInstalled && !busy && errorText is null ? Visibility.Visible : Visibility.Collapsed;
+        retry.Visibility = errorText is not null ? Visibility.Visible : Visibility.Collapsed;
+
+        bar.Visibility = stage.Visibility = cancel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (st.Installing is { } p)
+        {
+            bar.IsIndeterminate = p.Stage != SpeechStage.Downloading;
+            bar.Value = p.Fraction * 100;
+            stage.Text = p.Stage switch
+            {
+                SpeechStage.Downloading => $"Downloading {(int)(p.Fraction * 100)}%",
+                SpeechStage.Checking => "Checking",
+                SpeechStage.Unpacking => "Unpacking",
+                SpeechStage.Loading => "Loading",
+                SpeechStage.Ready => "Ready",
+                _ => "Working",
+            };
+        }
+
+        other.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        other.Content = pref == SpeechEngine.Parakeet
+            ? "Use Whisper instead" + (st.WhisperInstalled ? "" : " (smaller download, " + SpeechSetup.SizeText(SpeechEngine.Whisper) + ")")
+            : "Use Parakeet instead (recommended)";
+        whisperChips.Visibility = pref == SpeechEngine.Whisper ? Visibility.Visible : Visibility.Collapsed;
     }
 }
 
@@ -342,6 +419,8 @@ internal sealed class SettingsWindow : Window
     private readonly bool welcome;
     private readonly TextBlock claude = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
     private readonly TextBlock mic = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+    private readonly ComboBox micPick = new() { Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 280 };
+    private bool fillingMics;
     private readonly TextBlock typed = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Soft, Margin = new Thickness(0, 2, 0, 0) };
     private readonly TextBlock hooks = new() { TextWrapping = TextWrapping.Wrap, Foreground = Look.Warn, Margin = new Thickness(0, 12, 0, 0) };
     private readonly SpeechSetupPanel speech;
@@ -376,20 +455,45 @@ internal sealed class SettingsWindow : Window
         claudeCard.Children.Add(check);
         s.Children.Add(claudeCard.Parent as UIElement);
 
+        var speechCard = Card("Speech");
+        speechCard.Children.Add(speech);
+        s.Children.Add(speechCard.Parent as UIElement);
+
         var micCard = Card("Microphone");
         micCard.Children.Add(mic);
+        micCard.Children.Add(micPick);
+        micPick.SelectionChanged += (_, _) =>
+        {
+            if (fillingMics || micPick.SelectedItem is not ComboBoxItem { Tag: var tag }) return;
+            main.SetMic(tag as string);
+        };
         var privacy = new Button { Content = "Open microphone privacy settings", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
         privacy.Click += (_, _) => Apps.Shell("ms-settings:privacy-microphone");
         micCard.Children.Add(privacy);
         s.Children.Add(micCard.Parent as UIElement);
 
+
         var talkCard = Card("Talk key");
         var keys = Desktop.TalkKeys.ToList();
         var main4 = keys.Take(4).ToList();
         var fkeys = keys.Skip(4).ToList();
+        var fPick = new ComboBox { Width = 120, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
+        foreach (var k in fkeys) fPick.Items.Add(new ComboBoxItem { Content = k.Name, Tag = k.Id });
+        var current = fkeys.FindIndex(k => k.Id == settings.Hotkey);
+        fPick.SelectedIndex = Math.Max(0, current);
+        fPick.Visibility = current >= 0 ? Visibility.Visible : Visibility.Collapsed;
+        fPick.SelectionChanged += (_, _) =>
+        {
+            if (fPick.SelectedItem is ComboBoxItem { Tag: string id } && fPick.IsVisible) { settings.Hotkey = id; main.Save(); }
+        };
         void PickTalk(Desktop.TalkKey k) { settings.Hotkey = k.Id; main.Save(); }
-        talkCard.Children.Add(Chips("talk", main4.Select(k => Capital(k.Name)).ToArray(), main4.FindIndex(k => k.Id == settings.Hotkey), i => PickTalk(main4[i])));
-        talkCard.Children.Add(Chips("talk", fkeys.Select(k => k.Name).ToArray(), fkeys.FindIndex(k => k.Id == settings.Hotkey), i => PickTalk(fkeys[i])));
+        var names = main4.Select(k => Capital(k.Name)).Append("Other key").ToArray();
+        talkCard.Children.Add(Chips("talk", names, current >= 0 ? 4 : main4.FindIndex(k => k.Id == settings.Hotkey), i =>
+        {
+            if (i < 4) { fPick.Visibility = Visibility.Collapsed; PickTalk(main4[i]); }
+            else { fPick.Visibility = Visibility.Visible; PickTalk(fkeys[Math.Max(0, fPick.SelectedIndex)]); }
+        }));
+        talkCard.Children.Add(fPick);
         talkCard.Children.Add(Note("Hold it and speak, let go to send. Caps Lock, the Copilot key and F13 to F24 stop doing their usual job while chosen."));
         s.Children.Add(talkCard.Parent as UIElement);
 
@@ -411,10 +515,6 @@ internal sealed class SettingsWindow : Window
             s.Children.Add(modeCard.Parent as UIElement);
         }
 
-        var speechCard = Card("Speech");
-        speechCard.Children.Add(speech);
-        s.Children.Add(speechCard.Parent as UIElement);
-
         s.Children.Add(hooks);
 
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
@@ -435,19 +535,33 @@ internal sealed class SettingsWindow : Window
         Content = new ScrollViewer { Content = s, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         // The microphone list changes rarely: read it when the window opens or comes back, not on every pill update.
         Activated += (_, _) => RefreshMic();
+        Closed += (_, _) => speech.Detach();
         RefreshMic();
         Refresh();
     }
 
     private void RefreshMic()
     {
-        var count = 0;
-        try { count = NAudio.Wave.WaveIn.DeviceCount; } catch (Exception ex) { Log("mic count", ex); }
+        List<MicDevice> devices = new();
+        try { devices = main.MicDevices(); } catch (Exception ex) { Log("mic list", ex); }
+        var count = devices.Count;
+        fillingMics = true;
+        try
+        {
+            micPick.Items.Clear();
+            micPick.Items.Add(new ComboBoxItem { Content = "Windows default", Tag = null });
+            foreach (var d in devices) micPick.Items.Add(new ComboBoxItem { Content = d.Name, Tag = d.Id });
+            var saved = main.Settings.MicDevice;
+            var at = saved is null ? 0 : micPick.Items.Cast<ComboBoxItem>().ToList().FindIndex(i => i.Tag as string == saved);
+            micPick.SelectedIndex = Math.Max(0, at);
+        }
+        finally { fillingMics = false; }
+        micPick.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
         mic.Text = count switch
         {
             0 => "No microphone found. Plug one in, or let desktop apps use the microphone in Windows Settings, Privacy, Microphone.",
-            1 => "1 microphone found. OsmoDive uses the Windows default.",
-            _ => $"{count} microphones found. OsmoDive uses the Windows default.",
+            1 => "1 microphone found.",
+            _ => $"{count} microphones found.",
         };
         mic.Foreground = count == 0 ? Look.Warn : Look.Good;
     }

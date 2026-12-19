@@ -18,6 +18,10 @@ internal sealed class Settings
     [JsonPropertyName("welcomed")] public bool Welcomed { get; set; }
     /// <summary>"base.en" or "small.en".</summary>
     [JsonPropertyName("speech")] public string Speech { get; set; } = "base.en";
+    /// <summary>"parakeet" (default, recommended) or "whisper".</summary>
+    [JsonPropertyName("engine")] public string Engine { get; set; } = "parakeet";
+    /// <summary>The microphone's device id, or null for the Windows default.</summary>
+    [JsonPropertyName("micDevice")] public string? MicDevice { get; set; }
     /// <summary>Only the Claude plan works on Windows for now. Local models and API keys come later.</summary>
     [JsonPropertyName("model")] public ModelChoice Model { get; set; } = new(ModelKind.Claude);
 
@@ -36,6 +40,7 @@ internal sealed class Settings
             {
                 if (!Desktop.TalkKeys.Any(k => k.Id == s.Hotkey)) s.Hotkey = Desktop.DefaultTalkKey;
                 if (!Desktop.TypeCombos.Any(c => c.Id == s.TypeHotkey)) s.TypeHotkey = Desktop.TypeCombos[0].Id;
+                if (s.Engine is not ("parakeet" or "whisper")) s.Engine = "parakeet";
                 if (s.Speech is not ("base.en" or "small.en")) s.Speech = "base.en";
                 // Later: local models and API keys. Until then a saved choice of another AI falls back to the Claude plan.
                 if (s.Model.Kind != ModelKind.Claude) s.Model = new ModelChoice(ModelKind.Claude);

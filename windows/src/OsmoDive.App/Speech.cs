@@ -34,47 +34,7 @@ namespace OsmoDive.App;
 //                                             after the key comes up. Transcribe throws DiveError("Speech is not set up
 //                                             yet...") when no engine is installed, and DiveError(SpeechSetup.RuntimeMessage)
 //                                             when the native library cannot load (Visual C++ Redistributable link).
-//
-// Program today (before the UI wiring) still calls ModelStore.Ready/Download from the talk key. ModelStore below maps
-// those onto SpeechSetup so it keeps working; replace those calls with a "Set up speech" button in Settings.
 // =====================================================================================================================
-
-/// <summary>
-/// Kept for the current Program and settings window. Ready means some engine can transcribe; Download installs the
-/// preferred engine (Parakeet unless changed).
-/// </summary>
-internal static class ModelStore
-{
-    public static string Folder => SpeechSetup.ModelsFolder;
-
-    public static bool Ready(string name)
-    {
-        SpeechSetup.WhisperModel = name;
-        return SpeechSetup.Status.Ready;
-    }
-
-    public static string SizeText(string name) => SpeechSetup.SizeText(SpeechSetup.Preferred, name);
-
-    public static Task Download(string name, IProgress<double> progress, CancellationToken token)
-    {
-        SpeechSetup.WhisperModel = name;
-        return SpeechSetup.StartInstall(SpeechSetup.Preferred, new Overall(progress), token);
-    }
-
-    /// <summary>One number for the old progress text: download 0 to 85 %, check and unpack to 99 %, loaded 100 %.</summary>
-    private sealed class Overall(IProgress<double> inner) : IProgress<SpeechProgress>
-    {
-        public void Report(SpeechProgress p) => inner.Report(p.Stage switch
-        {
-            SpeechStage.Downloading => 0.85 * p.Fraction,
-            SpeechStage.Checking => 0.85 + 0.04 * p.Fraction,
-            SpeechStage.Unpacking => 0.89 + 0.09 * p.Fraction,
-            SpeechStage.Loading => 0.99,
-            SpeechStage.Ready => 1,
-            _ => 0,
-        });
-    }
-}
 
 /// <summary>Records while the talk key is held and turns the words into text on this PC (Parakeet, or Whisper as fallback).</summary>
 internal sealed class Speech : IDisposable

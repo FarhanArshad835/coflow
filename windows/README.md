@@ -7,8 +7,8 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 
 ## What works
 
-- The first start opens a welcome window: Claude Code, the microphone, the talk key, the typed-box hotkey and the speech model, each with its state and a fix.
-- Hold right Ctrl, speak, let go. Settings also offer right Alt, the Copilot key, Caps Lock and F13 to F24. Speech becomes text on this PC with Whisper. Audio never leaves it. A quick right Ctrl shortcut (such as right Ctrl+C) never shows the pill.
+- The first start opens a welcome window: Claude Code, the microphone, the talk key, the typed-box hotkey and speech setup, each with its state and a fix.
+- Hold right Ctrl, speak, let go. Settings also offer right Alt, the Copilot key, Caps Lock and an Other key list with F13 to F24. Speech becomes text on this PC with Parakeet (Whisper is optional). Audio never leaves it. A quick right Ctrl shortcut (such as right Ctrl+C) never shows the pill.
 - Ctrl+Alt+Space (Ctrl+Space and others in settings), or the tray icon, opens a box to type a request. If another app holds the combo, the next free one is used and settings say which.
 - Open apps from the Start menu and the Microsoft Store, home folders, and websites in the default browser.
 - Click controls by number or name, type text, press keys and shortcuts, scroll, read the text in the front window.
@@ -33,7 +33,7 @@ Apps that run as administrator are out of reach: Windows blocks a normal app fro
 - .NET 10 Desktop Runtime, 10.0.16 or later: https://dotnet.microsoft.com/download/dotnet/10.0
 - Claude Code for Windows, signed in. In PowerShell run `irm https://claude.ai/install.ps1 | iex`, then run `claude` once and sign in. OsmoDive also finds a WinGet install, and an npm install when its package holds the native `claude.exe`. It never runs `claude.cmd`. Claude Code may need Git for Windows; OsmoDive passes the usual Git Bash path to it.
 - A microphone that desktop apps may use (Windows Settings, Privacy, Microphone).
-- About 150 MB for the speech model (about 490 MB for the more accurate one), downloaded from the welcome window or settings.
+- Speech: Parakeet is the default (about 482 MB). It runs on the PC and is set up from the welcome window or settings. Whisper is optional and a smaller download. The talk key never downloads anything.
 
 ## Build
 
@@ -54,7 +54,7 @@ Run `OsmoDive.exe` from the output folder. It lives in the notification area.
 Use a Windows PC, or a Windows 11 ARM VM in Parallels or UTM. Check each one:
 
 1. Start OsmoDive for the first time. The tray icon shows and the dark welcome window opens. It says "Claude Code for Windows, signed in" and finds the microphone.
-2. In the welcome window press Download the speech model. Wait for "Ready", then press Done. Start OsmoDive again: no welcome window.
+2. In the welcome window press Set up Parakeet speech. Watch the download, check, unpack and load stages until it says "Parakeet speech is on.", then press Done. Cancel and press it again: the download resumes. Start OsmoDive again: no welcome window.
 3. Hold right Ctrl, say "open notepad", let go. Notepad opens.
 4. Say "type hello from OsmoDive". The text appears in Notepad.
 5. Open Settings, then say "click Bluetooth and devices". It clicks the control with that name.
