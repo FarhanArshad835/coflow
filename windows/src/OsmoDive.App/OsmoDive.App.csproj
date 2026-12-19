@@ -41,6 +41,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The swap step of an update. It runs from %LOCALAPPDATA%\OsmoDive\update after OsmoDive quits. -->
+    <None Include="Update.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The tray icon, in every size Windows asks for. Made from Support/Dive.icns. -->
     <EmbeddedResource Include="OsmoDive.ico" LogicalName="OsmoDive.ico" />
   </ItemGroup>
