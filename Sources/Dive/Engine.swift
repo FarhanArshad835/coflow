@@ -89,7 +89,7 @@ private final class NoBrain: Brain {
     private let speaker = AVSpeechSynthesizer()
     private(set) lazy var mic = OpenMic(parakeet)
 
-    let voice = Voice(), parakeet = Parakeet()
+    let voice = Voice(), parakeet = Parakeet(), speechSetup = SpeechSetup()
     private let screen = Screen(), apps = Apps()
     /// Two warm quick sessions. A plan started too early may still be busy in one, so the other answers.
     private var fast: Brain, spare: Brain, strong: Brain
@@ -412,6 +412,11 @@ private final class NoBrain: Brain {
 
     // MARK: hands-free
 
+    /// Runs the Parakeet install, then starts it without reopening the app.
+    func setUpSpeech() {
+        speechSetup.start { [weak self] in self?.parakeet.restart(); self?.objectWillChange.send() }
+    }
+
     func setHandsFree(_ on: Bool, _ message: String? = nil, microphone: Bool = true) {
         guard on != handsFree else { return }
         stop()
@@ -421,7 +426,7 @@ private final class NoBrain: Brain {
         else if let t = awakeToken { ProcessInfo.processInfo.endActivity(t); awakeToken = nil }
         watchEyes()
         guard on else { mic.stop(); return finish(message ?? "Hands-free off") }
-        guard Parakeet.installed else { return setHandsFree(false, "Hands-free needs the speech model. Run Support/setup-speech, then reopen OsmoDive.") }
+        guard Parakeet.installed else { return setHandsFree(false, "Hands-free needs the speech model. Set it up in the OsmoDive window first.") }
         guard AXIsProcessTrusted() else { setHandsFree(false); return finish("Turn on OsmoDive in System Settings, Privacy & Security, Accessibility") }
         show("Starting hands-free")
         lastUse = .now
