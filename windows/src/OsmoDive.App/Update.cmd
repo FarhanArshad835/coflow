@@ -12,7 +12,7 @@ if %n% GEQ 60 goto fail
 ping -n 2 127.0.0.1 >nul
 goto wait
 :copy
-robocopy "%~2" "%~3" /E /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%~2" "%~3" /E /IS /IT /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto fail
 start "" "%~3\OsmoDive.exe"
 exit /b 0
