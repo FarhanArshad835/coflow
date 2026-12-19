@@ -4,6 +4,7 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 
 - `src/OsmoDive.Core`: the shared rules ported from the Mac (steps, the router, safety, prompts, the Claude session). It has its own tests.
 - `src/OsmoDive.App`: the Windows app (WPF). It reads the screen with UI Automation and acts with real mouse and keyboard input.
+- `tests/OsmoDive.WindowsCheck`: a functional check on a real Windows desktop, run in CI after the smoke test (`ci/smoke.ps1`). Through the app's own code it opens Notepad, reads it, types and presses keys (and checks a held modifier never leaks), then installs Parakeet and Whisper and turns a spoken test sentence into text. It prints PASS or FAIL per check with timings and exits non-zero on a failure. Output: the `check` folder of the smoke artifact.
 
 ## What works
 
@@ -48,6 +49,13 @@ dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained false -
 ```
 
 Run `OsmoDive.exe` from the output folder. It lives in the notification area.
+
+The functional check runs on Windows only and takes over the keyboard for a minute. It downloads the speech models into `%LOCALAPPDATA%\OsmoDive\models` (skip them with `--no-speech` or `--no-whisper`):
+
+```
+dotnet publish tests/OsmoDive.WindowsCheck -c Release -r win-x64 --self-contained false -o out/check-bin
+out/check-bin/OsmoDive.WindowsCheck.exe --out out/check
+```
 
 ## Manual test checklist
 

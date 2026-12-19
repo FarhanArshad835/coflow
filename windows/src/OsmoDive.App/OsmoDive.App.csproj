@@ -45,6 +45,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The functional check on a real Windows desktop calls the app's own Apps, Screen, Input and Speech. -->
+    <InternalsVisibleTo Include="OsmoDive.WindowsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../OsmoDive.Core/OsmoDive.Core.csproj" />
   </ItemGroup>
 
