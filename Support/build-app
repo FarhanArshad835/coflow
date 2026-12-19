@@ -7,6 +7,8 @@ app=".build/OsmoDive.app"
 mkdir -p "$app"/Contents/MacOS "$app"/Contents/Resources
 cp .build/release/Dive "$app"/Contents/MacOS/Dive
 cp Support/Info.plist "$app"/Contents/Info.plist
+# One version for Mac and Windows: the VERSION file at the top of the clone.
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(tr -d '[:space:]' < VERSION)" "$app"/Contents/Info.plist
 cp Support/parakeet.py Support/setup-speech Support/Dive.icns "$app"/Contents/Resources/
 cp LICENSE Support/LICENSE.* NOTICES.md "$app"/Contents/Resources/
 codesign --force --sign "${DIVE_SIGN_IDENTITY:--}" "$app"
