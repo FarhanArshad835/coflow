@@ -74,6 +74,7 @@ struct Home: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Hold right Option and speak").font(.title2.bold())
+            UsageNotice()
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 ForEach(tips, id: \.0) { tip in GridRow { Text(tip.0).foregroundStyle(.secondary); Text(tip.1) } }
             }
@@ -112,6 +113,7 @@ struct Home: View {
                 Text("Ask before risky steps").tag(true)
             }.pickerStyle(.segmented).labelsHidden()
             Text("Click or press any key to stop it.").foregroundStyle(.secondary)
+            UsageToggle()
             HStack {
                 if trusted { Label("Ready", systemImage: "checkmark.circle") } else {
                     Button("Turn on Accessibility") { openAccessibilitySettings() }.buttonStyle(.borderedProminent)
@@ -144,6 +146,7 @@ struct Home: View {
 
     func applicationDidFinishLaunching(_: Notification) {
         engine = Engine()
+        Usage.start(engine)
         let host = NSHostingController(rootView: Pill(engine: engine))
         host.sizingOptions = .preferredContentSize
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -266,7 +269,7 @@ struct Home: View {
     @objc private func showHome() { bringForward(); home.makeKeyAndOrderFront(nil) }
     /// The Dock icon, Spotlight or Launchpad, while Dive is already open.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool { showHome(); return false }
-    func applicationWillTerminate(_: Notification) { engine.shutdown() }
+    func applicationWillTerminate(_: Notification) { engine.shutdown(); Usage.finish() }
 }
 
 /// Reads Brave's control list and clicks nothing. Saves roles and timings, and
