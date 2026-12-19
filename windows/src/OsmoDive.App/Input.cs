@@ -249,28 +249,50 @@ internal static class Input
 
     // ---- scrolling ---------------------------------------------------------------------------------------------
 
-    /// <summary>Moves the pointer into the window, so the wheel reaches it.</summary>
-    public static void Aim(RectD window)
+    /// <summary>
+    /// Moves the pointer into the window, so the wheel reaches it. Returns where the pointer was and where it went, or
+    /// null when it was inside already and did not move.
+    /// </summary>
+    public static (PointD Home, PointD At)? Aim(RectD window)
     {
-        if (window.Width <= 0 || window.Height <= 0 || window.Width > 1e5) return;
-        if (!window.Contains(Pointer)) Send(MoveTo(new PointD(window.X + window.Width / 2, window.Y + window.Height / 2)));
+        if (window.Width <= 0 || window.Height <= 0 || window.Width > 1e5) return null;
+        var home = Pointer;
+        if (window.Contains(home)) return null;
+        var at = new PointD(window.X + window.Width / 2, window.Y + window.Height / 2);
+        Send(MoveTo(at));
+        return (home, at);
     }
 
     /// <summary>
     /// Positive lines scroll down. Windows counts 120 per wheel notch and scrolls three lines per notch by default,
     /// so one line is 40. Most apps take part notches; old ones wait until 120 add up.
+    /// The wheel goes to the window under the pointer, so the pointer visits the window and then goes back where the
+    /// owner left it. Each move and wheel go out in order in one input stream, so the wheel lands before the move back.
+    /// If the owner moved the mouse meanwhile, it stays where they put it.
     /// </summary>
     public static async Task Scroll(int lines, RectD window, CancellationToken token)
     {
-        Aim(window);
-        var left = lines;
-        while (left != 0)
+        var aimed = Aim(window);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            var part = Math.Clamp(left, -6, 6);
-            Send(Mouse(MOUSEEVENTF_WHEEL, data: -part * 40));
-            left -= part;
-            if (left != 0) await Task.Delay(8, token);
+            var left = lines;
+            while (left != 0)
+            {
+                token.ThrowIfCancellationRequested();
+                var part = Math.Clamp(left, -6, 6);
+                Send(Mouse(MOUSEEVENTF_WHEEL, data: -part * 40));
+                left -= part;
+                if (left != 0) await Task.Delay(8, token);
+            }
+        }
+        finally
+        {
+            if (aimed is { } a)
+            {
+                var now = Pointer;
+                if (Math.Abs(now.X - a.At.X) <= 2 && Math.Abs(now.Y - a.At.Y) <= 2)
+                    try { Send(MoveTo(a.Home)); } catch (DiveError) { }
+            }
         }
     }
 }
