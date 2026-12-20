@@ -2,10 +2,11 @@ import AppKit
 import DiveCore
 import SwiftUI
 
-/// `Dive --render-ui[=name]` draws every screen and state, light and dark, to /tmp/osmodive-ui/<name>/ and quits.
+/// `Dive --render-ui[=name]` draws every screen and state, light and dark, to <per-user temp>/osmodive-ui/<name>/ and quits.
 /// It starts no AI session, microphone or speech helper, shows nothing on screen and never touches the mouse.
 @MainActor enum UIRender {
-    static let base = URL(fileURLWithPath: "/tmp/osmodive-ui", isDirectory: true)
+    /// The per-user temporary folder ($TMPDIR), never shared /tmp, so another user cannot plant the base.
+    static let base = FileManager.default.temporaryDirectory.appendingPathComponent("osmodive-ui", isDirectory: true).standardizedFileURL
 
     /// The folder name after `=`. Letters, digits, dot, dash and underscore only, and never "." or "..".
     static func name(_ arguments: [String] = CommandLine.arguments) -> String? {
@@ -13,22 +14,12 @@ import SwiftUI
         return RenderName.valid(given) ? given : nil
     }
 
+    static func refuse(_ why: String) -> Never { print(why); exit(2) }
+
     static func run() {
-        guard let name = name() else {
-            print("Use --render-ui=<name> with letters, digits, dot, dash or underscore.")
-            exit(2)
-        }
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        let root = base.resolvingSymlinksInPath().standardizedFileURL
-        let folder = root.appendingPathComponent(name, isDirectory: true)
-        // Delete only a folder that really sits inside the base, after following any link.
-        let real = folder.resolvingSymlinksInPath().standardizedFileURL
-        guard real.deletingLastPathComponent().path == root.path, real.lastPathComponent == name else {
-            print("Refusing to write outside \(root.path).")
-            exit(2)
-        }
-        try? FileManager.default.removeItem(at: real)
-        try? FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        guard let name = name() else { refuse("Use --render-ui=<name> with letters, digits, dot, dash or underscore.") }
+        let folder: URL
+        do { folder = try RenderName.prepare(base: base, name: name) } catch { refuse("\(error)") }
         for dark in [false, true] {
             for (title, view) in Gallery.screens() {
                 shot(view, to: folder.appendingPathComponent("\(title)-\(dark ? "dark" : "light").png"), dark: dark)
