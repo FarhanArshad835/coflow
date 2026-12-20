@@ -324,6 +324,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         if (!alone) { speech.Stop(); Engine.EndListening(null); return; }
         // Read before any await: a Stop during the mic wait must also drop these words.
         var generation = Engine.Generation;
+        var released = Stopwatch.StartNew();
         if (await speech.Finish() is not { } got) { Engine.EndListening(null); return; }
         if (Engine.Generation != generation) return;
         if (got.Why is not null) { Engine.EndListening(got.Why); return; }
@@ -334,7 +335,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             // Stop, the session lock and sleep all go through Engine.Stop: words heard before it must not run after it.
             if (Engine.Generation != generation) return;
             if (text.Length == 0) Engine.EndListening("I did not catch that. Try again.");
-            else Engine.Heard(text);
+            else Engine.Heard(text, released.Elapsed.TotalMilliseconds, got.TailMs);
         }
         catch (Exception e)
         {

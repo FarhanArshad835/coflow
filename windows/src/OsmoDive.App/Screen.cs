@@ -49,6 +49,8 @@ internal sealed class Screen : IDisposable
 
     private readonly UIA3Automation automation = new();
     private readonly CacheRequest cache;
+    /// <summary>Only what the quick settle check needs: three properties, so each call to the app carries less.</summary>
+    private readonly CacheRequest light;
     private readonly ConditionBase controls;
     private readonly ITreeWalker walker;
     private readonly int self = Environment.ProcessId;
@@ -90,6 +92,8 @@ internal sealed class Screen : IDisposable
         })
             cache.Add(p);
         walker = automation.TreeWalkerFactory.GetControlViewWalker();
+        light = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
+        foreach (var p in new[] { e.ControlType, e.Name, e.IsOffscreen }) light.Add(p);
     }
 
     public void Dispose() => automation.Dispose();
@@ -436,6 +440,49 @@ internal sealed class Screen : IDisposable
         if (Focus(front) is not { } f || f.Target.Role != "search") return false;
         try { return f.Element.Patterns.Value.TryGetPattern(out var v) && (v.Value.ValueOrDefault ?? "").Length > 0; }
         catch (Exception e) { Native.Log("old search", e); return false; }
+    }
+
+    /// <summary>Nodes and time the quick settle check may use.</summary>
+    public const int CheckNodes = 400, CheckMs = 150;
+
+    /// <summary>
+    /// A quick check of what the window shows: one hash per control (type, name, visibility) for up to 400 controls,
+    /// breadth first like <see cref="Scan"/>, popups of the same app included. It changes when the content changes, and
+    /// it is never stored or sent. Cheaper than a full read: a node cap of 400 instead of 3000, three cached properties
+    /// instead of sixteen, and no labels from inside controls or check marks. Null when the window could not be read.
+    /// </summary>
+    public Glance? Check(Front front)
+    {
+        var clock = Stopwatch.StartNew();
+        timeouts = 0;
+        var nodes = new List<int>();
+        int i = 0;
+        var queue = new List<(AutomationElement El, bool Cached)>();
+        using (light.Activate())
+        {
+            if (Root(front.Hwnd) is not { } root) return null;
+            foreach (var popup in front.Popups()) if (Root(popup) is { } p) queue.Add((p, true));
+            queue.Add((root, true));
+            while (i < queue.Count && i < CheckNodes && clock.ElapsedMilliseconds < CheckMs && !TimedOut)
+            {
+                var (node, cached) = queue[i++];
+                ControlType type;
+                try
+                {
+                    var p = node.Properties;
+                    type = p.ControlType.ValueOrDefault;
+                    nodes.Add(HashCode.Combine((int)type, p.Name.ValueOrDefault ?? "", p.IsOffscreen.ValueOrDefault));
+                }
+                catch (Exception e) { Failed("check", e); nodes.Add(0); continue; }
+                if (Leaves.Contains(type)) continue;
+                var kids = Kids(node, cached);
+                foreach (var k in kids.Kids.Take(120)) queue.Add((k, kids.Cached));
+            }
+        }
+        if (TimedOut || nodes.Count < 2) return null;
+        // Stopped by the clock, not by the end of the tree or the node limit: only a prefix of the order.
+        var whole = i >= queue.Count || i >= CheckNodes;
+        return new Glance(nodes, whole);
     }
 
     /// <summary>Where things are in the window. It changes when the page moves, and says nothing about the content.</summary>

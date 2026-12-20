@@ -98,4 +98,23 @@ public static class AudioMath
 
     /// <summary>Speech thread count: all cores but one, at least 2 and at most 8.</summary>
     public static int Threads(int processors) => Math.Clamp(processors - 1, 2, 8);
+
+    /// <summary>The newest audio that <see cref="TailQuiet"/> looks at.</summary>
+    public const int QuietWindowMs = 150;
+
+    /// <summary>
+    /// After the talk key comes up: the last 150 ms are quiet next to the loudest sound of the take, so the last word is
+    /// over and the tail may end early. Soft endings such as "s" or "f" stay well above 6 % of a spoken peak, so they keep
+    /// the tail going. A take that was never loud counts as quiet: it is dropped as silence anyway.
+    /// </summary>
+    public static bool TailQuiet(IReadOnlyList<float> mono, int rate, float loudest)
+    {
+        if (loudest < 0.01f) return true;
+        var window = rate * QuietWindowMs / 1000;
+        if (rate <= 0 || mono.Count < window) return false;
+        var limit = Math.Max(0.004f, loudest * 0.06f);
+        for (int i = mono.Count - window; i < mono.Count; i++)
+            if (Math.Abs(mono[i]) > limit) return false;
+        return true;
+    }
 }
