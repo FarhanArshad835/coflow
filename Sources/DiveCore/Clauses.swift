@@ -92,12 +92,36 @@ public enum Clauses {
 
     // MARK: splitting
 
-    private static let numbers: [String: String] = ["zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
-                                                    "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "fifteen": "15", "twenty": "20", "thirty": "30",
-                                                    "forty": "40", "fifty": "50", "sixty": "60", "ninety": "90", "hundred": "100"]
-    /// The words to compare, with numbers as digits: "ten minutes" and "10 minutes" are the same command.
+    private static let units: [String: Int] = ["zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                                               "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+                                               "seventeen": 17, "eighteen": 18, "nineteen": 19]
+    private static let tens: [String: Int] = ["twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90]
+    /// The words to compare, with numbers as digits: "ten minutes" and "10 minutes" are the same command, and so are "twenty one" and "21".
     public static func key(_ s: String) -> String {
-        OpenTalk.key(s).split(separator: " ").map { numbers[String($0)] ?? String($0) }.joined(separator: " ")
+        let w = OpenTalk.key(s).split(separator: " ").map(String.init)
+        var out: [String] = [], i = 0
+        while i < w.count {
+            if let t = tens[w[i]] {
+                if i + 1 < w.count, let u = units[w[i + 1]], u > 0, u < 10 { out.append(String(t + u)); i += 2 } else { out.append(String(t)); i += 1 }
+            } else if let u = units[w[i]] {
+                out.append(String(u)); i += 1
+            } else if w[i] == "hundred" {
+                // "a hundred", "one hundred", "hundred": all 100.
+                if let last = out.last, last == "a" || last == "1" { out.removeLast() }
+                out.append("100"); i += 1
+            } else { out.append(w[i]); i += 1 }
+        }
+        return out.joined(separator: " ")
+    }
+
+    /// Words that do not change what a command does.
+    private static let light: Set<String> = ["a", "an", "the", "please", "my", "me", "for", "to", "on", "in", "up", "can", "you", "just", "now", "some", "and", "then", "also", "app"]
+    /// Two keys for the same command said a little differently: same command word and same object.
+    /// "set a timer for 10 minutes" and "set timer for ten minutes" are; "open Male" and "open Notes" are not.
+    public static func near(_ a: String, _ b: String) -> Bool {
+        func core(_ s: String) -> [String] { key(s).split(separator: " ").map(String.init).filter { !light.contains($0) } }
+        let x = core(a), y = core(b)
+        return !x.isEmpty && x == y && verbs.contains(x[0])
     }
 
     /// `paused`: the owner stopped talking for a moment, which can close the last command too.
@@ -256,8 +280,10 @@ public enum Clauses {
         public var redirect: Int?
         /// Words still to run, after the parts that stay.
         public var rest: String?
-        /// How many started parts match the final words.
-        public var kept = 0
+        /// Started parts the final words match, by place.
+        public var kept: [Int] = []
+        /// Parts that already finished on words the final transcript does not have, by place. The owner is told.
+        public var mismatch: [Int] = []
     }
 
     /// `started`: the key of each part started while talking and whether it has ended. `said`: the final words.
@@ -272,16 +298,25 @@ public enum Clauses {
         }
         let final = split(said, paused: true)
         if let last = final.last, OpenTalk.kind(last.text) == .stop { e.halt = true; return e }
-        var m = 0
-        // A part that already finished on slightly different words is not run again, unless the new words correct it.
-        while m < started.count, m < final.count, started[m].key == final[m].key || (started[m].ended && !final[m].corrects) { m += 1 }
-        e.kept = m
-        // Started on words the final transcript does not have.
-        let wrong = running.filter { $0 >= m }
-        guard m < final.count else { e.drop = wrong; return e }
-        e.redirect = wrong.first ?? (final[m].corrects ? running.last(where: { $0 < m }) : nil)
+        // Match final commands to started parts by their words, in order, so an extra command first does not shift the rest.
+        var next = 0, unmatched: [Int] = [], matchedAt: [Int: Int] = [:]
+        for (f, c) in final.enumerated() {
+            let hit = (next..<started.count).first { k in
+                started[k].key == c.key || (started[k].ended && !c.corrects && near(started[k].key, c.text))
+            }
+            if let k = hit { e.kept.append(k); matchedAt[k] = f; next = k + 1 } else { unmatched.append(f) }
+        }
+        let missed = started.indices.filter { !e.kept.contains($0) }
+        // Running parts on words the final transcript does not have. The first is redirected, the rest stop.
+        let wrong = missed.filter { !started[$0].ended }
+        e.mismatch = missed.filter { started[$0].ended }
+        guard let first = unmatched.first else { e.drop = wrong; return e }
+        // A correction with nothing wrong takes over the last running part said before it.
+        let before = e.kept.filter { !started[$0].ended && (matchedAt[$0] ?? 0) < first }
+        e.redirect = wrong.first ?? (final[first].corrects ? before.last : nil)
         e.drop = Array(wrong.dropFirst())
-        e.rest = rest(said, from: final[m])
+        // The words as said when the unmatched commands are the end of the request, else the commands one after another.
+        e.rest = unmatched == Array(first..<final.count) ? rest(said, from: final[first]) : unmatched.map { final[$0].text }.joined(separator: ", then ")
         return e
     }
 

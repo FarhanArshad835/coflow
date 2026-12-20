@@ -38,6 +38,8 @@ final class Mono16 {
     /// The words so far, and whether the owner has paused.
     var onPartial: (String, Bool) -> Void = { _, _ in }
     var onMissed: () -> Void = {}
+    /// Talk ended with no words: noise, a click or silence. Parts started from it must stop.
+    var onCleared: () -> Void = {}
     var onError: (String) -> Void = { _ in }
     /// Another app started recording (its bundle name) or stopped (nil).
     var onHeld: (String?) -> Void = { _ in }
@@ -62,7 +64,6 @@ final class Mono16 {
     private(set) var reads: [String] = []
     private var words: String?
     /// The owner is in the middle of saying something.
-    var hearing: Bool { open }
 
     init(_ parakeet: Parakeet) { self.parakeet = parakeet }
 
@@ -163,14 +164,14 @@ final class Mono16 {
         guard open else { if samples.count > 8000 { samples.removeFirst(samples.count - 8000) }; return }   // half a second before the first word
         if !asked, !peeking, block.time - peeked > 0.2, samples.count < 15 * 16000 { peeked = block.time; peek() }
         // Steady sound this long is music or a crowd, not a request.
-        if samples.count > 40 * 16000 { clear(); return }
+        if samples.count > 40 * 16000 { clear(); return onCleared() }
         guard !boundary.voiced else { return }
         // Clicks and key taps are shorter than any word.
-        if boundary.quiet >= 0.35, (boundary.lastVoice ?? 0) - voicedFrom < 0.15 { return clear() }
+        if boundary.quiet >= 0.35, (boundary.lastVoice ?? 0) - voicedFrom < 0.15 { clear(); return onCleared() }
         if boundary.quiet >= 0.35, !asked { read() }
         if let words, boundary.quiet >= OpenTalk.pause(after: words) {
             clear()
-            if !words.isEmpty { onWords(words, boundary.quiet) }
+            if !words.isEmpty { onWords(words, boundary.quiet) } else { onCleared() }
         }
     }
 

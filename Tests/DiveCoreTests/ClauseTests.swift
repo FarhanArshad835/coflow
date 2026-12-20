@@ -272,6 +272,18 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
     #expect(parts("text Anna I'm running late and also set a timer") == ["text Anna I'm running late", "set a timer"])
 }
 
+/// QA probe: numbers said as words compare as digits.
+@Test func keysNumbersAsDigits() {
+    let same: [(String, String)] = [("set a timer for ten minutes", "Set a timer for 10 minutes."), ("set a timer for thirteen minutes", "set a timer for 13 minutes"),
+                                    ("wait nineteen seconds", "wait 19 seconds"), ("set a timer for twenty one minutes", "set a timer for 21 minutes"),
+                                    ("set a timer for twenty-five minutes", "set a timer for 25 minutes"), ("go to page ninety nine", "go to page 99"),
+                                    ("set volume to seventy", "set volume to 70"), ("go to page a hundred", "go to page 100"), ("one hundred", "100")]
+    for (a, b) in same { #expect(Clauses.key(a) == Clauses.key(b), "\(a): \(Clauses.key(a))") }
+    #expect(Clauses.key("twenty one") != Clauses.key("20 1"))
+    #expect(Clauses.key("set a timer for twenty minutes") != Clauses.key("set a timer for 21 minutes"))
+    #expect(Clauses.near("open the Mail app", "open Mail") && !Clauses.near("open Male", "open Mail") && !Clauses.near("the", "the"))
+}
+
 /// QA probe: saying a split request again is a repeat of the whole, not a new request.
 @Test func catchesRepeatsOfSplitRequests() {
     let said = "send Anna a message and also start a timer for 10 minutes"
@@ -284,14 +296,24 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
 @Test func endsStartedParts() {
     // All said parts match: the rest runs after them.
     var e = Clauses.ending(started: [("open mail", true), ("check the inbox", false)], said: "open Mail, check the inbox, then open Notes")
-    #expect(e == Clauses.Ending(halt: false, drop: [], redirect: nil, rest: "open Notes", kept: 2))
+    #expect(e == Clauses.Ending(halt: false, drop: [], redirect: nil, rest: "open Notes", kept: [0, 1], mismatch: []))
     // Numbers said two ways: a finished part is not run again.
     e = Clauses.ending(started: [("set a timer for 10 minutes", true)], said: "set a timer for ten minutes, then open Notes")
-    #expect(e.rest == "open Notes" && e.kept == 1)
-    #expect(Clauses.key("set a timer for ten minutes") == Clauses.key("Set a timer for 10 minutes."))
-    // A finished part on other words is not rerun either.
+    #expect(e.rest == "open Notes" && e.kept == [0])
+    // Near match: same command word and same object.
+    e = Clauses.ending(started: [("set a timer for 10 minutes", true)], said: "set timer for ten minutes, then open Notes")
+    #expect(e.rest == "open Notes" && e.kept == [0] && e.mismatch.isEmpty)
+    // A finished part on other words is reported, and the final words run.
     e = Clauses.ending(started: [("open male", true)], said: "open Mail, then open Notes")
-    #expect(e.rest == "open Notes" && e.redirect == nil)
+    #expect(e.rest == "open Mail, then open Notes" && e.redirect == nil && e.mismatch == [0] && e.kept.isEmpty)
+    e = Clauses.ending(started: [("open mail", true)], said: "open Notes")
+    #expect(e.rest == "open Notes" && e.mismatch == [0])
+    // An extra command first does not shift the matches: "open Mail" is not run again.
+    e = Clauses.ending(started: [("open mail", true), ("check the inbox", false)], said: "close Safari, open Mail, check the inbox, then open Notes")
+    #expect(e.kept == [0, 1] && e.mismatch.isEmpty && e.drop.isEmpty && e.redirect == nil && e.rest == "close Safari, then open Notes")
+    // A finished part that matches is not rerun even when a later one changed.
+    e = Clauses.ending(started: [("open mail", true), ("open notez", false)], said: "open Mail, then open Notes")
+    #expect(e.kept == [0] && e.redirect == 1 && e.rest == "open Notes")
     // A running part on words the final transcript does not have is redirected.
     e = Clauses.ending(started: [("search for rock", false)], said: "search for rock and roll")
     #expect(e.redirect == 0 && e.rest == "search for rock and roll" && e.drop.isEmpty)

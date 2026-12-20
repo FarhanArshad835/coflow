@@ -203,7 +203,7 @@ private final class NoBrain: Brain {
         if spare !== fast { spare.warm() }
         voice.parakeet = parakeet
         voice.onText = { [weak self] t in if let self, self.listening, self.question == nil, !t.isEmpty { self.status = t } }
-        voice.onError = { [weak self] m in self?.listening = false; self?.finish(m) }
+        voice.onError = { [weak self] m in self?.listening = false; self?.dropLive(); self?.finish(m) }
         voice.onPhrase = { [weak self] text, _ in self?.handle(text) }
         voice.onHoldFinished = { [weak self] in
             guard let self else { return }
@@ -224,6 +224,7 @@ private final class NoBrain: Brain {
         }
         mic.onPartial = { [weak self] text, paused in self?.partial(text, paused: paused) }
         mic.onWords = { [weak self] text, quiet in self?.heard(text, quiet: quiet) }
+        mic.onCleared = { [weak self] in self?.dropLive() }
         mic.onMissed = { [weak self] in self?.dropLive(); if let self, !self.running, !self.nameOnly { self.finish("I missed that. Say it again.") } }
         mic.onHeld = { [weak self] other in
             guard let self, self.handsFree else { return }
@@ -427,6 +428,11 @@ private final class NoBrain: Brain {
     private func closeLive(_ text: String) -> Bool {
         guard said.open, !parts.isEmpty else { return false }
         let named = OpenTalk.direct(text), words = named ?? text
+        // Words that are not a request (typed or said) go the usual way. The parts had no clean end, so they stop.
+        switch OpenTalk.kind(words) {
+        case .ignore, .off: dropLive(); return false
+        case .request, .stop: break
+        }
         let run = parts
         _ = said.end(); parts = []
         let e = Clauses.ending(started: run.map { ($0.key, $0.job.ended) }, said: words)
@@ -436,10 +442,15 @@ private final class NoBrain: Brain {
         stopParts(e.drop.map { run[$0].job })
         guard let rest = e.rest else { return true }
         let target = e.redirect.map { run[$0].job }
-        let kept = run[..<e.kept].map(\.job).filter { !$0.ended && $0 !== target }
-        let done = run[..<e.kept].map(\.job.text).joined(separator: ", ")
+        let kept = e.kept.map { run[$0].job }.filter { !$0.ended && $0 !== target }
+        let done = e.kept.map { run[$0].job.text }.joined(separator: ", ")
+        // A part that finished on words the owner did not say in the end is not undone. The owner is told.
+        let off = e.mismatch.map { run[$0].job.text }.joined(separator: ", ")
+        if !off.isEmpty { show("Already did: \(off). You said: \(rest)") }
+        var notes = e.kept.isEmpty ? [] : ["note: the owner said this in the same breath, after: \(Prompt.quote(done, 300))"]
+        if !off.isEmpty { notes.append("note: while the owner talked, this already ran on words they did not say in the end: \(Prompt.quote(off, 300)). Do not undo it unless they ask.") }
         let tail = launch(rest, named: named != nil, after: Array(kept.suffix(1)), target: target, scan: nil, before: Ahead(),
-                          released: released, heard: heardAt, notes: e.kept == 0 ? [] : ["note: the owner said this in the same breath, after: \(Prompt.quote(done, 300))"])
+                          released: released, heard: heardAt, notes: notes)
         tail.whole = words
         return true
     }
