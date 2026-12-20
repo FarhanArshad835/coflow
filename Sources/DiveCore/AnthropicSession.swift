@@ -1,0 +1,175 @@
+import Foundation
+
+/// Claude through Anthropic's own Messages API, with the owner's API key. Each request is billed per token to that key.
+/// The rules go to Anthropic once and stay in its prompt cache, so a request sends only the screen and the words.
+/// Steps arrive line by line, so the first one runs while the rest of the plan is still coming.
+/// Each request stands alone, so one object can answer several at once.
+public final class AnthropicSession: Brain, @unchecked Sendable {
+    public static let address = "https://api.anthropic.com/v1"
+    public static let quickModels = ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    public static let quickModel = "claude-haiku-5-5", strongModel = "claude-opus-5-5"
+    /// The cache keeps the rules for an hour after each use. Warming again before that only costs a cache read.
+    static let cacheLife: Duration = .seconds(50 * 60)
+
+    private let url: URL, model: String, key: String, strong: Bool, system: String
+    private let net: URLSession
+    private let lock = NSLock()
+    private var work: [UUID: Task<Void, Never>] = [:]
+    private var lastUse: ContinuousClock.Instant?
+
+    public static func serves(_ server: URL) -> Bool { server.host?.lowercased() == "api.anthropic.com" }
+
+    public init(model: String, key: String, strong: Bool, apps: [String] = [], configuration: URLSessionConfiguration = .ephemeral) {
+        url = URL(string: Self.address)!.appendingPathComponent("messages")
+        self.model = model.trimmingCharacters(in: .whitespacesAndNewlines); self.key = key; self.strong = strong
+        system = Prompt.instructions(apps: apps)
+        configuration.urlCache = nil; configuration.httpShouldSetCookies = false
+        // Without a byte, then in total. The strong model thinks before it writes.
+        configuration.timeoutIntervalForRequest = strong ? 60 : 30
+        configuration.timeoutIntervalForResource = strong ? 180 : 90
+        net = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    }
+    deinit { net.invalidateAndCancel() }
+
+    /// Puts the rules in Anthropic's cache before the first request. It writes no answer, so it costs only the cache write.
+    public func warm() {
+        lock.lock()
+        let due = lastUse.map { $0.duration(to: .now) > Self.cacheLife } ?? true
+        if due { lastUse = .now }
+        lock.unlock()
+        guard due, var r = try? request(Self.body(model: model, system: system, turn: "App: none\nTargets:\n(none)\nRequest: reply done", picture: nil, strong: strong, stream: false))
+        else { return }
+        r.timeoutInterval = 20
+        let net = net
+        Task.detached { _ = try? await net.data(for: r) }
+    }
+
+    public func stop() { lock.lock(); let all = work.values; work = [:]; lock.unlock(); all.forEach { $0.cancel() } }
+
+    public func lines(for turn: String, picture: Glimpse?) -> AsyncThrowingStream<String, Error> {
+        let (stream, out) = AsyncThrowingStream<String, Error>.makeStream()
+        let id = UUID()
+        lock.lock()
+        lastUse = .now
+        work[id] = Task { [weak self] in
+            do { try await self?.ask(turn, picture) { out.yield($0) }; out.finish() } catch { out.finish(throwing: Self.plain(error)) }
+            self?.forget(id)
+        }
+        let task = work[id]
+        lock.unlock()
+        out.onTermination = { if case .cancelled = $0 { task?.cancel() } }
+        return stream
+    }
+
+    private func forget(_ id: UUID) { lock.lock(); work[id] = nil; lock.unlock() }
+
+    private func request(_ body: [String: Any]) throws -> URLRequest {
+        var r = URLRequest(url: url)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue(key, forHTTPHeaderField: "x-api-key")
+        r.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return r
+    }
+
+    private func ask(_ turn: String, _ picture: Glimpse?, _ say: (String) -> Void) async throws {
+        let r = try request(Self.body(model: model, system: system, turn: turn, picture: picture, strong: strong, stream: true))
+        let (bytes, answer) = try await net.bytes(for: r)
+        try Self.check((answer as? HTTPURLResponse)?.statusCode ?? 0, model: model)
+        var events = MessageEvents()
+        for try await line in bytes.lines {
+            events.take(line).forEach(say)
+            if let error = events.error { throw error }
+            if events.ended { break }
+        }
+        // Half a line must never run as a step.
+        guard events.ended else { throw BrainError("The AI model's answer broke off.") }
+        events.end().forEach(say)
+    }
+
+    /// The server's own words are not shown: they can repeat part of a key.
+    static func check(_ status: Int, model: String) throws {
+        switch status {
+        case 200: return
+        case 400: throw BrainError("Anthropic did not take the request. Check the model name and the credit on your Anthropic account.")
+        case 401, 403: throw BrainError("Anthropic did not accept the API key.")
+        case 404: throw BrainError("Anthropic does not have the model \(model).")
+        case 429: throw BrainError("Your Anthropic account reached its limit. Wait a little.")
+        case 529: throw BrainError("Anthropic is busy right now. Try again.")
+        case let code: throw BrainError("Anthropic answered with error \(code).")
+        }
+    }
+
+    /// The request. The rules carry a cache mark, so later requests read them from the cache.
+    /// Quick lanes run without thinking, like the Claude plan's quick lanes; the strong one thinks at low effort.
+    static func body(model: String, system: String, turn: String, picture: Glimpse?, strong: Bool, stream: Bool) -> [String: Any] {
+        let content: Any = picture.map { [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": $0.base64]], ["type": "text", "text": turn]] as [[String: Any]] } ?? turn
+        var b: [String: Any] = [
+            "model": model,
+            // Zero writes the cache and no answer.
+            "max_tokens": stream ? (strong ? 16000 : 4096) : 0,
+            "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral", "ttl": "1h"]]],
+            "messages": [["role": "user", "content": content]],
+        ]
+        if stream { b["stream"] = true }
+        // The warm request must match real ones, or it fills a cache they never read.
+        if let t = thinking(model, strong: strong) { b["thinking"] = t }
+        if strong { b["output_config"] = ["effort": "low"] }
+        return b
+    }
+
+    /// The lowest thinking setting each quick model accepts. Others keep their default.
+    static func thinking(_ model: String, strong: Bool) -> [String: String]? {
+        if strong { return nil }
+        if model.hasPrefix("claude-haiku-5") { return ["type": "disabled"] }
+        if model.hasPrefix("claude-sonnet-5-5") { return ["type": "between_tools"] }
+        return nil
+    }
+
+    private static func plain(_ error: Error) -> Error {
+        guard let e = error as? URLError else { return error }
+        switch e.code {
+        case .cancelled: return CancellationError()
+        case .timedOut: return BrainError("Claude took too long, so I stopped. Try again.")
+        case .cannotConnectToHost, .cannotFindHost, .notConnectedToInternet: return BrainError("Anthropic cannot be reached. Check the internet connection.")
+        default: return BrainError("The connection to Anthropic failed.")
+        }
+    }
+}
+
+/// Reads Anthropic's event stream. Only text becomes steps; thinking and anything else is left out.
+struct MessageEvents {
+    private var reply = Reply(), stopped = false
+    private(set) var ended = false
+    private(set) var error: BrainError?
+
+    /// One line of the stream. Returns the whole step lines it completes.
+    mutating func take(_ line: String) -> [String] {
+        guard error == nil, !ended, line.hasPrefix("data:") else { return [] }
+        let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        guard let event = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else { return [] }
+        switch event["type"] as? String {
+        case "content_block_delta":
+            guard let delta = event["delta"] as? [String: Any], delta["type"] as? String == "text_delta", let text = delta["text"] as? String else { return [] }
+            return reply.add(text)
+        case "message_delta":
+            guard let why = (event["delta"] as? [String: Any])?["stop_reason"] as? String else { return [] }
+            switch why {
+            case "end_turn", "stop_sequence": stopped = true
+            case "refusal": error = BrainError("Claude declined this request.")
+            default: error = BrainError("The AI model's answer was cut off.")
+            }
+        case "message_stop":
+            if stopped { ended = true } else { error = BrainError("The AI model's answer was cut off.") }
+        case "error":
+            let kind = (event["error"] as? [String: Any])?["type"] as? String
+            error = BrainError(kind == "overloaded_error" ? "Anthropic is busy right now. Try again." : "Anthropic stopped with an error. Try again.")
+        default: break
+        }
+        return []
+    }
+
+    /// The last line, once the answer ended properly.
+    mutating func end() -> [String] { ended ? reply.end() : [] }
+}

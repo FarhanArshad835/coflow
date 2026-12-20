@@ -38,16 +38,44 @@ struct ModelPicker: View {
     @State private var message = ""
     @State private var conn: Connections?
 
-    private var serves: Bool { draft.kind == .local || draft.kind == .api }
+    private var serves: Bool { (draft.kind == .local || draft.kind == .api) && !draft.isClaudeKey }
+
+    /// What the owner picks. A Claude API key is an API server underneath, in Anthropic's own format.
+    private enum Lane: Hashable { case claude, claudeKey, chatgpt, local, api }
+    private var lane: Binding<Lane> {
+        Binding(get: {
+            if draft.isClaudeKey { return .claudeKey }
+            switch draft.kind { case .claude: return .claude; case .chatgpt: return .chatgpt; case .local: return .local; case .api: return .api }
+        }, set: pick)
+    }
+
+    /// A new choice starts from what is in use, when it is the same kind, else from the first preset.
+    private func pick(_ lane: Lane) {
+        message = ""; found = []; key = ""
+        let now = engine.ai
+        switch lane {
+        case .claudeKey: draft = now.isClaudeKey ? now : .claudeKey()
+        case .api: draft = now.kind == .api && !now.isClaudeKey ? now : ModelChoice(.api, address: ModelChoice.presets.first { $0.kind == .api }?.address ?? "")
+        case .claude, .chatgpt, .local:
+            let kind: ModelChoice.Kind = lane == .claude ? .claude : lane == .chatgpt ? .chatgpt : .local
+            draft = now.kind == kind ? now : ModelChoice(kind, address: ModelChoice.presets.first { $0.kind == kind }?.address ?? "")
+        }
+    }
+
+    /// The saved name stays in the list even when it is not one of the usual ones.
+    private func claudeModels(_ names: [(String, String)], _ current: String) -> [(String, String)] {
+        names.contains { $0.0 == current } || current.isEmpty ? names : names + [(current, current)]
+    }
     private var presets: [(name: String, kind: ModelChoice.Kind, address: String)] { ModelChoice.presets.filter { $0.kind == draft.kind } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker(selection: $draft.kind) {
-                Text(name("Claude plan", .claude)).tag(ModelChoice.Kind.claude)
-                Text(name("ChatGPT plan (beta)", .chatgpt)).tag(ModelChoice.Kind.chatgpt)
-                Text(name("Local model (beta)", .local)).tag(ModelChoice.Kind.local)
-                Text("API key (beta)").tag(ModelChoice.Kind.api)
+            Picker(selection: lane) {
+                Text(name("Claude plan", .claude)).tag(Lane.claude)
+                Text("Claude API key (fast)").tag(Lane.claudeKey)
+                Text(name("ChatGPT plan (beta)", .chatgpt)).tag(Lane.chatgpt)
+                Text(name("Local model (beta)", .local)).tag(Lane.local)
+                Text("API key (beta)").tag(Lane.api)
             } label: { Text("AI model").font(.headline) }
             if let note = setupNote {
                 HStack {
@@ -61,6 +89,22 @@ struct ModelPicker: View {
                     models
                 }
                 TextField("Stronger model for hard requests (optional)", text: $draft.strong)
+            }
+            if draft.kind == .claude {
+                Picker("Quick model", selection: $draft.model) {
+                    ForEach(claudeModels([("", "Haiku 5.5 (fastest)"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
+                }
+            }
+            if draft.isClaudeKey {
+                Picker("Model", selection: $draft.model) {
+                    ForEach(claudeModels([("claude-haiku-5-5", "Haiku 5.5 (fastest)"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
+                }
+                Picker("Hard requests", selection: $draft.strong) {
+                    ForEach(claudeModels([("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.strong), id: \.0) { Text($0.1).tag($0.0) }
+                }
+                SecureField("Anthropic API key (empty: keep the saved one)", text: $key)
+                Text("Talks to Anthropic directly and is billed per token to your Anthropic account, not your Claude plan.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if serves {
                 HStack {
@@ -83,10 +127,6 @@ struct ModelPicker: View {
         .onChange(of: draft.address) { _ in key = ""; found = [] }
         // First run can switch the AI by itself. Show what is in use.
         .onChange(of: engine.ai) { now in draft = now }
-        .onChange(of: draft.kind) { kind in
-            message = ""; found = []; key = ""
-            draft = kind == engine.ai.kind ? engine.ai : ModelChoice(kind, address: ModelChoice.presets.first { $0.kind == kind }?.address ?? "")
-        }
         // Checks what is set up on this Mac. While the chosen AI is not ready, it checks again every 3 seconds for up to 10 minutes.
         .task(id: draft.kind) {
             var before = conn?.state(draft.kind)

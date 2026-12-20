@@ -1,0 +1,148 @@
+import Foundation
+import Testing
+@testable import DiveCore
+
+/// Answers Anthropic requests inside the test, by API key, so tests can run side by side. Nothing goes to the network.
+private final class FakeAnthropic: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var replies: [String: (status: Int, body: String)] = [:]
+    nonisolated(unsafe) static var seen: [String: (request: URLRequest, body: [String: Any])] = [:]
+    static let lock = NSLock()
+    override class func canInit(with _: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for r: URLRequest) -> URLRequest { r }
+    override func startLoading() {
+        let key = request.value(forHTTPHeaderField: "x-api-key") ?? ""
+        var data = request.httpBody ?? Data()
+        if data.isEmpty, let s = request.httpBodyStream {
+            s.open(); defer { s.close() }
+            var buf = [UInt8](repeating: 0, count: 65536)
+            while s.hasBytesAvailable { let n = s.read(&buf, maxLength: buf.count); if n <= 0 { break }; data.append(buf, count: n) }
+        }
+        let body = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        Self.lock.lock(); Self.seen[key] = (request, body); let reply = Self.replies[key] ?? (500, ""); Self.lock.unlock()
+        let answer = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!
+        client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+
+    static func session(key: String, _ status: Int = 200, _ body: String, model: String = "claude-haiku-5-5", strong: Bool = false) -> AnthropicSession {
+        lock.lock(); replies[key] = (status, body); lock.unlock()
+        let c = URLSessionConfiguration.ephemeral
+        c.protocolClasses = [FakeAnthropic.self]
+        return AnthropicSession(model: model, key: key, strong: strong, apps: ["Notes"], configuration: c)
+    }
+    static func request(_ key: String) -> (request: URLRequest, body: [String: Any])? { lock.lock(); defer { lock.unlock() }; return seen[key] }
+}
+
+private func event(_ type: String, _ fields: [String: Any] = [:]) -> String {
+    var row = fields; row["type"] = type
+    return "event: \(type)\ndata: " + String(decoding: try! JSONSerialization.data(withJSONObject: row), as: UTF8.self) + "\n\n"
+}
+private func text(_ t: String) -> String { event("content_block_delta", ["index": 1, "delta": ["type": "text_delta", "text": t]]) }
+private func stop(_ why: String = "end_turn") -> String { event("message_delta", ["delta": ["stop_reason": why], "usage": ["output_tokens": 9]]) }
+private let start = event("message_start", ["message": ["id": "m", "usage": ["cache_read_input_tokens": 3000]]])
+    + event("content_block_start", ["index": 0, "content_block": ["type": "thinking", "thinking": ""]])
+    + event("content_block_delta", ["index": 0, "delta": ["type": "thinking_delta", "thinking": "click 4 would be wrong\n"]])
+    + event("content_block_stop", ["index": 0]) + event("ping")
+
+private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [String], error: String?) {
+    var lines: [String] = []
+    do { for try await l in brain.lines(for: turn) { lines.append(l) }; return (lines, nil) } catch { return (lines, error.localizedDescription) }
+}
+
+@Test func anthropicStreamBecomesSteps() async throws {
+    let s = FakeAnthropic.session(key: "ka1", 200, start + text("click 7 \"An") + text("na Lee\"\ncli") + text("ck 3 \"Reply\"\nlo") + text("ok") + stop() + event("message_stop"))
+    let r = await collect(s)
+    #expect(r.lines == ["click 7 \"Anna Lee\"", "click 3 \"Reply\"", "look"]); #expect(r.error == nil)
+    let seen = try #require(FakeAnthropic.request("ka1"))
+    #expect(seen.request.url?.absoluteString == "https://api.anthropic.com/v1/messages")
+    #expect(seen.request.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01")
+    #expect(seen.request.value(forHTTPHeaderField: "Authorization") == nil)
+    #expect(seen.body["stream"] as? Bool == true)
+    #expect((seen.body["thinking"] as? [String: String])?["type"] == "disabled")
+    let system = try #require((seen.body["system"] as? [[String: Any]])?.first)
+    #expect((system["cache_control"] as? [String: String])?["type"] == "ephemeral")
+    #expect((system["text"] as? String)?.hasPrefix("You control a Mac") == true)
+    #expect((system["text"] as? String)?.hasSuffix("Notes") == true)
+}
+
+@Test func anthropicStepsArriveBeforeTheAnswerEnds() {
+    var e = MessageEvents()
+    for line in start.split(separator: "\n") { #expect(e.take(String(line)).isEmpty) }
+    #expect(e.take("data: " + #"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"click 3 \"Re"}}"#).isEmpty)
+    #expect(e.take("data: " + #"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"ply\"\nlo"}}"#) == ["click 3 \"Reply\""])
+    #expect(!e.ended)
+    #expect(e.end().isEmpty)
+    _ = e.take("data: " + #"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#)
+    _ = e.take("data: " + #"{"type":"message_stop"}"#)
+    #expect(e.ended); #expect(e.end() == ["lo"])
+}
+
+@Test func anthropicCutAnswersNeverRunHalfALine() async {
+    var r = await collect(FakeAnthropic.session(key: "ka2", 200, start + text("click 8 \"Get\"\nclick 1")))
+    #expect(r.lines == ["click 8 \"Get\""]); #expect(r.error != nil)
+    r = await collect(FakeAnthropic.session(key: "ka3", 200, start + text("click 8 \"Get\"\nclick 1") + stop("max_tokens") + event("message_stop")))
+    #expect(r.lines == ["click 8 \"Get\""]); #expect(r.error?.contains("cut off") == true)
+    r = await collect(FakeAnthropic.session(key: "ka4", 200, start + text("say \"no\"") + stop("refusal") + event("message_stop")))
+    #expect(r.lines.isEmpty); #expect(r.error?.contains("declined") == true)
+    r = await collect(FakeAnthropic.session(key: "ka5", 200, start + text("click 2 \"A\"\nclick") + event("error", ["error": ["type": "overloaded_error", "message": "Overloaded"]])))
+    #expect(r.lines == ["click 2 \"A\""]); #expect(r.error?.contains("busy") == true)
+    // A stop without its reason is not a proper end.
+    r = await collect(FakeAnthropic.session(key: "ka6", 200, start + text("look") + event("message_stop")))
+    #expect(r.lines.isEmpty); #expect(r.error != nil)
+}
+
+@Test func anthropicErrorsDoNotShowTheServersWords() async {
+    let r = await collect(FakeAnthropic.session(key: "ka7-secret", 401, #"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key ka7-secret"}}"#))
+    #expect(r.lines.isEmpty); #expect(r.error?.contains("key") == true); #expect(r.error?.contains("ka7") == false)
+    let busy = await collect(FakeAnthropic.session(key: "ka8", 529, ""))
+    #expect(busy.error?.contains("busy") == true)
+}
+
+@Test func anthropicRequestShapes() throws {
+    let haiku = AnthropicSession.body(model: "claude-haiku-5-5", system: "rules", turn: "t", picture: nil, strong: false, stream: true)
+    #expect(haiku["max_tokens"] as? Int == 4096); #expect(haiku["output_config"] == nil)
+    let sonnet = AnthropicSession.body(model: "claude-sonnet-5-5", system: "rules", turn: "t", picture: nil, strong: false, stream: true)
+    #expect((sonnet["thinking"] as? [String: String])?["type"] == "between_tools")
+    let opus = AnthropicSession.body(model: "claude-opus-5-5", system: "rules", turn: "t", picture: nil, strong: true, stream: true)
+    #expect(opus["thinking"] == nil); #expect((opus["output_config"] as? [String: String])?["effort"] == "low")
+    // The warm request matches real ones, writes the cache, and asks for no answer.
+    let warm = AnthropicSession.body(model: "claude-haiku-5-5", system: "rules", turn: "t", picture: nil, strong: false, stream: false)
+    #expect(warm["max_tokens"] as? Int == 0); #expect(warm["stream"] == nil)
+    #expect((warm["thinking"] as? [String: String]) == (haiku["thinking"] as? [String: String]))
+    #expect(NSDictionary(dictionary: (warm["system"] as! [[String: Any]])[0]) == NSDictionary(dictionary: (haiku["system"] as! [[String: Any]])[0]))
+    let shot = Glimpse(jpeg: Data([1, 2, 3]), width: 2, height: 2, area: .zero, whole: false)
+    let pictured = AnthropicSession.body(model: "claude-haiku-5-5", system: "rules", turn: "t", picture: shot, strong: false, stream: true)
+    let content = try #require(((pictured["messages"] as? [[String: Any]])?.first?["content"]) as? [[String: Any]])
+    #expect(content.first?["type"] as? String == "image"); #expect(content.last?["text"] as? String == "t")
+}
+
+@Test func claudeKeyChoiceUsesAnthropicsOwnFormat() throws {
+    let choice = ModelChoice.claudeKey()
+    #expect(choice.isClaudeKey); #expect(choice.keyName == "api.anthropic.com")
+    #expect(!ModelChoice(.api, address: "https://api.openai.com/v1", model: "m").isClaudeKey)
+    #expect(!ModelChoice(.claude).isClaudeKey)
+    let b = try choice.brains(folder: FileManager.default.temporaryDirectory, apps: [], key: "k")
+    #expect(b.fast is AnthropicSession); #expect(b.fast === b.spare); #expect(b.strong is AnthropicSession); #expect(b.strong !== b.fast)
+    #expect(throws: BrainError.self) { try choice.brains(folder: FileManager.default.temporaryDirectory, apps: [], key: nil) }
+    // An empty model field falls back to the quick and strong defaults instead of failing.
+    #expect(try ModelChoice(.api, address: AnthropicSession.address).brains(folder: FileManager.default.temporaryDirectory, apps: [], key: "k").fast is AnthropicSession)
+}
+
+@Test func claudePlanQuickLanesDefaultToHaiku() throws {
+    let folder = FileManager.default.temporaryDirectory
+    let b = try ModelChoice(.claude).brains(folder: folder, apps: [], key: nil)
+    #expect((b.fast as? ClaudeSession)?.model == "claude-haiku-5-5"); #expect((b.spare as? ClaudeSession)?.model == "claude-haiku-5-5")
+    #expect((b.strong as? ClaudeSession)?.model == "claude-opus-5-5")
+    let sonnet = try ModelChoice(.claude, model: "claude-sonnet-5-5").brains(folder: folder, apps: [], key: nil)
+    #expect((sonnet.fast as? ClaudeSession)?.model == "claude-sonnet-5-5"); #expect((sonnet.strong as? ClaudeSession)?.model == "claude-opus-5-5")
+    // Choices saved before this change have an empty model and get the default.
+    let old = try JSONDecoder().decode(ModelChoice.self, from: Data(#"{"kind":"claude","address":"","model":"","strong":""}"#.utf8))
+    #expect((try old.brains(folder: folder, apps: [], key: nil).fast as? ClaudeSession)?.model == "claude-haiku-5-5")
+}
+
+@Test func promptAsksForAnEndAndNoBlindTyping() {
+    #expect(Prompt.system.contains("End every reply with done, look, read, see, windows or hard."))
+    #expect(Prompt.system.contains("Never type into a window, sheet, pane or chat that an earlier step in the same reply opened"))
+}
