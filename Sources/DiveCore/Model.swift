@@ -90,7 +90,11 @@ public enum Step: Equatable, Sendable {
         guard bits.count == 3, let said = unquote(bits[2])?.trimmingCharacters(in: .whitespaces), !said.isEmpty else { return false }
         let a = Router.key(said), b = Router.key(target.label)
         if a.isEmpty || b.isEmpty { return said == target.label }
-        return a == b || b.hasPrefix(a + " ") || (a.count >= 12 && b.hasPrefix(a))
+        let fits = { (a: String) in a == b || b.hasPrefix(a + " ") || (a.count >= 12 && b.hasPrefix(a)) }
+        if fits(a) { return true }
+        // Models sometimes copy the role from the list too, as in "row Anna Lee". That still names the control.
+        let role = Router.key(target.role) + " "
+        return role.count > 1 && a.hasPrefix(role) && fits(String(a.dropFirst(role.count)))
     }
 
     static func unquote(_ s: String) -> String? {
@@ -136,8 +140,10 @@ public enum Prompt {
     Rules:
     - Start with the first step. Never explain or think in the output.
     - Use only numbers from the list. After click N, copy the first words of that control's label in quotes. Give every step you can already see, in order, then end with done or look.
+    - End every reply with done, look, read, see, windows or hard. A reply that ends on any other step costs the owner a whole extra turn.
     - On a keypad or on-screen keyboard, click one key per character, left to right, repeating keys as needed.
     - Use look when the next control is not listed yet because an earlier step will change the screen.
+    - Never type into a window, sheet, pane or chat that an earlier step in the same reply opened or switched to (open, web, Reply, Compose, New Message, Add event, another chat or channel). Its field is not in this list yet: write look right after the step that opens it.
     - type puts the cursor in that field and adds text. It does not press return. Add key return only if the request needs it.
     - To open a website or search the web use web, never the address bar: web youtube "jazz", web example.com "", web google "weather". Use a full address only when the owner said it, else web google. web spotify "artist or song" searches inside the Spotify app. Then look if the request goes on.
     - Finish the whole request. Opening an app or a search page is only the first step when the owner also asked to play, write, click or find something: use look, then go on.

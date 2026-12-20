@@ -297,6 +297,10 @@ private func typicalMiss(_ fit: GazeFit, turn: Double, shift: Double) -> Double 
     #expect(Step.names("click 5 \"Anna Lee: Lunch\"", Target(role: "row", label: "Anna Lee: Lunch on Friday?")))
     #expect(Step.names("click 5 \"+\"", Target(role: "button", label: "+")))
     #expect(!Step.names("click 5 \"+\"", Target(role: "button", label: "-")))
+    #expect(Step.names("click 7 \"row Anna Lee\"", Target(role: "row", label: "Anna Lee, Dinner Friday, 10:42")))
+    #expect(Step.names("click 3 \"button Reply\"", Target(role: "button", label: "Reply")))
+    #expect(!Step.names("click 3 \"button Reply\"", Target(role: "button", label: "Archive")))
+    #expect(!Step.names("click 3 \"row Reply\"", Target(role: "button", label: "Archive")))
 }
 
 @Test func webRequests() {

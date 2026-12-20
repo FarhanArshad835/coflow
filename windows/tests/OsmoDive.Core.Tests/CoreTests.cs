@@ -286,6 +286,10 @@ public class CoreTests
         Assert.True(Step.Names("click 5 \"Anna Lee: Lunch\"", new Target("row", "Anna Lee: Lunch on Friday?")));
         Assert.True(Step.Names("click 5 \"+\"", new Target("button", "+")));
         Assert.False(Step.Names("click 5 \"+\"", new Target("button", "-")));
+        Assert.True(Step.Names("click 7 \"row Anna Lee\"", new Target("row", "Anna Lee, Dinner Friday, 10:42")));
+        Assert.True(Step.Names("click 3 \"button Reply\"", new Target("button", "Reply")));
+        Assert.False(Step.Names("click 3 \"button Reply\"", new Target("button", "Archive")));
+        Assert.False(Step.Names("click 3 \"row Reply\"", new Target("button", "Archive")));
     }
 
     [Fact]

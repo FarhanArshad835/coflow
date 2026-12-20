@@ -137,7 +137,11 @@ public abstract record Step
         if (string.IsNullOrEmpty(said)) return false;
         var a = Router.Key(said); var b = Router.Key(target.Label);
         if (a.Length == 0 || b.Length == 0) return said == target.Label;
-        return a == b || b.StartsWith(a + " ", StringComparison.Ordinal) || (Core.Text.Count(a) >= 12 && b.StartsWith(a, StringComparison.Ordinal));
+        bool Fits(string x) => x == b || b.StartsWith(x + " ", StringComparison.Ordinal) || (Core.Text.Count(x) >= 12 && b.StartsWith(x, StringComparison.Ordinal));
+        if (Fits(a)) return true;
+        // Models sometimes copy the role from the list too, as in "row Anna Lee". That still names the control.
+        var role = Router.Key(target.Role) + " ";
+        return role.Length > 1 && a.StartsWith(role, StringComparison.Ordinal) && Fits(a[role.Length..]);
     }
 
     internal static string? Unquote(string s)
