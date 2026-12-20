@@ -132,19 +132,26 @@ import SwiftUI
 struct UsageToggle: View {
     @State private var on = Usage.optedIn
     var body: some View {
-        Toggle(isOn: Binding(get: { on }, set: { on = $0; Usage.setOptedIn($0) })) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Analytics.toggleTitle).font(.headline)
-                Text(Usage.blockedByEnvironment ? "Off: OSMODIVE_NO_ANALYTICS or DO_NOT_TRACK is set." : Analytics.toggleNote).foregroundStyle(.secondary).font(.subheadline)
-                Link("What is sent", destination: Analytics.privacyLink).font(.subheadline)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }.toggleStyle(.switch).disabled(Usage.blockedByEnvironment)
+        SettingRow(Analytics.toggleTitle, symbol: "chart.bar.fill", tint: .blue,
+                   detail: Usage.blockedByEnvironment ? "Off: OSMODIVE_NO_ANALYTICS or DO_NOT_TRACK is set." : Analytics.toggleNote) {
+            Toggle(Analytics.toggleTitle, isOn: Binding(get: { on }, set: { on = $0; Usage.setOptedIn($0) }))
+                .toggleStyle(.switch).labelsHidden().controlSize(.small).disabled(Usage.blockedByEnvironment)
+        }
+        RowDivider()
+        HStack {
+            Link("What is sent", destination: Analytics.privacyLink).font(.rowDetail)
+            Spacer()
+        }
+        .padding(.horizontal, Space.m).padding(.vertical, 9).padding(.leading, 38)
     }
 }
 
 /// One line on the first launch. No dialog.
 struct UsageNotice: View {
     var body: some View {
-        if Usage.showNotice { Text(Analytics.notice).foregroundStyle(.secondary).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+        if Usage.showNotice {
+            Label { Text(Analytics.notice).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "info.circle") }
+                .font(.rowDetail).foregroundStyle(.secondary)
+        }
     }
 }

@@ -1,0 +1,57 @@
+import DiveCore
+import SwiftUI
+
+/// Every screen and state that --render-ui draws. Values are made up; nothing is read from the owner's setup.
+@MainActor enum Gallery {
+    static func screens() -> [(String, AnyView)] {
+        func model(_ change: (PreviewModel) -> Void = { _ in }) -> PreviewModel { let m = PreviewModel(); change(m); return m }
+        let ready = Permissions(trusted: true, sees: true, hears: nil)
+        let fresh = Permissions(trusted: false, sees: false, hears: ("The microphone is off for OsmoDive.", "Privacy_Microphone"))
+        let found = Connections(claude: .ready, chatgpt: .signedOut, local: nil)
+        func window(_ m: PreviewModel, _ page: Page, _ p: Permissions = ready, height: CGFloat = 660, connections: Connections = found) -> AnyView {
+            AnyView(HomeWindow(engine: m, page: page, permissions: p, connections: connections).frame(width: 780, height: height))
+        }
+        let speaking = VoiceMeter()
+        speaking.start()
+        for (n, rms) in [0.002, 0.004, 0.01, 0.03, 0.012, 0.05, 0.02, 0.006, 0.025, 0.08, 0.015, 0.04, 0.009, 0.06, 0.02, 0.007].enumerated() {
+            speaking.record(Float(rms), at: Double(n))
+        }
+        let silent = VoiceMeter()
+        func hud(_ s: HUDState, meter: VoiceMeter? = nil) -> AnyView {
+            AnyView(Overlay(state: s, meter: meter ?? silent).padding(.horizontal, 40).padding(.vertical, 32).frame(minWidth: 560).background(backdrop))
+        }
+        let working = HUDState(status: "Opening Notes", running: true)
+        return [
+            ("window-home-ready", window(model(), .home)),
+            ("window-home-first-run", window(model { $0.speechInstalled = false; $0.speechReady = false }, .home, fresh, height: 720)),
+            ("window-home-speech-installing", window(model { $0.speechInstalled = false; $0.speechSetup.preview(.running("Step 2 of 3: downloading the speech model")) }, .home)),
+            ("window-home-speech-failed", window(model { $0.speechInstalled = false; $0.speechSetup.preview(.failed("The download stopped. Check your internet connection and try again.")) }, .home)),
+            ("window-listening", window(model(), .listening)),
+            ("window-listening-all-on", window(model { $0.handsFree = true; $0.nameOnly = true; $0.eyes = true; $0.showEyes = true }, .listening, height: 760)),
+            ("window-listening-no-speech", window(model { $0.speechInstalled = false; $0.speechReady = false }, .listening)),
+            ("window-ai-claude", window(model(), .ai)),
+            ("window-ai-chatgpt-signed-out", window(model { $0.ai = ModelChoice(.chatgpt) }, .ai, height: 760)),
+            ("window-ai-api-key", window(model { $0.ai = ModelChoice(.api, address: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-5.5") }, .ai, height: 840)),
+            ("window-ai-local-none", window(model { $0.ai = ModelChoice(.local, address: "http://localhost:11434/v1") }, .ai, height: 840, connections: Connections(claude: .ready, chatgpt: .missing, local: nil))),
+            ("window-actions", window(model(), .actions)),
+            ("window-actions-never-ask-no-screen", window(model { $0.asks = false; $0.pictures = true }, .actions, Permissions(trusted: true, sees: false, hears: nil))),
+            ("window-general", window(model(), .general)),
+            ("window-general-no-accessibility", window(model(), .general, Permissions(trusted: false, sees: true, hears: nil))),
+            ("part-update-card", AnyView(UpdateCard(tag: "v0.9.0", working: false) {}.frame(width: 556).padding(Space.xl).background(Color(nsColor: .windowBackgroundColor)))),
+            ("overlay-1-listening", hud(HUDState(status: "Listening", listening: true), meter: speaking)),
+            ("overlay-2-transcript", hud(HUDState(status: "open Notes and make a new note called groceries", listening: true), meter: speaking)),
+            ("overlay-3-working", hud(working)),
+            ("overlay-4-together", hud(HUDState(status: "search Wikipedia for Saturn", running: true, rows: [.init(id: 1, text: "open Notes: Typing the title"), .init(id: 2, text: "search Wikipedia for Saturn: Reading the page")]))),
+            ("overlay-5-question", hud(HUDState(status: "Send this email to Sam now?", question: "Send this email to Sam now?", running: true))),
+            ("overlay-6-done", hud(HUDState(status: "Done. The note is called groceries."))),
+            ("overlay-7-stopped", hud(HUDState(status: "Stopped"))),
+            ("overlay-8-hands-free", hud(HUDState(status: "Hands-free: listening", handsFree: true))),
+            ("overlay-9-hands-free-paused", hud(HUDState(status: "Hands-free paused: Zoom is using the microphone", handsFree: true))),
+        ]
+    }
+
+    /// A busy desktop behind the overlay, so glass shows.
+    static var backdrop: some View {
+        LinearGradient(colors: [Color(red: 0.16, green: 0.32, blue: 0.62), Color(red: 0.78, green: 0.42, blue: 0.36), Color(red: 0.95, green: 0.8, blue: 0.55)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}

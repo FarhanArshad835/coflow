@@ -74,3 +74,8 @@ private final class Tail: @unchecked Sendable {
         return step
     }
 }
+
+extension SpeechSetup {
+    /// For the --render-ui pictures only.
+    func preview(_ s: State) { state = s }
+}
