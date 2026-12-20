@@ -1,0 +1,85 @@
+# Voice: connect a speech-to-speech model
+
+OsmoDive's own voice is the default: speech becomes text on your Mac (NVIDIA Parakeet or Apple's speech recognition), your chosen AI plans, and OsmoDive speaks its own short answers in hands-free.
+
+You can instead connect a speech-to-speech model with your own key:
+
+| Choice | What you need | Cost | State |
+|---|---|---|---|
+| Gemini Live | A Gemini API key from Google AI Studio | Google bills you | Beta, not tested with a real account |
+| ElevenLabs Agents | An ElevenLabs agent with OsmoDive's four client tools (below). An API key unless the agent is public | ElevenLabs bills you, plus the agent's language model | Beta, not tested with a real account |
+| OpenAI Realtime | An OpenAI API key | OpenAI bills you | Beta, not tested with a real account |
+
+Pick it in the OsmoDive window under "Voice", paste the key and press Save. Then press "Start talking", or double-tap right Option. Double-tap again to end. Holding right Option still uses OsmoDive's own speech, and the connected model does not hear you while you hold it. Switching on hands-free ends the conversation, since both need the microphone.
+
+## What the model can do
+
+The model never clicks or types by itself. It has four tools, and OsmoDive runs each one on your Mac:
+
+| Tool | Argument | What OsmoDive does |
+|---|---|---|
+| `do` | `request` (text) | Starts the request as if you had said it: the same plan with your chosen AI, the same step language and the same safety checks and questions. Returns how it ended, or after 12 seconds that it is still working. When a long one ends, the model gets an update. |
+| `read_screen` | none | Returns the app in front, the names of up to 60 visible controls and up to 80 lines of visible text, marked as untrusted screen text. |
+| `status` | none | Returns the running requests and any question that waits for your Yes. |
+| `stop` | none | Stops every running request. |
+
+## Safety
+
+Every request runs through `Safety.swift` exactly as before. On top of that (`Sources/DiveCore/VoiceTools.swift`, `VoiceGate`):
+
+- **Your words, not the model's.** Some rules ask whether you named something: an app it opens, a web address, a window, a terminal. For requests from a voice model, these rules read what you said, as the provider wrote it down, never the model's wording. A model that read an address on a web page cannot open it unless you said it.
+- **A request needs new words from you.** One thing you say can become at most three requests. Words older than two minutes count for nothing. Without new words from you, `do` is refused.
+- **Questions need your click.** While OsmoDive waits for a Yes, `do` is refused, and "yes", "go ahead" and the like are never passed on as a request. You click Yes or No.
+- **At most three requests at once**, as with your own voice. A request is one plain line of at most 600 characters.
+- Any click or key press by you still stops everything.
+
+## What leaves your Mac
+
+While a conversation is on, your microphone sound goes to that provider. So do the requests the model passes on and, when the model calls `read_screen`, the app in front, its control names and its visible text. The provider bills you for it under your own account and terms. OsmoDive keeps nothing of the conversation on disk. Everything in "What leaves your Mac" in the README still goes to your chosen AI as well, since OsmoDive plans each request with it.
+
+## Setup per provider
+
+**Gemini Live.** Get a key in [Google AI Studio](https://aistudio.google.com). The default model is `gemini-live-1`. OsmoDive asks for spoken replies and a transcript of your words.
+
+**OpenAI Realtime.** Use an API key from your OpenAI account. The default model is `gpt-realtime-2.1`. An OpenAI key you saved for "API key" under "AI model" is the same key and is reused, because keys are saved per server.
+
+**ElevenLabs Agents.** Tools for ElevenLabs agents live in the agent, so set it up once in the ElevenLabs dashboard:
+
+1. Create an agent. Set its audio formats to PCM (the default). OsmoDive cannot play u-law.
+2. Add four tools of type **Client**, each with **Wait for response** on: `do` with one required string parameter `request`, then `read_screen`, `status` and `stop` with none. Names are case sensitive.
+3. Paste the rules from `VoiceTools.instructions` into the agent's prompt, or let OsmoDive send them as context when the conversation starts (it does).
+4. Copy the agent ID into OsmoDive. For a private agent, also paste an API key. OsmoDive then asks ElevenLabs for a signed address that is good for 15 minutes.
+
+## Limits
+
+- Gemini Live ends audio-only sessions after about 15 minutes, and after 2 minutes with no sound at all. Start talking again after that.
+- Without echo cancelling (some microphones), the microphone pauses while the model speaks, so you cannot talk over it.
+- If another app starts recording, hands-free lets go of the microphone, but a voice conversation does not yet.
+- The time from the end of your sentence to the first click has not been measured with any provider. None of them publishes a figure for tool calls.
+
+## How it is built
+
+- `Sources/DiveCore/VoiceConnector.swift`: providers, addresses, and the messages of each realtime API (`VoiceCodec`). No network or audio, so it is unit tested.
+- `Sources/DiveCore/VoiceTools.swift`: the four tools, the model's instructions and `VoiceGate`.
+- `Sources/Dive/Speech/VoiceLink.swift`: the WebSocket, the microphone and playback on one `AVAudioEngine` with voice processing (echo cancelling, as hands-free uses), and the tool calls.
+- `Sources/Dive/Speech/VoiceSettings.swift`: the "Voice" setting.
+- Keys are saved in the macOS keychain under the provider's server name, like other API keys.
+
+Tests: `swift test` covers addresses, message shapes for all three providers, sound conversion and every gate rule. No live call has been made with any provider: nothing in this feature has been tested with a real account or a real microphone yet.
+
+## Sources
+
+Checked on 2026-12-21.
+
+- OpenAI Realtime over WebSocket (URL, model parameter, Authorization header): https://developers.openai.com/api/docs/guides/realtime-websocket
+- OpenAI Realtime conversations (session.update audio format and turn detection, `input_audio_buffer.append`, `response.output_audio.delta`, `input_audio_buffer.speech_started`, function calls and `function_call_output`): https://developers.openai.com/api/docs/guides/realtime-conversations
+- OpenAI Realtime client events (transcription model names, `response.cancel`, field rules): https://developers.openai.com/api/reference/resources/realtime/client-events
+- OpenAI transcription event `conversation.item.input_audio_transcription.completed`: https://developers.openai.com/api/docs/guides/realtime-transcription
+- `gpt-realtime-2.1` model page: https://developers.openai.com/api/docs/models/gpt-realtime-2.1
+- Gemini Live over WebSocket (endpoint, `key` parameter, setup, `realtimeInput.audio` at 16 kHz, `serverContent`, `toolCall` and `toolResponse`, 120 second idle close): https://aistudio.google.com/docs/live-api/get-started-websocket.md.txt
+- Gemini Live API reference (setup fields, `inputAudioTranscription`, `toolCallCancellation`, `goAway`): https://aistudio.google.com/api-reference/live
+- Gemini Live tool use (function declarations, responses by id, `gemini-live-1`): https://aistudio.google.com/docs/live-api/tools.md.txt
+- Gemini Live session limits: https://firebase.google.com/docs/ai-logic/live-api/limits-and-specs
+- ElevenLabs Agents WebSocket (all client and server messages): https://elevenlabs.io/docs/eleven-agents/api-reference/eleven-agents/websocket
+- ElevenLabs client tools (Client type, Wait for response, case-sensitive names): https://elevenlabs.io/docs/eleven-agents/customization/tools/client-tools.md
+- ElevenLabs signed URLs (`get-signed-url`, `xi-api-key`, 15 minutes): https://elevenlabs.io/docs/eleven-agents/customization/authentication

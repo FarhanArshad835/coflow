@@ -109,6 +109,7 @@ struct Home: View {
                 }
             }
             ModelPicker(engine: engine)
+            VoiceSettings(engine: engine)
             UpdateToggle()
             Picker("Mode", selection: $engine.asks) {
                 Text("Never ask").tag(false)
@@ -265,14 +266,18 @@ struct Home: View {
         panel.orderFrontRegardless()
     }
 
-    @objc private func toggleHands() { engine.setHandsFree(!engine.handsFree) }
+    @objc private func toggleHands() {
+        // A connected voice model takes the double tap. Hands-free in the window stays OsmoDive's own speech.
+        if VoiceChoice.saved.provider != .local, !engine.handsFree { return VoiceLink.shared.toggle(engine) }
+        engine.setHandsFree(!engine.handsFree)
+    }
     @objc private func toggleName() { engine.nameOnly.toggle() }
     @objc private func setMode(_ m: NSMenuItem) { engine.asks = m.tag == 1 }
     @objc private func settings() { openAccessibilitySettings() }
     @objc private func showHome() { bringForward(); home.makeKeyAndOrderFront(nil) }
     /// The Dock icon, Spotlight or Launchpad, while Dive is already open.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool { showHome(); return false }
-    func applicationWillTerminate(_: Notification) { engine.shutdown(); Usage.finish() }
+    func applicationWillTerminate(_: Notification) { VoiceLink.shared.stop(nil); engine.shutdown(); Usage.finish() }
 }
 
 /// Reads Brave's control list and clicks nothing. Saves roles and timings, and

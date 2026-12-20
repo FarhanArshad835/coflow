@@ -52,6 +52,8 @@ private final class NoBrain: Brain {
         /// Until it is clear whether the words change a running request, the others hold still.
         var deciding: ContinuousClock.Instant?
         var ended = false, failed = false
+        /// A connected voice model wrote the request. These are the owner's own words, as its provider wrote them down: only they count as said.
+        var owner: String?
         fileprivate init(_ id: Int, _ text: String, direct: Bool, released: ContinuousClock.Instant, after: [Job]) {
             self.id = id; self.text = text; self.direct = direct; self.released = released; self.after = after
             line = text; mark = Mark(speech: 0)
@@ -117,6 +119,8 @@ private final class NoBrain: Brain {
     private var quietUntil = ContinuousClock.now, heldSince = ContinuousClock.now, heldFor = ""
     private var router = Router()
     private var request: String { job.text }
+    /// What the owner said, for the checks that ask whether they named something.
+    private var said: String { job.owner ?? job.text }
     /// The last eight requests, what came of them and where, for "no, the other one" and "go back and check that". Memory only, never on disk.
     private var talk: [(at: ContinuousClock.Instant, home: Front?, done: Done)] = []
     private var trail: [String] { get { job.trail } set { job.trail = newValue } }
@@ -554,6 +558,32 @@ private final class NoBrain: Brain {
 
     func shutdown() { gaze.stop(); mic.stop(); stop(); fast.stop(); spare.stop(); strong.stop(); extra?.stop(); parakeet.stop() }
 
+    // MARK: connected voice model (VoiceLink)
+
+    /// A request ended: its number, its last line, and whether it failed.
+    var onEnded: ((Int, String, Bool) -> Void)?
+
+    /// Starts a request a voice model asked for. `owner` is what the owner said. Nil when it did not start, with the reason in `status`.
+    func voiceRequest(_ text: String, owner: String) -> Int? {
+        guard question == nil else { return nil }
+        let before = count
+        handle(text, from: .now)
+        // The request's task has not run yet, so its checks see the owner's words from the first step.
+        guard count > before, let j = jobs.last, j.id == count else { return nil }
+        j.owner = owner
+        return j.id
+    }
+    var voiceRunning: Int { jobs.count }
+    func voiceRunning(_ id: Int) -> Bool { jobs.contains { $0.id == id } }
+    func voiceLine(_ id: Int) -> String { jobs.first { $0.id == id }?.line ?? "" }
+    func voiceStatus() -> String { VoiceTools.status(running: jobs.map { ($0.id, $0.text, $0.line) }, waiting: waiting.count, question: question) }
+    /// The app in front, or the one behind OsmoDive's own window.
+    func voiceScreen() async -> String {
+        let front = Front.current() ?? Front.behind().map { Front(pid: $0.processIdentifier, name: $0.localizedName ?? "App", bundle: $0.bundleIdentifier ?? "") }
+        guard let front, let shot = await screen.scan(front) else { return VoiceTools.screen(app: "", targets: [], text: []) }
+        return VoiceTools.screen(app: shot.app, targets: shot.targets, text: await screen.words(front))
+    }
+
     func reply(_ yes: Bool) {
         question = nil
         grace = .now + .milliseconds(700)
@@ -609,6 +639,7 @@ private final class NoBrain: Brain {
         // The next request may depend on the one that failed, such as "send it" after a missed chat.
         if failure != nil { waiting.removeAll(where: OpenTalk.follows) }
         let last = j.mark.said && failure == nil
+        onEnded?(j.id, failure ?? j.line, failure != nil)
         finish(failure ?? j.line, long: last)
         next()
     }
@@ -643,7 +674,7 @@ private final class NoBrain: Brain {
         old.task?.cancel(); old.ended = true
         Self.$current.withValue(old) { log() }
         jobs.removeAll { $0 === old }
-        job.earlier = [old.earlier, old.text].filter { !$0.isEmpty }.joined(separator: ". Then: ")
+        job.earlier = [old.earlier, old.owner ?? old.text].filter { !$0.isEmpty }.joined(separator: ". Then: ")
         if let h = old.home { job.home = h }
         job.start = old.start; job.windows = old.windows; job.claim = old.claim; job.panel = old.panel; job.under = old.under
         if lastHands == old.id { lastHands = job.id }
@@ -1056,7 +1087,7 @@ private final class NoBrain: Brain {
 
     private func gate(_ step: Step, _ target: Target?, _ focus: Target?, _ bundle: String) async throws {
         let verdict = Safety.check(step, target: target, focus: focus, bundle: bundle), app = job.home?.name ?? "this app"
-        if !asks, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: job.earlier + " " + request) {
+        if !asks, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: job.earlier + " " + said) {
             throw DiveError("I did not type or click in \(app), because you did not name it. Say its name if you want that.")
         }
         try await settle(verdict)
@@ -1196,7 +1227,7 @@ private final class NoBrain: Brain {
             guard let app = NSRunningApplication(processIdentifier: place.pid), let win = await screen.window(place.pid, at: place.rect) else { throw Miss("I cannot tell which window that is. It moved, closed, or another window of the app has the same place. Use windows for a new list.") }
             let goal = Front(pid: place.pid, name: place.app, bundle: app.bundleIdentifier ?? "", window: win)
             // Text on a screen must not be able to pick the window: the owner named the app, or said where it is.
-            try await settle(Safety.checkWindow(app: goal.name, bundle: goal.bundle, request: job.earlier + " " + request))
+            try await settle(Safety.checkWindow(app: goal.name, bundle: goal.bundle, request: job.earlier + " " + said))
             panel = nil; opened = nil; lastHands = -1
             mark.acted(since: job.released)
             try await bring(goal)
@@ -1253,7 +1284,7 @@ private final class NoBrain: Brain {
             guard let (url, exact) = apps.find(name) else { throw Miss("I can't find an app called \(name).") }
             let real = url.deletingPathExtension().lastPathComponent
             try await settle(Safety.checkOpen(app: real, bundle: url.pathExtension == "app" ? Bundle(url: url)?.bundleIdentifier ?? "" : nil,
-                                                  alias: exact ? name : nil, request: request))
+                                                  alias: exact ? name : nil, request: said))
             try Task.checkCancellation()
             mark.acted(since: job.released)
             try await apps.open(url)
@@ -1277,7 +1308,7 @@ private final class NoBrain: Brain {
             return "opened \(Prompt.quote(home.name, 30)), but the window of request #\(id) was closed, so find it again"
         case .web(let site, let query):
             // Text on a screen must not be able to send the owner to an address they never said.
-            let words = job.earlier + " " + request
+            let words = job.earlier + " " + said
             if site.contains("."), Safety.saidAddress(site, words) == nil { throw Miss("I only open addresses you say. Use web google with their words.") }
             guard let page else { throw Miss("I can't open that site.") }
             try await settle(Safety.checkWeb(site, query, request: words))
