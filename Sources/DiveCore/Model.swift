@@ -43,10 +43,15 @@ public enum Step: Equatable, Sendable {
         case "click":
             let bits = rest.split(separator: " ", maxSplits: 1).map(String.init)
             guard let n = bits.first.flatMap({ Int($0) }), bits.count == 1 || unquote(bits[1]) != nil else { return nil }
+            // 0 is a control the next screen will show. It needs a name to be found by.
+            if n == 0, bits.count == 1 { return nil }
             return .click(n)
         case "type":
             if rest.hasPrefix("\""), let text = unquote(rest) { return .type(nil, text) }
             let bits = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            // type N "field name" "text": the name form also comes with a number from the list.
+            if bits.count == 2, let n = Int(bits[0]), let both = pair(bits[1]) { return .type(n, both.1) }
+            if bits.count == 2, bits[0] == "0" { return nil }
             guard bits.count == 2, let n = Int(bits[0]), let text = unquote(bits[1]) else { return nil }
             return .type(n, text)
         case "key": return Keys.parse(rest).map(Step.key)
@@ -88,9 +93,67 @@ public enum Step: Equatable, Sendable {
         if target.label.isEmpty { return true }
         let bits = raw.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 2).map(String.init)
         guard bits.count == 3, let said = unquote(bits[2])?.trimmingCharacters(in: .whitespaces), !said.isEmpty else { return false }
-        let a = Router.key(said), b = Router.key(target.label)
+        return fits(said, target)
+    }
+
+    /// A said name fits a control when it is the start of its label. The list shows the role first, so "row Anna Lee" fits too.
+    static func fits(_ said: String, _ target: Target) -> Bool {
+        let a = Router.key(said), b = Router.key(target.label), role = Router.key(target.role)
         if a.isEmpty || b.isEmpty { return said == target.label }
-        return a == b || b.hasPrefix(a + " ") || (a.count >= 12 && b.hasPrefix(a))
+        func starts(_ a: String) -> Bool { a == b || b.hasPrefix(a + " ") || (a.count >= 12 && b.hasPrefix(a)) }
+        return starts(a) || (!role.isEmpty && a.hasPrefix(role + " ") && starts(String(a.dropFirst(role.count + 1))))
+    }
+
+    /// The name in click 0 "Send" or type 0 "To" "text": a control the plan expects on the next screen.
+    public static func later(_ raw: String) -> String? {
+        let bits = raw.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 2).map(String.init)
+        guard bits.count == 3, bits[1] == "0" else { return nil }
+        let name: String?
+        switch bits[0].lowercased() {
+        case "click": name = unquote(bits[2])
+        case "type": name = pair(bits[2])?.0
+        default: return nil
+        }
+        return name.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The control a name means on a new screen. Only one clear match counts: an exact name first, then the start of a label.
+    /// Text goes only into fields. Anything else, or two matches, is nil and the AI looks again.
+    public static func find(_ name: String, in targets: [Target], typing: Bool) -> Int? {
+        let pool = targets.indices.filter { typing ? targets[$0].isField : targets[$0].role != "window button" }
+        let wanted = Router.key(name)
+        guard !wanted.isEmpty else { return nil }
+        let exact = pool.filter { i in
+            let label = Router.key(targets[i].label), role = Router.key(targets[i].role)
+            return !label.isEmpty && (label == wanted || role + " " + label == wanted)
+        }
+        if exact.count == 1 { return exact[0] }
+        if exact.count > 1 { return nil }
+        let loose = pool.filter { !targets[$0].label.isEmpty && fits(name, targets[$0]) }
+        return loose.count == 1 ? loose[0] : nil
+    }
+
+    /// Whether a name match on a re-scan is the new control, not one the old screen had.
+    /// `old`: the screen before the step had one of that name. `changed`: the screen or the front app is different now.
+    /// A screen that never changes, such as a keypad, counts after 250 ms, but only for a harmless click: never typing, and never sending, paying or deleting.
+    public static func fresh(old: Bool, changed: Bool, typing: Bool, waited: Bool, harmless: Bool) -> Bool {
+        !old || changed || (!typing && waited && harmless)
+    }
+
+    /// A re-scan may land in another app only when the last step meant to open it.
+    public static func sameApp(was: Int32, now: Int32, expected: Bool) -> Bool { was == now || expected }
+
+    /// Two quoted strings, such as "To" "anna@example.com".
+    static func pair(_ s: String) -> (String, String)? {
+        var quoted: [String] = [], part = "", inside = false, escaped = false
+        for c in s {
+            if inside {
+                part.append(c)
+                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inside = false; quoted.append(part); part = "" }
+            } else if c == "\"" { inside = true; part = "\"" } else if c != " " { return nil }
+        }
+        guard !inside, quoted.count == 2, let a = unquote(quoted[0]), let b = unquote(quoted[1]) else { return nil }
+        return (a, b)
     }
 
     static func unquote(_ s: String) -> String? {
@@ -135,9 +198,9 @@ public enum Prompt {
     click N "label" | type N "text" | key cmd+s | scroll down 9 | scroll down end | scroll down slowly | notifications | back 12 | take 12 | open AppName | web wikipedia "search words" | look | read | windows | window 2 | see | see screen | point 640 210 "red play button" | note "text" | hard | say "short answer" | done
     Rules:
     - Start with the first step. Never explain or think in the output.
-    - Use only numbers from the list. After click N, copy the first words of that control's label in quotes. Give every step you can already see, in order, then end with done or look.
+    - Use only numbers from the list, or 0 as below. After click N, copy the first words of that control's label in quotes. Give every step you can already see, in order, then end with done or look.
     - On a keypad or on-screen keyboard, click one key per character, left to right, repeating keys as needed.
-    - Use look when the next control is not listed yet because an earlier step will change the screen.
+    - Use look when the next control is not listed yet because an earlier step will change the screen. When you are sure of its name (Reply in Mail opens Message Body, Calculator has its keys), go on with 0 as its number instead: type 0 "Message Body" "text", click 0 "Send". It is found by that name after the change. If it is not there, you get a new turn. Plan the whole request this way, ending with click 0 "Send" when the owner asked to send, reply or forward. "Write an email to X saying Y" ends at the filled draft.
     - type puts the cursor in that field and adds text. It does not press return. Add key return only if the request needs it.
     - To open a website or search the web use web, never the address bar: web youtube "jazz", web example.com "", web google "weather". Use a full address only when the owner said it, else web google. web spotify "artist or song" searches inside the Spotify app. Then look if the request goes on.
     - Finish the whole request. Opening an app or a search page is only the first step when the owner also asked to play, write, click or find something: use look, then go on.

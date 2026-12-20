@@ -2,9 +2,10 @@ import CoreGraphics
 import Foundation
 
 /// One picture of a window or a screen, taken only when a request needs to see.
-/// The size limit and JPEG quality follow Freefall's capture (MIT).
+/// The size limit and JPEG quality started from Freefall's capture (MIT). 1200 and 0.6 read the same text and found the same
+/// places as 1280 and 0.7 in a test with real window pictures, with about 12% fewer picture tokens and a quarter fewer bytes.
 public struct Glimpse: Sendable {
-    public static let longest = 1280.0, quality = 0.7
+    public static let longest = 1200.0, quality = 0.6
     /// Each request can ask for this many.
     public static let most = 8
     public let jpeg: Data
