@@ -183,6 +183,11 @@ public class CoreTests
         Assert.True(OpenTalk.Kind("Yeah.") == OpenTalkKind.Ignore && OpenTalk.Kind(" ") == OpenTalkKind.Ignore);
         Assert.Equal(OpenTalkKind.Request, OpenTalk.Kind("Stop the music"));
         Assert.True(OpenTalk.Pause("Open Spotify and.") > OpenTalk.Pause("Open Spotify."));
+        foreach (var t in new[] { "Open Notes.", "Open Safari", "What is the weather?", "Open Chrome and go to Gmail" }) Assert.Equal(0.5, OpenTalk.Pause(t));
+        foreach (var t in new[] { "Open", "Please", "Open Notes,", "Open Notes...", "Open Safari, " }) Assert.True(OpenTalk.Pause(t) >= 1.6, t);
+        foreach (var t in new[] { "Open Spotify and", "Then", "Write a note to", "Make a folder called" }) Assert.Equal(2.2, OpenTalk.Pause(t));
+        Assert.Equal(0.8, OpenTalk.Pause(""));
+        Assert.Equal(0.65, OpenTalk.Pause("set a timer for 5"));
         Assert.True(OpenTalk.Refuses("No.") && OpenTalk.Refuses("Stop"));
         Assert.True(!OpenTalk.Refuses("Yes") && !OpenTalk.Refuses("open Notes"));
     }

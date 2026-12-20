@@ -62,12 +62,26 @@ public static class OpenTalk
     /// <summary>The words only make sense after the work that is still running, such as "then send it".</summary>
     public static bool Follows(string text) => Regex.IsMatch(Key(text), @"^(and then|then|after (that|this)|next|when|once)\b", RegexOptions.CultureInvariant);
 
-    /// <summary>Seconds of quiet that end a request.</summary>
+    /// <summary>A bare command word such as "open" still needs its object.</summary>
+    private static readonly HashSet<string> NeedsObject = new() { "open", "close", "search", "play", "type", "write", "click", "send", "find", "show", "make", "create", "set", "go", "switch", "scroll", "select",
+        "launch", "start", "quit", "delete", "add", "put", "take", "copy", "paste", "read", "turn", "press", "look", "use", "move", "drag", "tell", "ask",
+        "email", "text", "call", "remind", "schedule", "summarize", "please", "can", "could", "would", "what", "where", "how", "why", "who" };
+    /// <summary>A command that ends on one of these is whole.</summary>
+    private static readonly HashSet<string> AppNames = new() { "notes", "safari", "chrome", "spotify", "mail", "slack", "finder", "terminal", "messages", "calendar", "music", "photos", "settings", "maps", "xcode",
+        "zoom", "discord", "notion", "figma", "preview", "reminders", "whatsapp", "brave", "firefox", "arc", "telegram", "youtube", "gmail" };
+
+    /// <summary>Seconds of quiet that end a request: long when the sentence is plainly unfinished, short when it is a whole command.</summary>
     public static double Pause(string after)
     {
         var words = Core.Text.Split(Key(after), ' ');
         if (words.Count == 0) return 0.8;
-        return Unfinished.Contains(words[^1]) ? 2.2 : 0.8;
+        var last = words[^1];
+        if (Unfinished.Contains(last)) return 2.2;
+        var tail = after.Trim();
+        if (tail.EndsWith(',') || tail.EndsWith("...") || tail.EndsWith('\u2026') || tail.EndsWith('-')) return 1.6;
+        if (NeedsObject.Contains(last)) return 1.6;
+        if (words.Count >= 2 && (AppNames.Contains(last) || tail.EndsWith('.') || tail.EndsWith('?') || tail.EndsWith('!'))) return 0.5;
+        return 0.65;
     }
 
     /// <summary>An open microphone hears other people and videos, so it can refuse a risky step but never approve one.</summary>
