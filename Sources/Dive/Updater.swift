@@ -102,12 +102,20 @@ import SwiftUI
 struct UpdateBanner: View {
     @ObservedObject var updater = Updater.shared
     var body: some View {
-        if let release = updater.available {
-            HStack {
-                Label("Update available: \(release.tag)", systemImage: "arrow.down.circle").frame(maxWidth: .infinity, alignment: .leading)
-                Button("Update") { updater.update() }.buttonStyle(.borderedProminent).disabled(updater.working)
-            }
+        if let release = updater.available { UpdateCard(tag: release.tag, working: updater.working) { updater.update() } }
+    }
+}
+
+/// The banner itself, so --render-ui can draw it without a release.
+struct UpdateCard: View {
+    let tag: String, working: Bool
+    let update: () -> Void
+    var body: some View {
+        SettingRow("Update available", symbol: "arrow.down.circle.fill", tint: .dive, detail: "OsmoDive \(tag) is out.") {
+            Button("Update") { update() }.buttonStyle(.borderedProminent).tint(.dive).disabled(working)
         }
+        .background(Color.dive.opacity(0.08), in: RoundedRectangle(cornerRadius: Space.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Space.card, style: .continuous).strokeBorder(Color.dive.opacity(0.25)))
     }
 }
 
@@ -115,11 +123,7 @@ struct UpdateBanner: View {
 struct UpdateToggle: View {
     @ObservedObject var updater = Updater.shared
     var body: some View {
-        Toggle(isOn: $updater.enabled) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Check for updates").font(.headline)
-                Text("Once a day, OsmoDive asks GitHub for the newest version. Version \(Updater.current ?? "unknown").").foregroundStyle(.secondary).font(.subheadline)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }.toggleStyle(.switch)
+        ToggleRow(title: "Check for updates", symbol: "arrow.triangle.2.circlepath", tint: .green,
+                  detail: "Once a day, OsmoDive asks GitHub for the newest version.", isOn: $updater.enabled)
     }
 }
