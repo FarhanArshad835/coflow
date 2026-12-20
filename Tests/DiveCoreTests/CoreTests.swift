@@ -486,3 +486,26 @@ private func typicalMiss(_ fit: GazeFit, turn: Double, shift: Double) -> Double 
     #expect(!Safety.body(Target(role: "field", label: "To:")) && !Safety.body(Target(role: "field", label: "Subject:")) && !Safety.body(Target(role: "search", label: "Search")) && !Safety.body(Target(role: "button", label: "Send")))
     #expect(Safety.body(Target(role: "field", label: "Today's notes")))
 }
+
+@Test func sendWordsThatSayNotNowOrNotThis() {
+    for t in ["don't send it yet", "I'll send it later", "do not send", "never send that", "send me a summary", "send us the report", "reply after lunch",
+              "write a reply but don't send it", "you can't send it", "I won't forward it", "send it tomorrow", "please write it, I will send it when I'm back", "type it but no send"] {
+        #expect(!Safety.askedToSend(t), "\(t)")
+    }
+    for t in ["shoot Anna a message and send it", "I want to text Mom that I'm late and send it", "message John that the meeting moved", "email Bob saying hi and send",
+              "no, send it", "send it now", "reply to Anna", "send Anna the file", "forward this to Bob"] {
+        #expect(Safety.askedToSend(t), "\(t)")
+    }
+}
+
+@Test func neverAskModeStillAsksBeforeAnUnaskedSend() {
+    let send = Target(role: "button", label: "Send"), body = Target(role: "textarea", label: "Message Body")
+    #expect(Safety.keepsQuestion(.click(1), target: send, focus: nil, words: ["write an email to Bob saying hi", ""]))
+    #expect(Safety.keepsQuestion(.key(["return"]), target: nil, focus: body, words: ["don't send it yet", ""]))
+    #expect(!Safety.keepsQuestion(.click(1), target: send, focus: nil, words: ["reply to Anna", ""]))
+    #expect(!Safety.keepsQuestion(.click(1), target: Target(role: "button", label: "Archive"), focus: nil, words: ["archive it", ""]))
+    #expect(!Safety.keepsQuestion(.key(["return"]), target: nil, focus: Target(role: "field", label: "To:"), words: ["write to Bob", ""]))
+    // The question that stays shows the recipient and the start of the message.
+    let ask = Safety.detailed(Safety.check(.click(1), target: send, focus: nil, bundle: "com.apple.mail"), Safety.sendDetail([(Target(role: "field", label: "To:"), "Bob"), (body, "hi")]))
+    #expect(ask.inMode(asks: true) == .confirm("Click “Send”? To Bob: “hi”") && ask.inMode(asks: false) == .allow)
+}

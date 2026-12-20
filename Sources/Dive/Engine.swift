@@ -1133,11 +1133,12 @@ private final class NoBrain: Brain {
         if !asks, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: job.earlier + " " + request) {
             throw DiveError("I did not type or click in \(app), because you did not name it. Say its name if you want that.")
         }
-        try await settle(verdict)
+        let keep = Safety.keepsQuestion(step, target: target, focus: focus, words: [request, job.earlier])
+        try await settle(verdict, keep: keep)
     }
 
-    private func settle(_ verdict: Verdict) async throws {
-        switch verdict.inMode(asks: asks) {
+    private func settle(_ verdict: Verdict, keep: Bool = false) async throws {
+        switch verdict.inMode(asks: asks || keep) {
         case .allow: return
         case .deny(let why): throw DiveError(why)
         case .confirm(let ask):
