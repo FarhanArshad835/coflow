@@ -24,10 +24,17 @@ public static class AppNameCache
 
     public static string Format(IEnumerable<string> names) => string.Join("\n", Clean(names)) + "\n";
 
-    /// <summary>The names from the file, or none when it is missing or unreadable.</summary>
+    /// <summary>A real list is a few KB. A bigger file is not ours, or is broken, and is ignored.</summary>
+    public const long MostBytes = 64 * 1024;
+
+    /// <summary>The names from the file, or none when it is missing, unreadable or over 64 KB.</summary>
     public static List<string> Read(string file)
     {
-        try { return File.Exists(file) ? Parse(File.ReadAllText(file, Encoding.UTF8)) : new List<string>(); }
+        try
+        {
+            var info = new FileInfo(file);
+            return info.Exists && info.Length <= MostBytes ? Parse(File.ReadAllText(file, Encoding.UTF8)) : new List<string>();
+        }
         catch (Exception) { return new List<string>(); }
     }
 

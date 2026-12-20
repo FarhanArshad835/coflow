@@ -36,6 +36,42 @@ public class WindowsSpeedTests
     private static Glance G(bool whole, params int[] nodes) => new(nodes, whole);
 
     [Fact]
+    public void TailThresholdIsThreePercentOfTheSpokenPeak()
+    {
+        // 4 % of the peak at the end: still a sound, keep recording. 2 %: quiet.
+        Assert.False(AudioMath.TailQuiet(Take(0.5f, 800, 0.02f, 200), Rate, 0.5f));
+        Assert.True(AudioMath.TailQuiet(Take(0.5f, 800, 0.01f, 200), Rate, 0.5f));
+    }
+
+    [Fact]
+    public void SpeechPeakLeavesOutKeyClicks()
+    {
+        var take = Take(0.2f, 1000, 0f, 0);
+        take[100] = 0.9f;                 // press click in the first 100 ms
+        take[take.Count - 200] = 0.95f;   // release click in the last 50 ms before key up
+        Assert.Equal(0.2f, AudioMath.SpeechPeak(take, Rate, take.Count), 4);
+        // A click in the middle of the speech is speech as far as the peak goes.
+        take[Rate / 2] = 0.7f;
+        Assert.Equal(0.7f, AudioMath.SpeechPeak(take, Rate, take.Count), 4);
+        // Too short to cut: the whole take.
+        var tiny = new List<float> { 0.1f, 0.3f };
+        Assert.Equal(0.3f, AudioMath.SpeechPeak(tiny, Rate, 2), 4);
+        Assert.Equal(0f, AudioMath.SpeechPeak(new List<float>(), Rate, 5));
+        // With clicks only, the take reads as silence-level and the tail may end at once.
+        var clicks = Take(0f, 1000, 0f, 0); clicks[10] = 0.9f;
+        Assert.True(AudioMath.TailQuiet(clicks, Rate, AudioMath.SpeechPeak(clicks, Rate, clicks.Count)));
+    }
+
+    [Fact]
+    public void PrefixChecksNeedThreeInARow()
+    {
+        Assert.Equal(1, Settling.Needed(G(true, 1), G(true, 1)));
+        Assert.Equal(2, Settling.Needed(G(false, 1), G(true, 1)));
+        Assert.Equal(2, Settling.Needed(G(true, 1), G(false, 1)));
+        Assert.Equal(2, Settling.Needed(G(false, 1), G(false, 1)));
+    }
+
+    [Fact]
     public void SettleCheckNeedsTwoReadsThatAgree()
     {
         Assert.True(Settling.Steady(G(true, 1, 2, 3), G(true, 1, 2, 3)));
@@ -101,6 +137,10 @@ public class WindowsSpeedTests
             AppNameCache.Write(file, new[] { "Paint" });
             Assert.Equal(new[] { "Paint" }, AppNameCache.Read(file));
             Assert.Single(Directory.GetFiles(folder));   // no temporary files left behind
+            // A file over 64 KB is not read.
+            File.WriteAllText(file, string.Concat(Enumerable.Repeat("Some App Name\n", 6000)));
+            Assert.True(new FileInfo(file).Length > AppNameCache.MostBytes);
+            Assert.Empty(AppNameCache.Read(file));
         }
         finally { try { Directory.Delete(folder, true); } catch (IOException) { } }
     }

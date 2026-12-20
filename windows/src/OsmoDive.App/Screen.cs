@@ -54,7 +54,7 @@ internal sealed class Screen : IDisposable
     private readonly ConditionBase controls;
     private readonly ITreeWalker walker;
     private readonly int self = Environment.ProcessId;
-    private readonly PropertyId toggleState, isSelected;
+    private readonly PropertyId toggleState, isSelected, valueId;
 
     /// <summary>Time-outs in the read that runs on this thread. Every read runs on one worker thread from start to end.</summary>
     [ThreadStatic] private static int timeouts;
@@ -81,6 +81,7 @@ internal sealed class Screen : IDisposable
         controls = new PropertyCondition(e.IsControlElement, true);
         toggleState = lib.Toggle.ToggleState;
         isSelected = lib.SelectionItem.IsSelected;
+        valueId = lib.Value.Value;
         // Element and Children: one cross-process call brings an element and its children's properties, so the walk
         // reads every second level from the cache.
         cache = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
@@ -93,7 +94,7 @@ internal sealed class Screen : IDisposable
             cache.Add(p);
         walker = automation.TreeWalkerFactory.GetControlViewWalker();
         light = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
-        foreach (var p in new[] { e.ControlType, e.Name, e.IsOffscreen }) light.Add(p);
+        foreach (var p in new[] { e.ControlType, e.Name, e.IsOffscreen, e.IsPassword, lib.Value.Value, toggleState, isSelected }) light.Add(p);
     }
 
     public void Dispose() => automation.Dispose();
@@ -446,9 +447,9 @@ internal sealed class Screen : IDisposable
     public const int CheckNodes = 400, CheckMs = 150;
 
     /// <summary>
-    /// A quick check of what the window shows: one hash per control (type, name, visibility) for up to 400 controls,
+    /// A quick check of what the window shows: one hash per control (type, name, visibility, field value, check mark) for up to 400 controls,
     /// breadth first like <see cref="Scan"/>, popups of the same app included. It changes when the content changes, and
-    /// it is never stored or sent. Cheaper than a full read: a node cap of 400 instead of 3000, three cached properties
+    /// it is never stored or sent. Cheaper than a full read: a node cap of 400 instead of 3000, seven cached properties
     /// instead of sixteen, and no labels from inside controls or check marks. Null when the window could not be read.
     /// </summary>
     public Glance? Check(Front front)
@@ -471,7 +472,12 @@ internal sealed class Screen : IDisposable
                 {
                     var p = node.Properties;
                     type = p.ControlType.ValueOrDefault;
-                    nodes.Add(HashCode.Combine((int)type, p.Name.ValueOrDefault ?? "", p.IsOffscreen.ValueOrDefault));
+                    // Field text and check marks change without a new control. Password fields give no value.
+                    var f = node.FrameworkAutomationElement;
+                    var value = p.IsPassword.ValueOrDefault ? "" : f.TryGetPropertyValue<string>(valueId, out var v) ? v ?? "" : "";
+                    var toggled = f.TryGetPropertyValue<ToggleState>(toggleState, out var t) ? (int)t : -1;
+                    var selected = f.TryGetPropertyValue<bool>(isSelected, out var sel) && sel;
+                    nodes.Add(HashCode.Combine((int)type, p.Name.ValueOrDefault ?? "", p.IsOffscreen.ValueOrDefault, value, toggled, selected));
                 }
                 catch (Exception e) { Failed("check", e); nodes.Add(0); continue; }
                 if (Leaves.Contains(type)) continue;
@@ -480,8 +486,8 @@ internal sealed class Screen : IDisposable
             }
         }
         if (TimedOut || nodes.Count < 2) return null;
-        // Stopped by the clock, not by the end of the tree or the node limit: only a prefix of the order.
-        var whole = i >= queue.Count || i >= CheckNodes;
+        // Whole only when the walk reached the end of the tree. Stopped by the clock or the node limit: only a prefix.
+        var whole = i >= queue.Count;
         return new Glance(nodes, whole);
     }
 

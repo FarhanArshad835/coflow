@@ -25,7 +25,7 @@ internal sealed class Mic : IDisposable
     /// the tail ends as soon as the last 150 ms are quiet (<see cref="AudioMath.TailQuiet"/>), which is the usual case when
     /// the owner stopped talking before letting go.
     /// </summary>
-    public const int ShortestTailMs = 60;
+    public const int ShortestTailMs = 100;
     /// <summary>With pre-roll on, this much sound from before the key press is kept.</summary>
     public const int PreRollMs = 300;
 
@@ -161,8 +161,14 @@ internal sealed class Mic : IDisposable
     /// </summary>
     public async Task<(float[] Audio, float Loudest, TimeSpan Held, double TailMs)?> End()
     {
-        TimeSpan held; int id;
-        lock (gate) { if (!taking) return null; held = DateTime.UtcNow - began; id = takeId; }
+        TimeSpan held; int id; float peak;
+        lock (gate)
+        {
+            if (!taking) return null;
+            held = DateTime.UtcNow - began; id = takeId;
+            // The spoken peak without the key clicks, read once at key up.
+            peak = AudioMath.SpeechPeak(take, rate, take.Count);
+        }
         var tail = System.Diagnostics.Stopwatch.StartNew();
         await Task.Delay(ShortestTailMs);
         while (true)
@@ -171,7 +177,7 @@ internal sealed class Mic : IDisposable
             lock (gate)
             {
                 if (!taking || takeId != id) return null;   // stopped, or a new take began, during the tail
-                quiet = AudioMath.TailQuiet(take, rate, loudest);
+                quiet = AudioMath.TailQuiet(take, rate, peak);
             }
             if (quiet || tail.ElapsedMilliseconds >= TailMs) break;
             await Task.Delay(20);

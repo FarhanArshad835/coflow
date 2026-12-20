@@ -28,8 +28,11 @@ public static class Settling
     /// <summary>The first look after an action waits this long, and each quick check after it this long again.</summary>
     public const int FirstMs = 100, EveryMs = 50;
 
+    /// <summary>How many agreeing pairs in a row mean settled: one for whole checks, two (three checks) when either hashed only a prefix.</summary>
+    public static int Needed(Glance a, Glance b) => a.Whole && b.Whole ? 1 : 2;
+
     /// <summary>
-    /// The quick checks between actions (<see cref="Glance"/>). Two checks in a row that agree mean the screen settled,
+    /// The quick checks between actions (<see cref="Glance"/>). Checks in a row that agree (<see cref="Needed"/>) mean the screen settled,
     /// and only then the full, slower read runs. Whole checks must match in full. A check that ran out of time is a
     /// prefix of the same breadth-first order, so the shorter one is compared against the start of the other, and it
     /// must hold at least 60 controls (or all of the longer one). Null means the check could not read the window.
@@ -53,8 +56,8 @@ public static class Settling
 }
 
 /// <summary>
-/// One quick check of a window: a hash per control (type, name, visibility) in breadth-first order. Memory only, never
-/// stored or sent. <paramref name="Whole"/> is false when the check ran out of time before its node limit.
+/// One quick check of a window: a hash per control (type, name, visibility, field value, check mark) in breadth-first
+/// order. Memory only, never stored or sent. <paramref name="Whole"/> is false when the time or the node limit cut the walk.
 /// </summary>
 public sealed record Glance(IReadOnlyList<int> Nodes, bool Whole);
 
