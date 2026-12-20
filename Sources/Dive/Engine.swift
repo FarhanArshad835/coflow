@@ -52,6 +52,8 @@ private final class NoBrain: Brain {
         /// Until it is clear whether the words change a running request, the others hold still.
         var deciding: ContinuousClock.Instant?
         var ended = false, failed = false
+        /// Instant mode: the spoken request this is one part of, while the owner still says the rest.
+        var live: Int?
         fileprivate init(_ id: Int, _ text: String, direct: Bool, released: ContinuousClock.Instant, after: [Job]) {
             self.id = id; self.text = text; self.direct = direct; self.released = released; self.after = after
             line = text; mark = Mark(speech: 0)
@@ -128,6 +130,12 @@ private final class NoBrain: Brain {
     private let ring = EyeRing()
     /// Hands-free reacts only to words that start with its name. "Stop" always works.
     @Published var nameOnly = !testing && UserDefaults.standard.bool(forKey: "nameOnly") { didSet { if !testing { UserDefaults.standard.set(nameOnly, forKey: "nameOnly") }; begin() } }
+    /// Each finished command starts while the owner says the rest. Off at first: see README.
+    @Published var instant = !testing && UserDefaults.standard.bool(forKey: "instant") { didSet { if !testing { UserDefaults.standard.set(instant, forKey: "instant") } } }
+    /// The spoken request instant mode started parts of, while the owner still talks.
+    private struct LiveRun { let id: Int; var parts: [(key: String, job: Job)] = []; var heard = ContinuousClock.now; var held = false }
+    private var live: LiveRun?
+    private var clauses = Clauses.Tracker(), runs = 0, lastWords = "", wordsSince = ContinuousClock.now
     /// Off until the owner switches it on. Then a request that has to see gets one picture at a time.
     @Published private(set) var pictures = !testing && UserDefaults.standard.bool(forKey: "pictures")
     func setPictures(_ on: Bool) {
@@ -199,6 +207,7 @@ private final class NoBrain: Brain {
         voice.onHoldFinished = { [weak self] in
             guard let self else { return }
             self.listening = false
+            self.live = nil
             self.watchEyes()
             if self.question == nil { if let left = self.jobs.last { self.status = left.line } else { self.finish(self.status) } }
         }
@@ -211,7 +220,7 @@ private final class NoBrain: Brain {
         }
         mic.onPartial = { [weak self] text, paused in self?.partial(text, paused: paused) }
         mic.onWords = { [weak self] text, quiet in self?.heard(text, quiet: quiet) }
-        mic.onMissed = { [weak self] in if let self, !self.running, !self.nameOnly { self.finish("I missed that. Say it again.") } }
+        mic.onMissed = { [weak self] in self?.live = nil; if let self, !self.running, !self.nameOnly { self.finish("I missed that. Say it again.") } }
         mic.onHeld = { [weak self] other in
             guard let self, self.handsFree else { return }
             self.begin()
@@ -283,6 +292,7 @@ private final class NoBrain: Brain {
     private func begin(keep: Bool = false) {
         if !keep { ahead.shot?.cancel() }
         ahead = Ahead(id: ahead.id + 1, touches: touches)
+        clauses = Clauses.Tracker(); lastWords = ""
     }
 
     /// The owner may be changing the running work, so it waits for the rest of the words. Other talk in the room holds it for a few seconds at most.
@@ -297,7 +307,9 @@ private final class NoBrain: Brain {
     /// The words so far. Opens the apps named first, and lets the AI think about the rest early.
     private func partial(_ text: String, paused: Bool) {
         if handsFree, nameOnly, calledUntil < .now, OpenTalk.direct(text) == nil { return }
-        if running, handsFree, !speaker.isSpeaking { holdStill(text) }
+        // In instant mode the next words belong to the parts that already run.
+        if running, handsFree, !speaker.isSpeaking, live == nil { holdStill(text) }
+        defer { if instant { instantly(text, paused: paused) } }
         guard !running, hands == nil, question == nil, waiting.isEmpty, ahead.touches == touches else { return }
         if handsFree, speaker.isSpeaking, !mic.echoCancelled { return }
         let named = OpenTalk.direct(text), text = named ?? text
@@ -345,6 +357,80 @@ private final class NoBrain: Brain {
                                    windows: places, screens: places == nil ? [] : Look.screens(), pictures: self.pictures)
             self.ahead.guess = Guess(key: key, shot: seen, brain: self.fast, lines: self.fast.lines(for: turn), places: places)
         }
+    }
+
+    // MARK: instant mode
+
+    /// Starts each command once it is closed, in order, while the owner says the rest. The last command waits for the end of talk.
+    private func instantly(_ text: String, paused: Bool) {
+        // No words for this long: the request it started was never finished, and these are new.
+        if let l = live, l.heard.duration(to: .now) > .seconds(3) { live = nil }
+        // With other requests running, new words may change them. That stays as it is.
+        guard question == nil, waiting.isEmpty, ahead.touches == touches, jobs.allSatisfy({ $0.live != nil && $0.live == live?.id }) else { return }
+        if handsFree, speaker.isSpeaking, !mic.echoCancelled { return }
+        let named = OpenTalk.direct(text), words = named ?? text
+        var paused = paused
+        // Holding the key gives no pause. The same words for half a second are one.
+        if !handsFree { if words != lastWords { lastWords = words; wordsSince = .now } else if wordsSince.duration(to: .now) >= .milliseconds(500) { paused = true } }
+        live?.heard = .now
+        for c in clauses.feed(words, paused: paused) {
+            guard jobs.count < Self.most else { break }
+            clauses.start(c)
+            if live == nil { runs += 1; live = LiveRun(id: runs); if !running { stepAside() } }
+            let before = live?.parts.last?.job, said = live?.parts.map(\.job.text).joined(separator: ", ") ?? ""
+            let j = launch(c.text, named: named != nil, after: before.map { [$0] } ?? [], target: nil, scan: before == nil ? early : nil, before: before == nil ? ahead : Ahead(),
+                           released: .now, heard: .now, live: live?.id, notes: before == nil ? [] : ["note: the owner said this in the same breath, after: \(Prompt.quote(said, 300))"])
+            if before == nil { early = nil }
+            live?.parts.append((c.key, j))
+        }
+        if clauses.held { live?.held = true }
+    }
+
+    /// Words from the request the owner is still saying.
+    private func talking(_ j: Job) -> Bool {
+        guard let l = live, j.live == l.id else { return false }
+        return handsFree ? mic.hearing : listening
+    }
+
+    /// Risky steps of a part that started early wait until the owner has said everything.
+    private func waitTalk() async throws {
+        guard talking(job) else { return }
+        let before = job.line
+        show("Waiting for you to finish")
+        while talking(job) { try await sleepMS(30) }
+        try Task.checkCancellation()
+        show(before)
+    }
+
+    /// End of talk in instant mode. Parts already running go on, the rest runs after them, and changed words redirect the part they change.
+    /// False when the words go the usual way.
+    private func closeLive(_ text: String) -> Bool {
+        guard let run = live else { return false }
+        live = nil
+        guard !run.parts.isEmpty else { return false }
+        for p in run.parts where !p.job.ended { p.job.mark.instant = p.job.released.duration(to: .now).ms }
+        let named = OpenTalk.direct(text), words = named ?? text
+        guard OpenTalk.kind(words) == .request else { return false }
+        let final = Clauses.split(words, paused: true)
+        if let last = final.last, OpenTalk.kind(last.text) == .stop { halt(); return true }
+        var m = 0
+        while m < run.parts.count, m < final.count, run.parts[m].key == final[m].key { m += 1 }
+        // Started on words the final transcript does not have.
+        let wrong = run.parts[m...].map(\.job).filter { !$0.ended }, kept = run.parts[..<m].map(\.job).filter { !$0.ended }
+        early = nil; begin(keep: true); endGlide(); quietUntil = .now
+        guard m < final.count else {
+            for j in wrong { j.mark.stopped = true; j.task?.cancel(); j.ended = true; Self.$current.withValue(j) { log() } }
+            jobs.removeAll { $0.ended }; refresh()
+            return true
+        }
+        let rest = final[m...]
+        let target = wrong.first ?? (rest.first?.corrects == true ? kept.last : nil)
+        for j in wrong.dropFirst() { j.mark.stopped = true; j.task?.cancel(); j.ended = true; Self.$current.withValue(j) { log() } }
+        jobs.removeAll { $0.ended }; refresh()
+        let said = run.parts[..<m].map(\.job.text).joined(separator: ", ")
+        launch(Clauses.rest(words, from: rest[rest.startIndex]), named: named != nil, after: kept.filter { $0 !== target }.suffix(1), target: target, scan: nil, before: Ahead(),
+               released: released, heard: heardAt, notes: m == 0 ? [] : ["note: the owner said this in the same breath, after: \(Prompt.quote(said, 300))"])
+        return true
     }
 
     // MARK: pointing
@@ -445,6 +531,8 @@ private final class NoBrain: Brain {
     }
 
     private func heard(_ text: String, quiet: Double) {
+        // The owner has finished. Any part instant mode started is now an ordinary request.
+        defer { live = nil }
         guard handsFree else { return }
         // Without echo cancelling, Dive would answer its own voice.
         if speaker.isSpeaking, !mic.echoCancelled { return }
@@ -517,6 +605,7 @@ private final class NoBrain: Brain {
         }
         jobs.forEach { $0.task?.cancel(); $0.ended = true }
         jobs = []; refresh()
+        live = nil
         begin()
         waiting.removeAll(); speaker.stopSpeaking(at: .immediate)
         early?.cancel(); early = nil
@@ -567,6 +656,7 @@ private final class NoBrain: Brain {
             let yes = ["yes", "yes please", "yeah", "yep", "do it", "go ahead", "confirm"].contains(text.searchKey)
             return reply(yes)
         }
+        if !queued, closeLive(text) { return }
         let named = OpenTalk.direct(text), text = named ?? text
         if running, OpenTalk.kind(text) == .stop { return halt() }
         // People repeat themselves when nothing seems to happen. Doing it twice could send a message twice.
@@ -582,24 +672,45 @@ private final class NoBrain: Brain {
             if waiting.count < 5 { waiting.append(text); show("Next: \(text)") }
             return
         }
-        count += 1
-        let j = Job(count, text, direct: named != nil, released: queued ? .now : released, after: !changes && OpenTalk.follows(text) ? jobs : []), started = queued ? .now : heardAt
+        let after = !changes && OpenTalk.follows(text) ? jobs : [], started = queued ? .now : heardAt, at = queued ? .now : released
         // With others running, the head start may show a window that is not this request's own.
         let scan = queued || running ? nil : early, before = queued ? Ahead() : ahead
         if !queued { early = nil; begin(keep: true) }
+        // "Send Anna a message and also start a timer": separate tasks think at the same time and take turns with the hands.
+        if target == nil, !changes, after.isEmpty, let parts = Clauses.tasks(text), jobs.count + parts.count <= Self.most {
+            for (n, part) in parts.enumerated() {
+                let j = launch(part, named: named != nil, after: [], target: nil, scan: n == 0 ? scan : nil, before: n == 0 ? before : Ahead(), released: at, heard: started,
+                               notes: ["note: the owner asked for several things at once: \(Prompt.quote(text, 300)). Other requests do the other parts at the same time, so do only this part"],
+                               deciding: n == 0 && !others.isEmpty)
+                j.mark.split = parts.count
+            }
+            return
+        }
+        launch(text, named: named != nil, after: after, target: target, scan: scan, before: before, released: at, heard: started, deciding: !others.isEmpty && after.isEmpty)
+    }
+
+    /// Starts one request. `target` is a running request these words change.
+    @discardableResult
+    private func launch(_ text: String, named: Bool, after: [Job], target: Job?, scan: Task<Shot?, Never>?, before: Ahead, released: ContinuousClock.Instant, heard: ContinuousClock.Instant,
+                        live: Int? = nil, notes: [String] = [], deciding: Bool = false) -> Job {
+        count += 1
+        let j = Job(count, text, direct: named, released: released, after: after)
+        j.live = live
         if jobs.isEmpty { lastHands = j.id }
         jobs.append(j)
         Self.$current.withValue(j) {
             show(text)
-            if let target { begin(); j.trail = [take(target)] } else if !others.isEmpty, j.after.isEmpty { j.deciding = .now + .seconds(5) }
+            if let target { begin(); j.trail = [take(target)] } else if deciding { j.deciding = .now + .seconds(5) }
+            j.trail += notes
             j.task = Task { [weak self] in
                 guard let self else { return }
                 defer { j.deciding = nil }
-                do { try await self.work(text, early: scan, ahead: target == nil ? before : Ahead(), heard: started); if !Task.isCancelled { self.ended(j) } }
+                do { try await self.work(text, early: scan, ahead: target == nil ? before : Ahead(), heard: heard); if !Task.isCancelled { self.ended(j) } }
                 catch is CancellationError { if !Task.isCancelled { self.ended(j) } }
                 catch { if !Task.isCancelled { j.failed = true; self.mark.failed = true; self.mark.why = Self.reason(error); self.mark.kind = String(describing: type(of: error)); self.log(); self.ended(j, error.localizedDescription) } }
             }
         }
+        return j
     }
 
     private func ended(_ j: Job, _ failure: String? = nil) {
@@ -632,7 +743,8 @@ private final class NoBrain: Brain {
 
     /// Nothing is clicked or typed while the owner talks, or until it is clear what the new words change.
     private var still: Bool {
-        if listening && question == nil || quietUntil > .now { return true }
+        // A part instant mode started goes on while the owner says the rest, until a correction is heard.
+        if talking(job) { if live?.held == true { return true } } else if listening && question == nil || quietUntil > .now { return true }
         return jobs.contains { $0 !== job && ($0.deciding ?? .now) > .now }
     }
 
@@ -1056,6 +1168,7 @@ private final class NoBrain: Brain {
 
     private func gate(_ step: Step, _ target: Target?, _ focus: Target?, _ bundle: String) async throws {
         let verdict = Safety.check(step, target: target, focus: focus, bundle: bundle), app = job.home?.name ?? "this app"
+        if Clauses.waits(step, verdict) { try await waitTalk() }
         if !asks, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: job.earlier + " " + request) {
             throw DiveError("I did not type or click in \(app), because you did not name it. Say its name if you want that.")
         }
@@ -1063,6 +1176,8 @@ private final class NoBrain: Brain {
     }
 
     private func settle(_ verdict: Verdict) async throws {
+        // Also in the mode that never asks: the owner may still say "no".
+        if verdict != .allow { try await waitTalk() }
         switch verdict.inMode(asks: asks) {
         case .allow: return
         case .deny(let why): throw DiveError(why)
@@ -1318,6 +1433,8 @@ private final class NoBrain: Brain {
     fileprivate struct Mark {
         var why = "", lane = "", speech = 0.0, scan = 0.0, asked = false, failed = false, stopped = false, said = false, read = false, rounds = 0, mismatched = 0, guesses = 0, guessed = false, ignored = false, pointed = false, together = 1, ahead: Double?
         var brain: Double?, first: Double?, steps = 0, pictures = 0, pixels = 0
+        /// Instant mode: ms from the start of this part to the end of talk. Simultaneous: how many parts the request had.
+        var instant: Double?, split = 0
         /// The error's type name for usage data, never its message.
         var kind = ""
         mutating func acted(since t: ContinuousClock.Instant) { steps += 1; if first == nil { first = t.duration(to: .now).ms } }
@@ -1336,6 +1453,8 @@ private final class NoBrain: Brain {
         // Below zero: before the owner finished talking.
         if let a = mark.ahead { row["live_open_ms"] = Int(a) }
         if let f = mark.first { row["first_action_ms"] = Int(f) }
+        if job.live != nil { row["instant"] = true; if let i = mark.instant { row["instant_lead_ms"] = Int(i) } }
+        if mark.split > 0 { row["split"] = mark.split }
         lastTiming = row
         if !mark.ignored {
             Usage.task(failed: mark.failed, stopped: mark.stopped, steps: mark.steps, totalMs: Int(job.released.duration(to: .now).ms), firstMs: mark.first, errorKind: mark.kind, lane: mark.lane)

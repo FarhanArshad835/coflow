@@ -65,7 +65,8 @@ Pick it in the OsmoDive window under "AI model". On first start OsmoDive checks 
 
 ## Use it
 - **Talk:** hold right Option, or tap it twice for hands-free. Letting go ends a request. In hands-free, a short pause ends it.
-- **Several at once:** start a second or third request while the first one runs. They think at the same time and take turns with the mouse and keyboard. A request for an app that is busy waits.
+- **Several at once:** start a second or third request while the first one runs. They think at the same time and take turns with the mouse and keyboard. A request for an app that is busy waits. One request with separate tasks, such as "send Anna a message and also start a timer for 10 minutes", is split the same way. Steps that build on each other, such as "find the invoice and send it", stay in order.
+- **Instant mode:** off at first. Switch it on in the OsmoDive window. Each finished part starts while you say the rest: in "open Mail, reply to Anna and say I'll be late, then open Notes", it works on Mail as soon as you say "then". A part ends at "then", "and" with a new command, a full stop, or a short pause. The last part waits for your last word. Sending, deleting, paying, Return and anything it would ask about wait until you finish. "Actually", "no" or "stop" holds every part until you finish, and then changes them the way you said.
 - **Stop:** say "stop", or click or press any key. That ends every running request. "Stop listening" ends hands-free.
 - **Point:** say "this" or "here" with the pointer on something, or look at it with eye tracking on.
 - **Eye tracking (experimental):** rough, an area of the screen rather than a point. Press "Set up again" and follow the dots for about 40 seconds. It then learns from where you click. "Show a ring where I look" shows its guess.
@@ -78,7 +79,7 @@ Pick it in the OsmoDive window under "AI model". On first start OsmoDive checks 
 - **Go back:** "go back to that", "is the download finished?". It returns to the app and window of that request and reads how it stands now. On a website it returns to the window, which may show another page by then.
 - **If it ignores you:** start with "OsmoDive" or "Dive".
 
-It starts before you finish the sentence: "Open Spotify and..." opens Spotify while you say the rest. Everything else waits for your last word. While you talk the AI may already plan. With a plan or an API key, those early plans count as usage (up to three per request with Claude or ChatGPT, one with an API key, none with a local model).
+It starts before you finish the sentence: "Open Spotify and..." opens Spotify while you say the rest. Everything else waits for your last word, unless Instant mode is on. While you talk the AI may already plan. With a plan or an API key, those early plans count as usage (up to three per request with Claude or ChatGPT, one with an API key, none with a local model).
 
 Hands-free is off at launch. It switches off when the screen locks or sleeps, and after 30 quiet minutes. It lets go of the microphone while another app records.
 

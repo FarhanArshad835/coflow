@@ -61,6 +61,8 @@ final class Mono16 {
     /// Test mode only: how long each read took, in ms, and whether it gave words.
     private(set) var reads: [String] = []
     private var words: String?
+    /// The owner is in the middle of saying something.
+    var hearing: Bool { open }
 
     init(_ parakeet: Parakeet) { self.parakeet = parakeet }
 

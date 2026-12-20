@@ -92,6 +92,9 @@ struct Home: View {
             Toggle(isOn: $engine.nameOnly) {
                 VStack(alignment: .leading, spacing: 2) { Text("Only listen after “OsmoDive”").font(.headline); Text("Hands-free ignores all talk that does not start with its name. “Stop” always works.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch)
+            Toggle(isOn: $engine.instant) {
+                VStack(alignment: .leading, spacing: 2) { Text("Instant mode").font(.headline); Text("Each finished part starts while you say the rest. Sending, deleting and paying wait until you finish.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
+            }.toggleStyle(.switch)
             HStack {
                 Toggle(isOn: Binding(get: { engine.eyes }, set: { engine.setEyes($0) })) {
                     VStack(alignment: .leading, spacing: 2) { Text("Eye tracking (experimental)").font(.headline); Text("Say “open this” and look at it. Uses the camera while OsmoDive listens. Camera pictures stay on this Mac.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
