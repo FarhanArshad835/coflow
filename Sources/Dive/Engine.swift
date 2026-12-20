@@ -1115,7 +1115,11 @@ private final class NoBrain: Brain {
         let app = job.home?.name ?? "this app"
         // For a voice request the owner sees what it typed, such as the recipient and the message, before it sends.
         if job.owner != nil, case .confirm(let ask) = verdict, !job.typed.isEmpty {
-            verdict = .confirm(ask + " It typed: " + job.typed.suffix(3).map { Prompt.quote($0, 80) }.joined(separator: ", "))
+            // Every address and number it typed, in full, so none hides in a long message.
+            let found = job.typed.flatMap(VoiceGate.addresses(in:))
+            var more = " It typed: " + job.typed.suffix(3).map { Prompt.quote($0, 80) }.joined(separator: ", ")
+            if !found.isEmpty { more += ". Addresses and numbers (\(found.count)): " + found.joined(separator: ", ") }
+            verdict = .confirm(ask + more)
         }
         if !asking, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: saidAll) {
             throw DiveError("I did not type or click in \(app), because you did not name it. Say its name if you want that.")
@@ -1286,6 +1290,10 @@ private final class NoBrain: Brain {
             try await Input.type(text, to: jobs.count > 1 ? front.pid : nil) { try Task.checkCancellation(); try self.same(front) }
             return "typed \(text.count) characters"
         case .key(let keys):
+            // Paste and accepting a suggestion would type text no one checked.
+            if job.owner != nil, VoiceGate.blockedKeys(keys, inField: await screen.focus(front.pid)?.isField == true) {
+                throw DiveError("I did not press \(keys.joined(separator: "+")) for a voice request. Say the text itself.")
+            }
             try await gate(step, nil, await screen.focus(front.pid), front.bundle)
             try same(front)
             try Input.key(keys); mark.acted(since: job.released)
@@ -1345,6 +1353,11 @@ private final class NoBrain: Brain {
             // Text on a screen must not be able to send the owner to an address they never said.
             let words = saidAll
             if site.contains("."), Safety.saidAddress(site, words) == nil { throw Miss("I only open addresses you say. Use web google with their words.") }
+            // For a voice request the address and the search words must be the owner's too.
+            if let owner = job.owner {
+                if let bad = VoiceGate.unsaid(site + " " + query, owner: owner) { throw DiveError("I did not open \(Prompt.quote(bad, 60)), because you did not say it.") }
+                if !VoiceGate.traces(query, owner: owner) { throw DiveError("I did not search for that, because you did not say it.") }
+            }
             guard let page else { throw Miss("I can't open that site.") }
             try await settle(Safety.checkWeb(site, query, request: words))
             try Task.checkCancellation()

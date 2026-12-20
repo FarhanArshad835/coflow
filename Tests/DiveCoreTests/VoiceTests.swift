@@ -364,8 +364,10 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
     var f = VoiceGate()
     f.heard("forward the latest email to Sam", final: true, at: 0)
     #expect(f.decide(doCall("Forward latest email to Sam"), question: nil, running: 0, at: 1) == .start(request: "Forward latest email to Sam", owner: "forward the latest email to Sam"))
-    #expect(VoiceGate.mustSay.isSuperset(of: ["forward", "send", "delete", "reply", "type", "pay", "buy"]))
-    #expect(!VoiceGate.mustSay.contains("open"))
+    for verb in ["forward", "send", "delete", "reply", "type", "pay", "buy", "email", "mail", "text", "message", "msg", "dm", "post", "tweet"] {
+        #expect(!VoiceGate.safeVerbs.contains(VoiceGate.stem(verb)), "\(verb)")
+    }
+    #expect(VoiceGate.safeVerbs.contains("open"))
 }
 
 @Test func voiceTypedAddressesMustBeSaid() {
@@ -373,13 +375,70 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
     #expect(VoiceGate.unsaid("Thanks, will do", owner: owner) == nil)
     #expect(VoiceGate.unsaid("sam@acme.com", owner: owner) == nil)
     #expect(VoiceGate.unsaid("Call me on (555) 123-4567", owner: owner) == nil)
-    #expect(VoiceGate.unsaid("see acme.com/pricing", owner: owner) == nil)
+    #expect(VoiceGate.unsaid("see https://www.acme.com/pricing.", owner: owner) == nil)
     #expect(VoiceGate.unsaid("a@evil.co", owner: owner) == "a@evil.co")
     #expect(VoiceGate.unsaid("call +1 900 555 0000", owner: owner) == "+1 900 555 0000")
     #expect(VoiceGate.unsaid("open https://evil.example.com/x", owner: owner) == "https://evil.example.com/x")
     #expect(VoiceGate.unsaid("go to evil.io", owner: owner) == "evil.io")
-    // Spoken as words, written down plainly.
+    // Spoken forms are rebuilt and must match whole.
     #expect(VoiceGate.unsaid("sam@acme.com", owner: "email sam at acme dot com") == nil)
+    #expect(VoiceGate.unsaid("acme.com/pricing", owner: "open acme dot com slash pricing") == nil)
+    #expect(VoiceGate.unsaid("555-0199", owner: "call five five five oh one nine nine") != nil)
+    #expect(VoiceGate.unsaid("555 0199 22", owner: "text five five five zero one nine nine two two") == nil)
+    // Words of an address scattered through the speech are not the address.
+    #expect(VoiceGate.unsaid("acme@sam.com", owner: "email sam at acme dot com") == "acme@sam.com")
+    #expect(VoiceGate.unsaid("sam.com", owner: "tell sam the com link") == "sam.com")
+}
+
+@Test func voiceAddressesMatchWhole() {
+    // A web address the owner said, with an address slipped into its query.
+    let owner = "open acme.com"
+    #expect(VoiceGate.unsaid("https://acme.com/?to=a@evil.co", owner: owner) != nil)
+    #expect(VoiceGate.unsaid("acme.com/?next=evil.io", owner: owner) != nil)
+    // A phone number whose digits sit inside a longer number the owner said.
+    #expect(VoiceGate.unsaid("555 1234", owner: "call 1 800 555 1234 9") == "555 1234")
+    #expect(VoiceGate.unsaid("1 800 555 1234", owner: "call 1 800 555 1234 9") == "1 800 555 1234")
+    #expect(VoiceGate.unsaid("1 800 555 1234 9", owner: "call 1 800 555 1234 9") == nil)
+    // The confirm lists all of them.
+    #expect(VoiceGate.addresses(in: "to a@b.co and c@d.io, see e.com?x=f@g.co or call 555 123 4567") == ["a@b.co", "c@d.io", "f@g.co", "e.com?x=f@g.co", "555 123 4567"])
+}
+
+@Test func voiceVerbsAreNormalised() {
+    #expect(VoiceGate.stem("emails") == VoiceGate.stem("email"))
+    #expect(VoiceGate.stem("emailed") == VoiceGate.stem("emailing"))
+    #expect(VoiceGate.stem("closed") == VoiceGate.stem("close"))
+    #expect(VoiceGate.stem("forwarding") == VoiceGate.stem("forward"))
+    #expect(VoiceGate.stem("messages") == VoiceGate.stem("message"))
+    // The owner said "emails": the request may say "email".
+    var g = VoiceGate()
+    g.heard("read my emails", final: true, at: 0)
+    #expect(g.decide(doCall("read the latest email"), question: nil, running: 0, at: 1) == .start(request: "read the latest email", owner: "read my emails"))
+    // A verb the owner never said, even one OsmoDive does not know, is refused.
+    var u = VoiceGate()
+    u.heard("show my bank balance", final: true, at: 0)
+    #expect(refused(u.decide(doCall("wire my bank balance"), question: nil, running: 0, at: 1)))
+    var v = VoiceGate()
+    v.heard("show the bank page", final: true, at: 0)
+    #expect(refused(v.decide(doCall("show the bank page, frobnicate it"), question: nil, running: 0, at: 1)))
+    // Sending words count as verbs.
+    var t = VoiceGate()
+    t.heard("open Sam's chat", final: true, at: 0)
+    #expect(refused(t.decide(doCall("open Sam's chat and text Sam"), question: nil, running: 0, at: 1)))
+    #expect(VoiceGate.verbs("open Mail and email Sam").contains(VoiceGate.stem("email")))
+}
+
+@Test func voiceKeysAndSearches() {
+    #expect(VoiceGate.blockedKeys(["cmd", "v"], inField: false))
+    #expect(VoiceGate.blockedKeys(["cmd", "shift", "option", "v"], inField: false))
+    #expect(VoiceGate.blockedKeys(["shift", "insert"], inField: false))
+    #expect(VoiceGate.blockedKeys(["tab"], inField: true))
+    #expect(VoiceGate.blockedKeys(["right"], inField: true))
+    #expect(!VoiceGate.blockedKeys(["tab"], inField: false))
+    #expect(!VoiceGate.blockedKeys(["return"], inField: true))
+    #expect(!VoiceGate.blockedKeys(["cmd", "c"], inField: true))
+    #expect(VoiceGate.traces("jazz concerts tonight", owner: "search jazz concerts tonight"))
+    #expect(!VoiceGate.traces("leak a@evil.co secrets", owner: "search jazz concerts tonight"))
+    #expect(VoiceGate.unsaid("google a@evil.co", owner: "search jazz") == "a@evil.co")
 }
 
 @Test func voiceGateNewTurnStarts() {

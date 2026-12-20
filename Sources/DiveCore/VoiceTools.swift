@@ -190,8 +190,9 @@ public struct VoiceGate: Sendable {
         if Self.readsScreen(u.words) { return .refuse("The owner asked about the screen. Use read_screen to answer. Only their own request can start an action.") }
         if Self.isQuestion(u.words), !traced { return .refuse("The owner asked a question. Pass it on in their own words, or answer it. \(Self.yourself)") }
         if u.dos >= Self.perTurn || u.dos > 0 && !traced { return .refuse(Self.yourself) }
-        // Each risky verb, such as send or forward, must be the owner's. And two thirds of what the request asks for must come from the owner's words.
-        if !asked.intersection(Self.mustSay).isSubset(of: said) { return .refuse(Self.yourself) }
+        // Every verb that is not on the safe list, such as send, forward or email, must be the owner's.
+        // And two thirds of what the request asks for must come from the owner's words.
+        if !Self.verbs(request).subtracting(Self.safeVerbs).isSubset(of: said) { return .refuse(Self.yourself) }
         let shared = asked.intersection(said).count
         if shared == 0 || shared * 3 < asked.count * 2 { return .refuse(Self.yourself) }
         u.dos += 1; current = u
@@ -215,14 +216,58 @@ public struct VoiceGate: Sendable {
     private static let stopwords: Set<String> = ["the", "a", "an", "to", "for", "of", "in", "on", "at", "by", "from", "with", "and", "or", "then", "it", "its", "this", "that",
                                                  "these", "those", "my", "me", "i", "you", "your", "we", "our", "please", "can", "could", "would", "will", "just", "some", "now",
                                                  "up", "is", "are", "be", "do", "dive", "osmodive", "osmo", "hey", "ok", "okay", "so", "um", "uh", "there", "here", "all", "s"]
-    static func tokens(_ s: String) -> Set<String> { Set(OpenTalk.key(s).split(separator: " ").map(String.init).filter { !stopwords.contains($0) }) }
+    /// Words without small words, in one form: "emails", "emailed" and "emailing" are all "email".
+    static func tokens(_ s: String) -> Set<String> { Set(OpenTalk.key(s).split(separator: " ").map(String.init).filter { !stopwords.contains($0) }.map(stem)) }
+
+    /// A plain stem: drops -s, -es, -ed, -ing and a final e, so a word and its forms match.
+    static func stem(_ word: String) -> String {
+        var w = word.lowercased()
+        func drop(_ n: Int) { w.removeLast(n) }
+        if w.count > 5, w.hasSuffix("ing") { drop(3) }
+        else if w.count > 4, w.hasSuffix("ied") || w.hasSuffix("ies") { drop(3); w += "y" }
+        else if w.count > 4, w.hasSuffix("ed") { drop(2) }
+        else if w.count > 3, w.hasSuffix("es"), ["s", "x", "z", "ch", "sh"].contains(where: { w.dropLast(2).hasSuffix($0) }) { drop(2) }
+        else if w.count > 3, w.hasSuffix("s"), !w.hasSuffix("ss"), !w.hasSuffix("us"), !w.hasSuffix("is") { drop(1) }
+        if w.count > 3, let last = w.last, w.dropLast().last == last, !"lsz".contains(last) { drop(1) }
+        if w.count > 3, w.hasSuffix("e") { drop(1) }
+        return w
+    }
+
+    /// Verbs a voice request may use without the owner saying them. They look, go or play; they do not send, change or spend.
+    static let safeVerbs: Set<String> = Set(["open", "show", "search", "play", "scroll", "look", "find", "go", "read", "check", "see", "view", "pause", "resume", "next",
+                                             "back", "launch", "start", "switch", "click", "press", "select", "watch", "listen", "summarize", "summarise", "explain",
+                                             "list", "zoom", "navigate", "visit", "browse", "focus", "bring"].map(stem))
+
+    /// Known verbs, including those that send: email, mail, text, message, msg, dm, post and tweet count as verbs here.
+    private static let verbLexicon: Set<String> = Set(Array(actions) + ["pay", "transfer", "wire", "submit", "upload", "download", "install", "uninstall", "run", "sign",
+        "accept", "approve", "invite", "archive", "unsubscribe", "empty", "erase", "wipe", "format", "trash", "dm", "tweet", "follow", "unfollow", "comment", "subscribe",
+        "cancel", "confirm", "allow", "grant", "email", "mail", "text", "message", "msg", "post", "like", "rename", "edit", "change", "update", "replace", "enter", "fill",
+        "attach", "share", "publish", "schedule", "invite", "kill", "restart", "shut", "log", "logout", "login", "reset", "clear", "drop", "drag", "rate", "review", "tag",
+        "mention", "join", "leave", "block", "report", "mark", "flag", "pin", "unpin", "star", "accept", "decline", "reject", "remind", "record", "print", "export", "import",
+        "sync", "connect", "disconnect", "enable", "disable", "grant", "revoke", "transfer", "deposit", "withdraw", "donate", "tip", "sell", "trade", "bid"].map(stem))
+    /// Words that can only be the start of a new part of the request.
+    private static let joins: Set<String> = ["and", "then", "also", "next", "after", "please", "now", "just"]
+
+    /// The verb-like words of a request: known verbs anywhere, and the first word of each part, which is where an unknown verb would be.
+    static func verbs(_ request: String) -> Set<String> {
+        var out = Set<String>()
+        let parts = request.lowercased().components(separatedBy: CharacterSet(charactersIn: ",;:.!?\n"))
+        for part in parts {
+            let words = OpenTalk.key(part).split(separator: " ").map(String.init)
+            var first = true
+            for w in words {
+                if joins.contains(w) || ["osmodive", "osmo", "dive", "hey", "ok", "okay"].contains(w) { first = true; continue }
+                let st = stem(w)
+                if verbLexicon.contains(st) || first && !stopwords.contains(w) { out.insert(st) }
+                first = false
+            }
+        }
+        return out
+    }
 
     private static let actions: Set<String> = ["open", "close", "quit", "click", "press", "type", "write", "send", "reply", "forward", "search", "find", "play", "pause", "go",
                                                "scroll", "delete", "remove", "start", "launch", "show", "make", "create", "add", "put", "move", "set", "turn", "switch", "call",
                                                "book", "buy", "order", "stop", "next", "back", "save", "copy", "paste", "select", "check", "look", "draft", "post", "share", "mute"]
-    /// Verbs that change, send or spend. A request may use one only when the owner said it.
-    static let mustSay = actions.subtracting(["open", "show", "find", "search", "go", "look", "check", "play", "pause", "next", "back", "scroll", "launch", "start", "switch", "stop", "click", "press", "select"])
-        .union(["pay", "transfer", "submit", "upload", "download", "install", "run", "sign", "accept", "approve", "invite", "archive", "unsubscribe", "empty", "erase", "wipe", "format", "trash", "dm", "tweet", "follow", "comment", "subscribe", "cancel", "confirm", "allow", "grant"])
 
     private static let askWords: Set<String> = ["what", "whats", "who", "whos", "where", "wheres", "when", "why", "how", "which", "is", "are", "does", "did", "was", "were", "do"]
 
@@ -236,29 +281,83 @@ public struct VoiceGate: Sendable {
     /// "What's on my screen", "read this to me": answered with read_screen, never with an action.
     static func readsScreen(_ s: String) -> Bool {
         let k = " " + OpenTalk.key(s) + " "
-        let about = [" screen ", " read ", " says ", " say ", " showing ", " see ", " looking at "].contains { k.contains($0) }
+        // "Read my emails" is a request. "Read this" and "what does it say" are about what is in view.
+        let pointing = [" this ", " that ", " it ", " here "].contains { k.contains($0) }
+        let about = [" screen ", " showing ", " looking at "].contains { k.contains($0) } || pointing && [" read ", " says ", " say ", " see "].contains { k.contains($0) }
         let words = Set(k.split(separator: " ").map(String.init)).subtracting(["read", "see", "look", "show"])
         return about && words.isDisjoint(with: actions)
     }
 
-    /// An email address, phone number or web address in typed text that the owner did not say. Nil when all were said.
+    private static let emailPattern = #"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"#
+    private static let webPattern = #"(?i)(?:https?://|www\.)[^\s"'<>]+|\b[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.(?:com|net|org|io|co|ai|app|dev|me|xyz|info|biz|us|uk|in|de|ru|cn|ly|gg|to|sh|tv|so|link|site|online|store|shop)\b(?:[/?#][^\s"'<>]*)?"#
+    private static let numberPattern = #"\+?\d[\d \t().\-]*\d"#
+    private static let digitWords = ["zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9"]
+
+    private static func matches(_ pattern: String, in text: String) -> [String] {
+        var out: [String] = [], start = text.startIndex
+        while let r = text.range(of: pattern, options: .regularExpression, range: start..<text.endIndex) { out.append(String(text[r])); start = r.upperBound }
+        return out
+    }
+
+    /// One form for an address: lower case, without the scheme, "www." or closing punctuation.
+    static func address(_ s: String) -> String {
+        var a = s.lowercased()
+        for p in ["https://", "http://"] where a.hasPrefix(p) { a.removeFirst(p.count) }
+        if a.hasPrefix("www.") { a.removeFirst(4) }
+        while let last = a.last, ".,;:!?)]}/\"'".contains(last) { a.removeLast() }
+        return a
+    }
+
+    /// Every email address, web address and phone number (seven digits or more) in the text, in order.
+    public static func addresses(in text: String) -> [String] {
+        let emails = matches(emailPattern, in: text)
+        // An address inside a web address is listed on its own too.
+        let webs = matches(webPattern, in: text).filter { w in !emails.contains { $0.hasSuffix(w) || $0 == w } }
+        let numbers = matches(numberPattern, in: text).filter { $0.filter(\.isNumber).count >= 7 }
+        return emails + webs + numbers
+    }
+
+    /// The addresses and digit strings the owner said, rebuilt from speech: "sam at acme dot com" is sam@acme.com, "five five five" is 555.
+    static func spoken(_ owner: String) -> (addresses: Set<String>, numbers: Set<String>) {
+        var t = " " + owner.lowercased() + " "
+        for (word, sign) in [("dot", "."), ("slash", "/"), ("underscore", "_"), ("dash", "-"), ("hyphen", "-")] {
+            t = t.replacingOccurrences(of: #"\s+"# + word + #"\s+"#, with: sign, options: .regularExpression)
+        }
+        t = t.replacingOccurrences(of: #"([a-z0-9._%+\-]+)\s+at\s+([a-z0-9\-]+(?:\.[a-z0-9\-]+)+)"#, with: "$1@$2", options: .regularExpression)
+        var addresses = Set<String>()
+        for text in [owner.lowercased(), t] {
+            for a in matches(emailPattern, in: text) + matches(webPattern, in: text) { addresses.insert(address(a)) }
+        }
+        var n = owner.lowercased()
+        for (word, digit) in digitWords { n = n.replacingOccurrences(of: "\\b\(word)\\b", with: digit, options: .regularExpression) }
+        let numbers = Set(matches(numberPattern, in: n).map { $0.filter(\.isNumber) } + matches(#"\d+"#, in: n))
+        return (addresses, numbers)
+    }
+
+    /// An email address, phone number or web address in the text that the owner did not say, whole and exactly. Nil when all were said.
     public static func unsaid(_ typed: String, owner: String) -> String? {
-        let spoken = Set(OpenTalk.key(owner).split(separator: " ").map(String.init)), digits = owner.filter(\.isNumber)
-        let patterns = [#"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+"#, #"(?i)\b(?:https?://|www\.)\S+|\b[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.(?:com|net|org|io|co|ai|app|dev|me|xyz|info|biz|us|uk|in|de|ru|cn|ly|gg|to|sh)\b(?:/\S*)?"#, #"\+?\d[\d\s().\-]{5,}\d"#]
-        for p in patterns {
-            var start = typed.startIndex
-            while let r = typed.range(of: p, options: .regularExpression, range: start..<typed.endIndex) {
-                let item = String(typed[r]); start = r.upperBound
-                if p.hasPrefix(#"\+?"#) {
-                    let d = item.filter(\.isNumber)
-                    if d.count >= 7, !digits.contains(d) { return item }
-                } else {
-                    let parts = OpenTalk.key(item).split(separator: " ").map(String.init).filter { !["http", "https", "www"].contains($0) }
-                    if !parts.allSatisfy(spoken.contains) { return item }
-                }
-            }
+        let said = spoken(owner)
+        for item in addresses(in: typed) {
+            let digits = item.filter(\.isNumber)
+            let isNumber = item.range(of: #"^\+?[\d \t().\-]+$"#, options: .regularExpression) != nil
+            if isNumber ? !said.numbers.contains(digits) : !said.addresses.contains(address(item)) { return item }
         }
         return nil
+    }
+
+    /// Most of the text comes from the owner's words, as for a request.
+    public static func traces(_ text: String, owner: String) -> Bool {
+        let asked = tokens(text), said = tokens(owner)
+        return asked.isEmpty || asked.intersection(said).count * 3 >= asked.count * 2
+    }
+
+    /// Keys a voice request may not press: paste, which types whatever is on the clipboard, and keys that accept a suggestion in a text field.
+    public static func blockedKeys(_ keys: [String], inField: Bool) -> Bool {
+        let k = Set(keys.map { $0.lowercased() })
+        let command = !k.isDisjoint(with: ["cmd", "command"])
+        if command, k.contains("v") { return true }
+        if k.contains("shift"), k.contains("insert") { return true }
+        return inField && !k.isDisjoint(with: ["tab", "right", "end", "arrowright", "rightarrow"])
     }
 
     /// One plain line: no control characters, no line breaks.
