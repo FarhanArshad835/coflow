@@ -4,7 +4,8 @@ import SwiftUI
 /// The floating overlay at the bottom of the screen: what OsmoDive hears, the step it is on, and how to stop it.
 struct Overlay: View {
     let state: HUDState
-    @ObservedObject var meter: VoiceMeter
+    /// Not observed here: only the indicator redraws on each meter tick.
+    let meter: VoiceMeter
     var reply: (Bool) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -79,7 +80,6 @@ private struct Indicator: View {
     let phase: HUDState.Phase
     @ObservedObject var meter: VoiceMeter
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var pulse = false
 
     var body: some View {
         ZStack {
@@ -108,10 +108,7 @@ private struct Indicator: View {
             }
             .animation(still ? nil : .linear(duration: 0.08), value: meter.samples)
         case .handsFree:
-            Circle().fill(tint).frame(width: 10, height: 10)
-                .scaleEffect(pulse ? 1.25 : 0.85)
-                .opacity(pulse ? 1 : 0.7)
-                .onAppear { if !still { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { pulse = true } } }
+            if still { Circle().fill(tint).frame(width: 10, height: 10) } else { Pulse(tint: tint) }
         case .working:
             if still { Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold)).foregroundStyle(tint) }
             else { Spinner(tint: tint) }
@@ -122,6 +119,18 @@ private struct Indicator: View {
         case .message:
             Image(systemName: "cursorarrow.rays").font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
         }
+    }
+}
+
+/// A dot that breathes. Its own view, so it starts fresh each time hands-free shows.
+private struct Pulse: View {
+    let tint: Color
+    @State private var big = false
+    var body: some View {
+        Circle().fill(tint).frame(width: 10, height: 10)
+            .scaleEffect(big ? 1.25 : 0.85)
+            .opacity(big ? 1 : 0.7)
+            .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { big = true } }
     }
 }
 

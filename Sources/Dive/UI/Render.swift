@@ -5,14 +5,30 @@ import SwiftUI
 /// `Dive --render-ui[=name]` draws every screen and state, light and dark, to /tmp/osmodive-ui/<name>/ and quits.
 /// It starts no AI session, microphone or speech helper, shows nothing on screen and never touches the mouse.
 @MainActor enum UIRender {
-    static var name: String {
-        CommandLine.arguments.first { $0.hasPrefix("--render-ui") }?.split(separator: "=", maxSplits: 1).dropFirst().first.map(String.init) ?? "after"
+    static let base = URL(fileURLWithPath: "/tmp/osmodive-ui", isDirectory: true)
+
+    /// The folder name after `=`. Letters, digits, dot, dash and underscore only, and never "." or "..".
+    static func name(_ arguments: [String] = CommandLine.arguments) -> String? {
+        let given = arguments.first { $0.hasPrefix("--render-ui") }?.split(separator: "=", maxSplits: 1).dropFirst().first.map(String.init) ?? "after"
+        return RenderName.valid(given) ? given : nil
     }
 
     static func run() {
-        let folder = URL(fileURLWithPath: "/tmp/osmodive-ui").appendingPathComponent(name)
-        try? FileManager.default.removeItem(at: folder)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let name = name() else {
+            print("Use --render-ui=<name> with letters, digits, dot, dash or underscore.")
+            exit(2)
+        }
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let root = base.resolvingSymlinksInPath().standardizedFileURL
+        let folder = root.appendingPathComponent(name, isDirectory: true)
+        // Delete only a folder that really sits inside the base, after following any link.
+        let real = folder.resolvingSymlinksInPath().standardizedFileURL
+        guard real.deletingLastPathComponent().path == root.path, real.lastPathComponent == name else {
+            print("Refusing to write outside \(root.path).")
+            exit(2)
+        }
+        try? FileManager.default.removeItem(at: real)
+        try? FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
         for dark in [false, true] {
             for (title, view) in Gallery.screens() {
                 shot(view, to: folder.appendingPathComponent("\(title)-\(dark ? "dark" : "light").png"), dark: dark)

@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import DiveCore
 import SwiftUI
 
@@ -43,15 +42,14 @@ struct HomeWindow<M: DiveModel>: View {
     @State private var permissions: Permissions
     /// Pictures made by --render-ui keep the given permissions and connections.
     private let frozen: Bool
-    private let connections: Connections?
-    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @StateObject private var form: PickerForm
 
     init(engine: M, page: Page = .home, permissions: Permissions? = nil, connections: Connections? = nil) {
         self.engine = engine
         _page = State(initialValue: page)
         _permissions = State(initialValue: permissions ?? .now())
         frozen = permissions != nil
-        self.connections = connections
+        _form = StateObject(wrappedValue: PickerForm(draft: connections == nil ? .saved : engine.ai, connections: connections))
     }
 
     /// Steps left before OsmoDive can work.
@@ -76,14 +74,24 @@ struct HomeWindow<M: DiveModel>: View {
         // The title bar is see-through: the sidebar's own top space clears the window buttons.
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 720, idealWidth: 780, minHeight: 540, idealHeight: 620)
-        .onReceive(tick) { _ in if !frozen { permissions = .now() } }
+        // First run can switch the AI by itself. Show what is in use.
+        .onChange(of: engine.ai) { now in form.draft = now }
+        // Reads the macOS switches once a second while the window shows, and stops when it closes.
+        .task {
+            guard !frozen else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                permissions = .now(lookingAtPictures: engine.pictures, before: permissions)
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
         switch page {
         case .home: HomePage(engine: engine, permissions: permissions, open: { page = $0 })
         case .listening: ListeningPage(engine: engine)
-        case .ai: AIPage(engine: engine, connections: connections)
+        case .ai: AIPage(engine: engine, form: form)
         case .actions: ActionsPage(engine: engine, permissions: permissions)
         case .general: GeneralPage(trusted: permissions.trusted)
         }
@@ -250,7 +258,7 @@ private struct HomePage<M: DiveModel>: View {
             }
             RowDivider()
             ToggleRow(title: "Hands-free", symbol: "mic.fill", tint: .red,
-                      detail: engine.speechInstalled ? "Or double-tap right ⌥ from anywhere." : "Needs Parakeet speech first.",
+                      detail: engine.speechInstalled ? engine.doubleTapHint : "Needs Parakeet speech first.",
                       isOn: Binding(get: { engine.handsFree }, set: { engine.switchHandsFree($0) }))
                 .disabled(!engine.speechInstalled && !engine.handsFree)
             RowDivider()
@@ -308,7 +316,7 @@ private struct ListeningPage<M: DiveModel>: View {
     var body: some View {
         PageHeader(title: "Listening", line: "How OsmoDive hears you.")
         SettingsSection("Speech") { SpeechRow(engine: engine, setup: engine.speechSetup) }
-        SettingsSection("Hands-free", footer: "Double-tap right ⌥ to switch hands-free on or off from anywhere.") {
+        SettingsSection("Hands-free", footer: engine.doubleTapHint) {
             ToggleRow(title: "Hands-free", symbol: "mic.fill", tint: .red,
                       detail: engine.speechInstalled ? "Just talk. Say “stop listening” to end." : "Needs Parakeet speech first.",
                       isOn: Binding(get: { engine.handsFree }, set: { engine.switchHandsFree($0) }))
@@ -338,10 +346,10 @@ private struct ListeningPage<M: DiveModel>: View {
 /// Open slot: the fast API model choice goes in a `SettingsSection` under the picker.
 private struct AIPage<M: DiveModel>: View {
     @ObservedObject var engine: M
-    let connections: Connections?
+    let form: PickerForm
     var body: some View {
         PageHeader(title: "AI Model", line: "The AI that plans what to click and type. Names and text on screen go to it.")
-        ModelPicker(engine: engine, connections: connections)
+        ModelPicker(engine: engine, form: form)
     }
 }
 

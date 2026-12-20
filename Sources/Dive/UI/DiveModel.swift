@@ -24,6 +24,13 @@ import SwiftUI
     func setUpSpeech()
     var ai: ModelChoice { get }
     func use(_ choice: ModelChoice) throws
+    /// What a double tap of right Option does, shown under Hands-free. A voice provider can change it
+    /// (for example to start a voice conversation) by giving Engine its own `doubleTapHint`.
+    var doubleTapHint: String { get }
+}
+
+extension DiveModel {
+    var doubleTapHint: String { "Double-tap right ⌥ to switch hands-free on or off from anywhere." }
 }
 
 extension Engine: DiveModel {
@@ -59,6 +66,11 @@ struct Permissions {
     var hears: (note: String, pane: String)?
 
     @MainActor static func now() -> Permissions { Permissions(trusted: AXIsProcessTrusted(), sees: Look.allowed, hears: hearing()) }
+
+    /// The once-a-second check. Screen Recording is asked only while "Look at pictures" is on.
+    @MainActor static func now(lookingAtPictures: Bool, before: Permissions) -> Permissions {
+        Permissions(trusted: AXIsProcessTrusted(), sees: lookingAtPictures ? Look.allowed : before.sees, hears: hearing())
+    }
 
     /// Microphone and Speech Recognition. Nil when both are allowed or not asked yet.
     static func hearing() -> (note: String, pane: String)? {

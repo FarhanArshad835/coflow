@@ -30,22 +30,28 @@ extension ModelChoice {
     }
 }
 
+/// What the owner is filling in on the AI Model page, kept while other pages show.
+@MainActor final class PickerForm: ObservableObject {
+    @Published var draft: ModelChoice
+    @Published var key = ""
+    @Published var found: [String] = []
+    @Published var message = ""
+    @Published var conn: Connections?
+    let live: Bool
+    init(draft: ModelChoice, connections: Connections? = nil) { self.draft = draft; conn = connections; live = connections == nil }
+}
+
 struct ModelPicker<M: DiveModel>: View {
     @ObservedObject var engine: M
-    @State private var draft = ModelChoice.saved
-    @State private var key = ""
-    @State private var found: [String] = []
-    @State private var message = ""
-    @State private var conn: Connections?
+    /// Owned by the window, so an unsaved address, model or key survives a switch to another page.
+    @ObservedObject var form: PickerForm
+    private var draft: ModelChoice { get { form.draft } nonmutating set { form.draft = newValue } }
+    private var key: String { get { form.key } nonmutating set { form.key = newValue } }
+    private var found: [String] { get { form.found } nonmutating set { form.found = newValue } }
+    private var message: String { get { form.message } nonmutating set { form.message = newValue } }
+    private var conn: Connections? { get { form.conn } nonmutating set { form.conn = newValue } }
     /// False in --render-ui pictures: show the given connections and check nothing.
-    private let live: Bool
-
-    init(engine: M, connections: Connections? = nil) {
-        self.engine = engine
-        _conn = State(initialValue: connections)
-        _draft = State(initialValue: connections == nil ? ModelChoice.saved : engine.ai)
-        live = connections == nil
-    }
+    private var live: Bool { form.live }
 
     private var serves: Bool { draft.kind == .local || draft.kind == .api }
     private var presets: [(name: String, kind: ModelChoice.Kind, address: String)] { ModelChoice.presets.filter { $0.kind == draft.kind } }
@@ -73,25 +79,25 @@ struct ModelPicker<M: DiveModel>: View {
             }
             if draft.kind == .chatgpt {
                 SettingsSection("Model") {
-                    field("Model") { TextField("Model", text: $draft.model, prompt: Text("Codex default")); models }
+                    field("Model") { TextField("Model", text: $form.draft.model, prompt: Text("Codex default")); models }
                     RowDivider()
-                    field("Hard requests") { TextField("Stronger model", text: $draft.strong, prompt: Text("Optional stronger model")) }
+                    field("Hard requests") { TextField("Stronger model", text: $form.draft.strong, prompt: Text("Optional stronger model")) }
                 }
             }
             if serves {
                 SettingsSection("Server", footer: draft.kind == .api ? "The key is kept in your login keychain, saved for this server only." : nil) {
                     field("Address") {
-                        TextField("Server address", text: $draft.address, prompt: Text("https://…"))
+                        TextField("Server address", text: $form.draft.address, prompt: Text("https://…"))
                         Menu { ForEach(presets, id: \.name) { p in Button(p.name) { draft.address = p.address } } } label: { Text("Presets") }
                             .fixedSize().accessibilityLabel("Server presets")
                     }
                     RowDivider()
-                    field("Model") { TextField("Model", text: $draft.model, prompt: Text("Model name")); models }
+                    field("Model") { TextField("Model", text: $form.draft.model, prompt: Text("Model name")); models }
                     RowDivider()
-                    field("Hard requests") { TextField("Stronger model", text: $draft.strong, prompt: Text("Optional stronger model")) }
+                    field("Hard requests") { TextField("Stronger model", text: $form.draft.strong, prompt: Text("Optional stronger model")) }
                     if draft.kind == .api {
                         RowDivider()
-                        field("API key") { SecureField("API key", text: $key, prompt: Text("Empty keeps the saved key")) }
+                        field("API key") { SecureField("API key", text: $form.key, prompt: Text("Empty keeps the saved key")) }
                     }
                 }
             }
@@ -111,8 +117,6 @@ struct ModelPicker<M: DiveModel>: View {
         .textFieldStyle(.roundedBorder)
         // A key typed for one server must not go to another.
         .onChange(of: draft.address) { _ in key = ""; found = [] }
-        // First run can switch the AI by itself. Show what is in use.
-        .onChange(of: engine.ai) { now in draft = now }
         .onChange(of: draft.kind) { kind in
             message = ""; found = []; key = ""
             draft = kind == engine.ai.kind ? engine.ai : ModelChoice(kind, address: ModelChoice.presets.first { $0.kind == kind }?.address ?? "")
