@@ -61,7 +61,8 @@ Pick it in the OsmoDive window under "AI model". On first start OsmoDive checks 
 - OsmoDive never reads your Claude or ChatGPT sign-in. It starts the official command line program, which handles that itself. To see if you are signed in it runs `claude auth status` and `codex login status`.
 - Codex runs with its shell, apps, web search, MCP servers and every other optional feature switched off. If the shell or another known tool stays on, OsmoDive does not start it.
 - API keys are saved in your macOS keychain, one per server.
-- With a Claude API key, OsmoDive sends one small request when it starts, so the rules are cached before you speak. That request is billed too, at a few cents or less.
+- With a Claude API key, OsmoDive sends one small request when it starts or when you switch to it, so the rules are cached before you speak. That request is billed too, at about a cent or less. It does not repeat while OsmoDive sits idle.
+- Since this update, quick requests on the Claude plan use Haiku 5.5 for speed. OsmoDive shows this once. To go back, pick Sonnet 5.5 under "Quick model" in AI model.
 - Your AI provider's terms apply. Check that yours allows this use of your plan.
 - A small local model will follow the steps less well than a large one.
 

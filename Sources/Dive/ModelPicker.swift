@@ -37,6 +37,8 @@ struct ModelPicker: View {
     @State private var found: [String] = []
     @State private var message = ""
     @State private var conn: Connections?
+    /// Shown once after the update that moved quick requests to Haiku, to owners on the default.
+    @AppStorage("haikuNoticeSeen") private var haikuNoticeSeen = false
 
     private var serves: Bool { (draft.kind == .local || draft.kind == .api) && !draft.isClaudeKey }
 
@@ -77,6 +79,12 @@ struct ModelPicker: View {
                 Text(name("Local model (beta)", .local)).tag(Lane.local)
                 Text("API key (beta)").tag(Lane.api)
             } label: { Text("AI model").font(.headline) }
+            if !haikuNoticeSeen, engine.ai.kind == .claude, engine.ai.model.trimmingCharacters(in: .whitespaces).isEmpty {
+                HStack {
+                    Text("Quick requests now use Haiku for speed. Change it in AI Model.").frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    Button("OK") { haikuNoticeSeen = true }
+                }
+            }
             if let note = setupNote {
                 HStack {
                     Text(note).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
@@ -103,7 +111,7 @@ struct ModelPicker: View {
                     ForEach(claudeModels([("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.strong), id: \.0) { Text($0.1).tag($0.0) }
                 }
                 SecureField("Anthropic API key (empty: keep the saved one)", text: $key)
-                Text("Talks to Anthropic directly and is billed per token to your Anthropic account, not your Claude plan.")
+                Text("Talks to Anthropic directly and is billed per token to your Anthropic account, not your Claude plan. Keeps a cache warm: one small cache write when OsmoDive starts or you switch to it. After that only your requests cost.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if serves {

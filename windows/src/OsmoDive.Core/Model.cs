@@ -128,7 +128,8 @@ public abstract record Step
     }
 
     /// <summary>The model names each control it clicks. A wrong number then shows up as a wrong name.</summary>
-    public static bool Names(string raw, Target target)
+    /// <summary>targets is the whole list. A name that is exactly another control's name means that control, even with a role word in front.</summary>
+    public static bool Names(string raw, Target target, IReadOnlyList<Target>? targets = null)
     {
         if (target.Label.Length == 0) return true;
         var bits = Core.Text.Split(Core.Text.TrimSpaces(raw), ' ', 2);
@@ -139,6 +140,7 @@ public abstract record Step
         if (a.Length == 0 || b.Length == 0) return said == target.Label;
         bool Fits(string x) => x == b || b.StartsWith(x + " ", StringComparison.Ordinal) || (Core.Text.Count(x) >= 12 && b.StartsWith(x, StringComparison.Ordinal));
         if (Fits(a)) return true;
+        if (targets is not null && targets.Any(t => t != target && Router.Key(t.Label) == a)) return false;
         // Models sometimes copy the role from the list too, as in "row Anna Lee". That still names the control.
         var role = Router.Key(target.Role) + " ";
         return role.Length > 1 && a.StartsWith(role, StringComparison.Ordinal) && Fits(a[role.Length..]);

@@ -84,7 +84,8 @@ public enum Step: Equatable, Sendable {
     }
 
     /// The model names each control it clicks. A wrong number then shows up as a wrong name.
-    public static func names(_ raw: String, _ target: Target) -> Bool {
+    /// `among` is the whole list. A name that is exactly another control's name means that control, even with a role word in front.
+    public static func names(_ raw: String, _ target: Target, among targets: [Target] = []) -> Bool {
         if target.label.isEmpty { return true }
         let bits = raw.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 2).map(String.init)
         guard bits.count == 3, let said = unquote(bits[2])?.trimmingCharacters(in: .whitespaces), !said.isEmpty else { return false }
@@ -92,6 +93,7 @@ public enum Step: Equatable, Sendable {
         if a.isEmpty || b.isEmpty { return said == target.label }
         let fits = { (a: String) in a == b || b.hasPrefix(a + " ") || (a.count >= 12 && b.hasPrefix(a)) }
         if fits(a) { return true }
+        if targets.contains(where: { $0 != target && Router.key($0.label) == a }) { return false }
         // Models sometimes copy the role from the list too, as in "row Anna Lee". That still names the control.
         let role = Router.key(target.role) + " "
         return role.count > 1 && a.hasPrefix(role) && fits(String(a.dropFirst(role.count)))

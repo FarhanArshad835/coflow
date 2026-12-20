@@ -499,7 +499,7 @@ internal sealed class Engine
                         history.Add("stopped: a line was not a step"); again = true;
                         continue;
                     }
-                    if (step is Step.Click c && c.N >= 1 && c.N <= shot.Targets.Count && !Step.Names(line, shot.Targets[c.N - 1]))
+                    if (step is Step.Click c && c.N >= 1 && c.N <= shot.Targets.Count && !Step.Names(line, shot.Targets[c.N - 1], shot.Targets))
                     {
                         j.Mark.Mismatched++;
                         history.Add($"stopped: control {c.N} did not have the name you gave");

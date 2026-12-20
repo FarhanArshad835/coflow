@@ -965,7 +965,7 @@ private final class NoBrain: Brain {
                     history.append("stopped: a line was not a step"); again = true
                     continue
                 }
-                if case .click(let n) = step, shot.targets.indices.contains(n - 1), !Step.names(line, shot.targets[n - 1]) {
+                if case .click(let n) = step, shot.targets.indices.contains(n - 1), !Step.names(line, shot.targets[n - 1], among: shot.targets) {
                     mark.mismatched += 1
                     history.append("stopped: control \(n) did not have the name you gave")
                     again = true

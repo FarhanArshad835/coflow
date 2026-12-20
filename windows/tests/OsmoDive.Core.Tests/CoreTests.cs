@@ -290,6 +290,12 @@ public class CoreTests
         Assert.True(Step.Names("click 3 \"button Reply\"", new Target("button", "Reply")));
         Assert.False(Step.Names("click 3 \"button Reply\"", new Target("button", "Archive")));
         Assert.False(Step.Names("click 3 \"row Reply\"", new Target("button", "Archive")));
+        // A role-word name that is exactly another control's name means that other control.
+        var notes = new Target("row", "Notes"); var rowNotes = new Target("button", "Row Notes");
+        Assert.True(Step.Names("click 1 \"row Notes\"", notes));
+        Assert.False(Step.Names("click 1 \"row Notes\"", notes, new[] { notes, rowNotes }));
+        Assert.True(Step.Names("click 2 \"row Notes\"", rowNotes, new[] { notes, rowNotes }));
+        Assert.True(Step.Names("click 1 \"row Notes\"", notes, new[] { notes, new Target("button", "Notes app") }));
     }
 
     [Fact]

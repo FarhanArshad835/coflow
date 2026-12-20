@@ -301,6 +301,12 @@ private func typicalMiss(_ fit: GazeFit, turn: Double, shift: Double) -> Double 
     #expect(Step.names("click 3 \"button Reply\"", Target(role: "button", label: "Reply")))
     #expect(!Step.names("click 3 \"button Reply\"", Target(role: "button", label: "Archive")))
     #expect(!Step.names("click 3 \"row Reply\"", Target(role: "button", label: "Archive")))
+    // A role-word name that is exactly another control's name means that other control.
+    let notes = Target(role: "row", label: "Notes"), rowNotes = Target(role: "button", label: "Row Notes")
+    #expect(Step.names("click 1 \"row Notes\"", notes))
+    #expect(!Step.names("click 1 \"row Notes\"", notes, among: [notes, rowNotes]))
+    #expect(Step.names("click 2 \"row Notes\"", rowNotes, among: [notes, rowNotes]))
+    #expect(Step.names("click 1 \"row Notes\"", notes, among: [notes, Target(role: "button", label: "Notes app")]))
 }
 
 @Test func webRequests() {

@@ -8,14 +8,21 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
     public static let address = "https://api.anthropic.com/v1"
     public static let quickModels = ["claude-haiku-5-5", "claude-sonnet-5-5"]
     public static let quickModel = "claude-haiku-5-5", strongModel = "claude-opus-5-5"
-    /// The cache keeps the rules for an hour after each use. Warming again before that only costs a cache read.
-    static let cacheLife: Duration = .seconds(50 * 60)
+    /// A busy Anthropic gets one more try after this many seconds, plus up to half a second.
+    nonisolated(unsafe) static var retryAfter = 1.0
+    /// One line for the local log when the warm request fails. It holds no key and none of the server's words.
+    nonisolated(unsafe) static var note: (String) -> Void = { line in
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Dive")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("brain.log"), row = Data("\(ISO8601DateFormatter().string(from: Date())) \(line)\n".utf8)
+        if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(row); try? h.close() } else { try? row.write(to: file) }
+    }
 
     private let url: URL, model: String, key: String, strong: Bool, system: String
     private let net: URLSession
     private let lock = NSLock()
     private var work: [UUID: Task<Void, Never>] = [:]
-    private var lastUse: ContinuousClock.Instant?
+    private var warmed = false
 
     public static func serves(_ server: URL) -> Bool { server.host?.lowercased() == "api.anthropic.com" }
 
@@ -31,17 +38,21 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
     }
     deinit { net.invalidateAndCancel() }
 
-    /// Puts the rules in Anthropic's cache before the first request. It writes no answer, so it costs only the cache write.
+    /// Puts the rules in Anthropic's cache before the first request, once for each session. It writes no answer,
+    /// so it costs only the cache write. Later the owner's own requests keep the cache fresh, so an idle Mac costs nothing.
     public func warm() {
-        lock.lock()
-        let due = lastUse.map { $0.duration(to: .now) > Self.cacheLife } ?? true
-        if due { lastUse = .now }
-        lock.unlock()
-        guard due, var r = try? request(Self.body(model: model, system: system, turn: "App: none\nTargets:\n(none)\nRequest: reply done", picture: nil, strong: strong, stream: false))
+        lock.lock(); let first = !warmed; warmed = true; lock.unlock()
+        guard first, var r = try? request(Self.body(model: model, system: system, turn: "App: none\nTargets:\n(none)\nRequest: reply done", picture: nil, strong: strong, stream: false))
         else { return }
         r.timeoutInterval = 20
-        let net = net
-        Task.detached { _ = try? await net.data(for: r) }
+        let net = net, model = model
+        Task.detached {
+            do {
+                let (_, answer) = try await net.data(for: r)
+                let code = (answer as? HTTPURLResponse)?.statusCode ?? 0
+                if code != 200 { Self.note("anthropic warm failed: status \(code), model \(model)") }
+            } catch { Self.note("anthropic warm failed: \((error as? URLError)?.code.rawValue ?? -1)") }
+        }
     }
 
     public func stop() { lock.lock(); let all = work.values; work = [:]; lock.unlock(); all.forEach { $0.cancel() } }
@@ -50,7 +61,6 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
         let (stream, out) = AsyncThrowingStream<String, Error>.makeStream()
         let id = UUID()
         lock.lock()
-        lastUse = .now
         work[id] = Task { [weak self] in
             do { try await self?.ask(turn, picture) { out.yield($0) }; out.finish() } catch { out.finish(throwing: Self.plain(error)) }
             self?.forget(id)
@@ -73,7 +83,16 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
         return r
     }
 
+    /// A busy Anthropic gets one more try, but only before any step ran.
     private func ask(_ turn: String, _ picture: Glimpse?, _ say: (String) -> Void) async throws {
+        var said = false
+        do { try await once(turn, picture) { said = true; say($0) } } catch is Busy where !said {
+            try await Task.sleep(nanoseconds: UInt64((Self.retryAfter + Double.random(in: 0...0.5) * min(1, Self.retryAfter)) * 1e9))
+            try await once(turn, picture, say)
+        }
+    }
+
+    private func once(_ turn: String, _ picture: Glimpse?, _ say: (String) -> Void) async throws {
         let r = try request(Self.body(model: model, system: system, turn: turn, picture: picture, strong: strong, stream: true))
         let (bytes, answer) = try await net.bytes(for: r)
         try Self.check((answer as? HTTPURLResponse)?.statusCode ?? 0, model: model)
@@ -96,7 +115,7 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
         case 401, 403: throw BrainError("Anthropic did not accept the API key.")
         case 404: throw BrainError("Anthropic does not have the model \(model).")
         case 429: throw BrainError("Your Anthropic account reached its limit. Wait a little.")
-        case 529: throw BrainError("Anthropic is busy right now. Try again.")
+        case 529: throw Busy()
         case let code: throw BrainError("Anthropic answered with error \(code).")
         }
     }
@@ -127,6 +146,8 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
         return nil
     }
 
+    struct Busy: LocalizedError { var errorDescription: String? { "Anthropic is busy right now. Try again." } }
+
     private static func plain(_ error: Error) -> Error {
         guard let e = error as? URLError else { return error }
         switch e.code {
@@ -142,7 +163,7 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
 struct MessageEvents {
     private var reply = Reply(), stopped = false
     private(set) var ended = false
-    private(set) var error: BrainError?
+    private(set) var error: Error?
 
     /// One line of the stream. Returns the whole step lines it completes.
     mutating func take(_ line: String) -> [String] {
@@ -164,7 +185,7 @@ struct MessageEvents {
             if stopped { ended = true } else { error = BrainError("The AI model's answer was cut off.") }
         case "error":
             let kind = (event["error"] as? [String: Any])?["type"] as? String
-            error = BrainError(kind == "overloaded_error" ? "Anthropic is busy right now. Try again." : "Anthropic stopped with an error. Try again.")
+            error = kind == "overloaded_error" ? AnthropicSession.Busy() : BrainError("Anthropic stopped with an error. Try again.")
         default: break
         }
         return []

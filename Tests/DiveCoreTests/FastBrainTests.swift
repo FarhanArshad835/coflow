@@ -4,7 +4,8 @@ import Testing
 
 /// Answers Anthropic requests inside the test, by API key, so tests can run side by side. Nothing goes to the network.
 private final class FakeAnthropic: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var replies: [String: (status: Int, body: String)] = [:]
+    nonisolated(unsafe) static var replies: [String: [(status: Int, body: String)]] = [:]
+    nonisolated(unsafe) static var count: [String: Int] = [:]
     nonisolated(unsafe) static var seen: [String: (request: URLRequest, body: [String: Any])] = [:]
     static let lock = NSLock()
     override class func canInit(with _: URLRequest) -> Bool { true }
@@ -18,7 +19,8 @@ private final class FakeAnthropic: URLProtocol, @unchecked Sendable {
             while s.hasBytesAvailable { let n = s.read(&buf, maxLength: buf.count); if n <= 0 { break }; data.append(buf, count: n) }
         }
         let body = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-        Self.lock.lock(); Self.seen[key] = (request, body); let reply = Self.replies[key] ?? (500, ""); Self.lock.unlock()
+        Self.lock.lock(); Self.seen[key] = (request, body); Self.count[key, default: 0] += 1
+        var list = Self.replies[key] ?? [(500, "")]; let reply = list.count > 1 ? list.removeFirst() : list[0]; Self.replies[key] = list; Self.lock.unlock()
         let answer = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!
         client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
@@ -26,12 +28,13 @@ private final class FakeAnthropic: URLProtocol, @unchecked Sendable {
     }
     override func stopLoading() {}
 
-    static func session(key: String, _ status: Int = 200, _ body: String, model: String = "claude-haiku-5-5", strong: Bool = false) -> AnthropicSession {
-        lock.lock(); replies[key] = (status, body); lock.unlock()
+    static func session(key: String, _ status: Int = 200, _ body: String, then more: [(Int, String)] = [], model: String = "claude-haiku-5-5", strong: Bool = false) -> AnthropicSession {
+        lock.lock(); replies[key] = [(status, body)] + more.map { (status: $0.0, body: $0.1) }; lock.unlock()
         let c = URLSessionConfiguration.ephemeral
         c.protocolClasses = [FakeAnthropic.self]
         return AnthropicSession(model: model, key: key, strong: strong, apps: ["Notes"], configuration: c)
     }
+    static func requests(_ key: String) -> Int { lock.lock(); defer { lock.unlock() }; return count[key] ?? 0 }
     static func request(_ key: String) -> (request: URLRequest, body: [String: Any])? { lock.lock(); defer { lock.unlock() }; return seen[key] }
 }
 
@@ -96,8 +99,9 @@ private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [St
 @Test func anthropicErrorsDoNotShowTheServersWords() async {
     let r = await collect(FakeAnthropic.session(key: "ka7-secret", 401, #"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key ka7-secret"}}"#))
     #expect(r.lines.isEmpty); #expect(r.error?.contains("key") == true); #expect(r.error?.contains("ka7") == false)
+    AnthropicSession.retryAfter = 0.01
     let busy = await collect(FakeAnthropic.session(key: "ka8", 529, ""))
-    #expect(busy.error?.contains("busy") == true)
+    #expect(busy.error?.contains("busy") == true); #expect(FakeAnthropic.requests("ka8") == 2)
 }
 
 @Test func anthropicRequestShapes() throws {
@@ -145,4 +149,30 @@ private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [St
 @Test func promptAsksForAnEndAndNoBlindTyping() {
     #expect(Prompt.system.contains("End every reply with done, look, read, see, windows or hard."))
     #expect(Prompt.system.contains("Never type into a window, sheet, pane or chat that an earlier step in the same reply opened"))
+}
+
+@Test func anthropicRetriesOnceWhenBusyBeforeAnyStep() async {
+    AnthropicSession.retryAfter = 0.01
+    let ok = start + text("click 3 \"Reply\"\nlook") + stop() + event("message_stop")
+    var r = await collect(FakeAnthropic.session(key: "kb1", 529, "", then: [(200, ok)]))
+    #expect(r.lines == ["click 3 \"Reply\"", "look"]); #expect(r.error == nil); #expect(FakeAnthropic.requests("kb1") == 2)
+    r = await collect(FakeAnthropic.session(key: "kb2", 200, start + event("error", ["error": ["type": "overloaded_error"]]), then: [(200, ok)]))
+    #expect(r.lines == ["click 3 \"Reply\"", "look"]); #expect(FakeAnthropic.requests("kb2") == 2)
+    // Once a step ran, a retry could run it twice. Stop instead.
+    r = await collect(FakeAnthropic.session(key: "kb3", 200, start + text("click 2 \"A\"\n") + event("error", ["error": ["type": "overloaded_error"]]), then: [(200, ok)]))
+    #expect(r.lines == ["click 2 \"A\""]); #expect(r.error?.contains("busy") == true); #expect(FakeAnthropic.requests("kb3") == 1)
+}
+
+@Test func anthropicWarmsOnceAndNotesAFailure() async throws {
+    let lines = NSLock(); nonisolated(unsafe) var noted: [String] = []
+    AnthropicSession.note = { line in lines.lock(); noted.append(line); lines.unlock() }
+    let s = FakeAnthropic.session(key: "kc1-secret", 400, #"{"error":{"message":"bad kc1-secret"}}"#)
+    s.warm(); s.warm(); s.warm()
+    for _ in 0..<100 where FakeAnthropic.requests("kc1-secret") == 0 || noted.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(FakeAnthropic.requests("kc1-secret") == 1)
+    let body = try #require(FakeAnthropic.request("kc1-secret")?.body)
+    #expect(body["max_tokens"] as? Int == 0); #expect(body["stream"] == nil)
+    lines.lock(); let seen = noted; lines.unlock()
+    #expect(seen.count == 1); #expect(seen.first?.contains("400") == true); #expect(seen.first?.contains("kc1") == false); #expect(seen.first?.contains("bad") == false)
 }
