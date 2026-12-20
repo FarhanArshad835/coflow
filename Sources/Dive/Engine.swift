@@ -922,6 +922,7 @@ private final class NoBrain: Brain {
         trail = did
         var shot = first, text: [String] = [], brain = guess?.brain ?? job.brain ?? fast, ready = guess, pointing = pointing, lastMiss: String?, finished = false
         var written: [String] = [], before: [String] = [], listed: [Target] = [], repeats = 0, slips = 0
+        var wordsOnly = false
         var windows = guess == nil ? places(job.earlier + " " + request) : nil
         job.places = guess?.places ?? []; job.picture = nil; job.looks = 0
         let began = ContinuousClock.now, awakeFor = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Working on a request")
@@ -1013,6 +1014,12 @@ private final class NoBrain: Brain {
             }
             // A stopped run ends the stream early. That is not a bad plan.
             try Task.checkCancellation()
+            // A reply of words with no step gets one more turn. A fast model sometimes answers in a sentence.
+            if !started, !written.isEmpty, !wordsOnly {
+                wordsOnly = true
+                history.append("stopped: the reply had words but no step. Write only step lines; give an answer as say \"...\" then done")
+                continue rounds
+            }
             if !started { throw DiveError("I got a plan I could not read, so I stopped.") }
             if !again, !ended {
                 slips += 1

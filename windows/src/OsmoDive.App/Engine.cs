@@ -450,6 +450,7 @@ internal sealed class Engine
         string? lastMiss = null;
         bool finished = false, toldBlocked = false;
         var written = new List<string>(); var before = new List<string>();
+        var wordsOnly = false;
         IReadOnlyList<Target> listed = Array.Empty<Target>();
         int repeats = 0, slips = 0;
         var began = Stopwatch.StartNew();
@@ -548,6 +549,13 @@ internal sealed class Engine
             }
             // A stopped run ends the stream early. That is not a bad plan.
             token.ThrowIfCancellationRequested();
+            // A reply of words with no step gets one more turn. A fast model sometimes answers in a sentence.
+            if (!started && written.Count > 0 && !wordsOnly)
+            {
+                wordsOnly = true;
+                history.Add("stopped: the reply had words but no step. Write only step lines; give an answer as say \"...\" then done");
+                continue;
+            }
             if (!started) throw new DiveError("I got a plan I could not read, so I stopped.");
             if (!again && !ended)
             {

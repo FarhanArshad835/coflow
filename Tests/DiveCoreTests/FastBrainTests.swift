@@ -148,6 +148,7 @@ private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [St
 
 @Test func promptAsksForAnEndAndNoBlindTyping() {
     #expect(Prompt.system.contains("End every reply with done, look, read, see, windows or hard."))
+    #expect(Prompt.system.contains("end with done: the screen will show it. Write all steps on separate lines."))
     #expect(Prompt.system.contains("Never type into a window, sheet, pane or chat that an earlier step in the same reply opened"))
 }
 
