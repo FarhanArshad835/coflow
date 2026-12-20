@@ -366,7 +366,8 @@ private func typicalMiss(_ fit: GazeFit, turn: Double, shift: Double) -> Double 
 }
 
 @Test func picturesStaySmallAndMapBack() {
-    #expect(Glimpse.size(CGRect(x: 0, y: 0, width: 1728, height: 1117)) == (1280, 827))
+    #expect(Glimpse.size(CGRect(x: 0, y: 0, width: 1728, height: 1117)) == (1200, 776))
+    #expect(Glimpse.size(CGRect(x: 0, y: 0, width: 900, height: 1400)) == (771, 1200))
     #expect(Glimpse.size(CGRect(x: 0, y: 0, width: 300, height: 200)) == (600, 400))
     let g = Glimpse(jpeg: Data([1]), width: 1280, height: 800, area: CGRect(x: -1000, y: 50, width: 640, height: 400), whole: false)
     #expect(g.place(0, 0) == CGPoint(x: -999.75, y: 50.25) && g.place(1279, 799) == CGPoint(x: -360.25, y: 449.75))
@@ -402,4 +403,40 @@ private func typicalMiss(_ fit: GazeFit, turn: Double, shift: Double) -> Double 
     for t in ["summarise this page", "what apps are open", "read what is on my screen", "tidy my desktop", "scroll to the top", "what does the text on the left say", "what is at the bottom of this page", "read what's under the cursor", "click the other one", "open the top one"] { #expect(go("Mail", "com.apple.mail", t) != .allow, "\(t)") }
     for t in ["go to the window on the left", "switch to the other window", "go to the window below Dictionary", "close the app that is behind this one"] { #expect(go("Mail", "com.apple.mail", t) == .allow, "\(t)") }
     #expect(go("Terminal", "com.apple.Terminal", "go to the window on the left") != .allow && go("Terminal", "com.apple.Terminal", "go to Terminal") != .allow)
+}
+
+@Test func stepsCanNameAControlOnTheNextScreen() {
+    #expect(Step.parse("click 0 \"Send\"") == .click(0) && Step.parse("click 0") == nil)
+    #expect(Step.parse("type 0 \"To:\" \"anna@example.com\"") == .type(0, "anna@example.com"))
+    #expect(Step.parse("type 0 \"Message Body\" \"she said \\\"hi\\\" to me\"") == .type(0, "she said \"hi\" to me"))
+    #expect(Step.parse("type 0 \"Message Body\"") == nil && Step.parse("type 0 \"a\" \"b\" \"c\"") == nil && Step.parse("type 0 \"a\" x \"b\"") == nil)
+    #expect(Step.parse("type 3 \"hello\"") == .type(3, "hello") && Step.parse("type \"hello\"") == .type(nil, "hello"))
+    #expect(Step.later("click 0 \"Send\"") == "Send" && Step.later("type 0 \"To:\" \"a@b.c\"") == "To:")
+    #expect(Step.later("click 3 \"Send\"") == nil && Step.later("click 0 \"  \"") == nil && Step.later("key cmd+0") == nil && Step.later("type 0 \"To\"") == nil)
+}
+
+@Test func controlsOnTheNextScreenAreFoundOnlyByOneClearName() {
+    let compose = [Target(role: "button", label: "Send"), Target(role: "button", label: "Send Later"), Target(role: "field", label: "To:"), Target(role: "field", label: "Cc:"),
+                   Target(role: "textarea", label: "Message Body"), Target(role: "password", label: "Password"), Target(role: "window button", label: "close button")]
+    #expect(Step.find("Send", in: compose, typing: false) == 0)
+    #expect(Step.find("button Send", in: compose, typing: false) == 0)
+    #expect(Step.find("send later", in: compose, typing: false) == 1)
+    #expect(Step.find("To", in: compose, typing: true) == 2)
+    #expect(Step.find("message body", in: compose, typing: true) == 4)
+    #expect(Step.find("Message", in: compose, typing: true) == 4)
+    // Text goes only into fields, never a password box by name, and nothing goes to a window button.
+    #expect(Step.find("Send", in: compose, typing: true) == nil && Step.find("Password", in: compose, typing: true) == nil && Step.find("close button", in: compose, typing: false) == nil)
+    #expect(Step.find("Subject", in: compose, typing: true) == nil && Step.find("", in: compose, typing: false) == nil)
+    // Two controls that both start with the name: the AI looks again.
+    let rows = [Target(role: "row", label: "Anna Lee, Dinner"), Target(role: "row", label: "Anna Lee, Lunch"), Target(role: "field", label: "")]
+    #expect(Step.find("Anna Lee", in: rows, typing: false) == nil && Step.find("Anna Lee, Lunch", in: rows, typing: false) == 1)
+    #expect(Step.find("Message", in: [Target(role: "field", label: "iMessage")], typing: true) == nil)
+}
+
+@Test func clickNamesMayStartWithTheRole() {
+    let anna = Target(role: "row", label: "Anna Lee, Dinner Friday, 10:42")
+    #expect(Step.names("click 9 \"row Anna Lee\"", anna) && Step.names("click 9 \"Anna Lee\"", anna))
+    #expect(!Step.names("click 9 \"button Anna Lee\"", anna) && !Step.names("click 9 \"row\"", anna))
+    #expect(Step.names("click 5 \"row 5\"", Target(role: "row", label: "Row 5")) && Step.names("click 5 \"button 7\"", Target(role: "button", label: "7")))
+    #expect(!Step.names("click 5 \"button 7\"", Target(role: "button", label: "75")))
 }

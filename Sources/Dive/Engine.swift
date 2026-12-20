@@ -915,6 +915,28 @@ private final class NoBrain: Brain {
         return last
     }
 
+    /// A control named ahead of a screen change, on the screen as it is now. On a screen that changed it must show in two reads
+    /// in a row at the same place, so a window that is still opening is not clicked half way. A screen that stopped changing without it ends the search.
+    private func byName(_ name: String, typing: Bool, in shot: Shot, moved: Bool) async throws -> (Shot, Int)? {
+        if !moved { return Step.find(name, in: shot.targets, typing: typing).map { (shot, $0) } }
+        let began = ContinuousClock.now
+        var last: Target?, before = shot.targets, first = true
+        while began.duration(to: .now) < .milliseconds(900) {
+            try await sleepMS(first ? 100 : 60)
+            let now = try await look()
+            if let i = Step.find(name, in: now.targets, typing: typing) {
+                // A keypad or a list that did not change needs no second read.
+                if last == now.targets[i] || (first && now.pid == shot.pid && now.targets == shot.targets) { return (now, i) }
+                last = now.targets[i]
+            } else {
+                if before == now.targets, began.duration(to: .now) > .milliseconds(450) { return nil }
+                last = nil
+            }
+            before = now.targets; first = false
+        }
+        return nil
+    }
+
     private func plan(_ request: String, _ first: Shot, did: [String] = [], guess: Guess? = nil, pointing: String = "") async throws {
         mark.lane = ai.kind.rawValue
         let named = job.direct
@@ -948,6 +970,9 @@ private final class NoBrain: Brain {
             if ready != nil { mark.guessed = true; ready = nil }
             mark.rounds += 1
             var reading = false, seeing: Bool?, listing = false, again = false, ended = false, started = false
+            // What the AI saw this turn, and whether a step may have changed the screen since the last scan.
+            let given = shot.targets
+            var moved = false, rescanned = false
             do { for try await line in lines {
                 try Task.checkCancellation()
                 // The stream must still drain after the plan ends, whatever else it says.
@@ -959,11 +984,28 @@ private final class NoBrain: Brain {
                 if Step.parse(line) == nil { unread = testing ? String(line.prefix(60)) : ""; if !started { continue } }
                 started = true
                 if case .take? = Step.parse(line) {} else { job.deciding = nil }
-                guard let step = Step.parse(line) else {
+                guard var step = Step.parse(line) else {
                     slips += 1
                     if slips > 3 { throw DiveError("I got a plan I could not read, so I stopped.") }
                     history.append("stopped: a line was not a step"); again = true
                     continue
+                }
+                // A control the plan expects after the screen changes is found by its name. If it is not there, the AI looks again.
+                if let name = Step.later(line) {
+                    let typing: Bool = if case .type = step { true } else { false }
+                    guard let (now, i) = try await byName(name, typing: typing, in: shot, moved: moved) else {
+                        history.append("failed: nothing named \(Prompt.quote(name, 40)) is on screen now, so look again"); again = true
+                        continue
+                    }
+                    shot = now; rescanned = true; moved = false
+                    step = if case .type(_, let text) = step { .type(i + 1, text) } else { .click(i + 1) }
+                } else if rescanned {
+                    // Numbers from this turn's list hold only where the new screen still has the same control.
+                    let n: Int? = switch step { case .click(let n): n; case .type(let n?, _): n; default: nil }
+                    if let n, !(given.indices.contains(n - 1) && shot.targets.indices.contains(n - 1) && given[n - 1].role == shot.targets[n - 1].role && given[n - 1].label == shot.targets[n - 1].label) {
+                        again = true
+                        continue
+                    }
                 }
                 if case .click(let n) = step, shot.targets.indices.contains(n - 1), !Step.names(line, shot.targets[n - 1]) {
                     mark.mismatched += 1
@@ -992,6 +1034,7 @@ private final class NoBrain: Brain {
                     // Opening something does not use the control list, so a change of app must not skip it.
                     let free: Bool = switch step { case .open, .web, .notifications, .back, .window: true; default: false }
                     do {
+                        moved = true
                         if let did = try await perform(step, in: free ? nil : shot) { history.append(did) } else { again = true }
                         if testing, again { seenKeys.append("#\(job.id) round \(mark.rounds): moved before \(line.prefix(30))") }
                         if mark.rounds > 3 { show("Step \(mark.steps): \(request.prefix(60))") }
@@ -1020,7 +1063,8 @@ private final class NoBrain: Brain {
                 again = true
             }
             if !again { finished = true; break rounds }
-            shot = try await settled()
+            // Nothing was done since the last scan, so one read is enough.
+            shot = moved ? try await settled() : try await look()
             if reading { for line in await words(shot) where !text.contains(line) { text.append(line) } }
             job.picture = nil
             if let whole = seeing {
