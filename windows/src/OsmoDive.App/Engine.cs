@@ -481,7 +481,7 @@ internal sealed class Engine
             bool reading = false, again = false, ended = false, started = false;
             try
             {
-                await foreach (var line in brain.Lines(turn, null, token).WithCancellation(token))
+                await foreach (var line in Step.Pieces(brain.Lines(turn, null, token)).WithCancellation(token))
                 {
                     token.ThrowIfCancellationRequested();
                     var trimmed = line.Trim();

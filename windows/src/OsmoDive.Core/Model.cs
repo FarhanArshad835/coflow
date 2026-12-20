@@ -55,6 +55,22 @@ public abstract record Step
     public sealed record Say(string Text) : Step;
     public sealed record Done : Step;
 
+    /// <summary>A model sometimes writes the whole plan on one line, as in the step list of the prompt: click 11 "All Clear" | click 22 "1" | done.
+    /// That line becomes its steps, but only when every piece is a step. Any other line stays as it is.</summary>
+    public static IReadOnlyList<string> Pieces(string raw)
+    {
+        if (Parse(raw) is not null || !raw.Contains(" | ", StringComparison.Ordinal)) return [raw];
+        var bits = raw.Split(" | ").Select(b => b.Trim()).ToArray();
+        return bits.Length > 1 && bits.All(b => Parse(b) is not null) ? bits : [raw];
+    }
+
+    /// <summary>The same stream with one-line plans split into their steps.</summary>
+    public static async IAsyncEnumerable<string> Pieces(IAsyncEnumerable<string> lines)
+    {
+        await foreach (var line in lines)
+            foreach (var piece in Pieces(line)) yield return piece;
+    }
+
     /// <summary>One line of model output. Anything unrecognised is null and never runs.</summary>
     public static Step? Parse(string raw)
     {

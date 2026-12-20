@@ -424,4 +424,18 @@ public class CoreTests
             Assert.True(Go("Mail", "OUTLOOK.EXE", t) is Verdict.Allow, t);
         Assert.True(Go("Terminal", "WindowsTerminal.exe", "go to the window on the left") is not Verdict.Allow && Go("Terminal", "WindowsTerminal.exe", "go to Terminal") is not Verdict.Allow);
     }
+
+    [Fact]
+    public void OnePipedLineBecomesItsSteps()
+    {
+        // A real Haiku reply from the Calculator bench (2026-12-21): the whole plan on one line.
+        const string piped = "click 11 \"All Clear\" | click 18 \"4\" | click 19 \"5\" | click 25 \"Add\" | click 20 \"6\" | click 29 \"Equals\" | done";
+        var bits = Step.Pieces(piped);
+        Assert.Equal(7, bits.Count);
+        Assert.Equal("click 11 \"All Clear\"", bits[0]);
+        Assert.All(bits, b => Assert.NotNull(Step.Parse(b)));
+        Assert.IsType<Step.Done>(Step.Parse(bits[^1]));
+        foreach (var whole in new[] { "type 3 \"rock | pop\"", "Clear it | then add", "click 11 \"All Clear\" | then the sum", "done" })
+            Assert.Equal([whole], Step.Pieces(whole));
+    }
 }

@@ -944,7 +944,7 @@ private final class NoBrain: Brain {
             pointing = ""
             if let windows { job.places = windows }
             let sent = ContinuousClock.now
-            let lines = ready?.lines ?? brain.lines(for: turn, picture: pictures ? picture : nil)
+            let lines = Step.pieces(ready?.lines ?? brain.lines(for: turn, picture: pictures ? picture : nil))
             if ready != nil { mark.guessed = true; ready = nil }
             mark.rounds += 1
             var reading = false, seeing: Bool?, listing = false, again = false, ended = false, started = false

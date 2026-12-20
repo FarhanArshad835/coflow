@@ -33,6 +33,27 @@ public enum Step: Equatable, Sendable {
     case say(String)
     case done
 
+    /// A model sometimes writes the whole plan on one line, as in the step list of the prompt: click 11 "All Clear" | click 22 "1" | done.
+    /// That line becomes its steps, but only when every piece is a step. Any other line stays as it is.
+    public static func pieces(_ raw: String) -> [String] {
+        guard parse(raw) == nil, raw.contains(" | ") else { return [raw] }
+        let bits = raw.components(separatedBy: " | ").map { $0.trimmingCharacters(in: .whitespaces) }
+        return bits.count > 1 && bits.allSatisfy({ parse($0) != nil }) ? bits : [raw]
+    }
+
+    /// The same stream with one-line plans split into their steps.
+    public static func pieces(_ lines: AsyncThrowingStream<String, Error>) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { go in
+            let task = Task {
+                do {
+                    for try await line in lines { for piece in pieces(line) { go.yield(piece) } }
+                    go.finish()
+                } catch { go.finish(throwing: error) }
+            }
+            go.onTermination = { _ in task.cancel() }
+        }
+    }
+
     /// One line of model output. Anything unrecognised is nil and never runs.
     public static func parse(_ raw: String) -> Step? {
         let line = raw.trimmingCharacters(in: .whitespaces)

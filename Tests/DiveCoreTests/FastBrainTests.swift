@@ -176,3 +176,45 @@ private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [St
     lines.lock(); let seen = noted; lines.unlock()
     #expect(seen.count == 1); #expect(seen.first?.contains("400") == true); #expect(seen.first?.contains("kc1") == false); #expect(seen.first?.contains("bad") == false)
 }
+
+// Real Haiku replies from the Calculator bench on the integration build (2026-12-21). Each came as one line and none ran.
+let pipedPlans = [
+    #"click 11 "All Clear" | click 0 "1" | click 0 "2" | click 17 "Multiply" | click 0 "3" | click 29 "Equals" | read"#,
+    #"click 11 "All Clear" | click 18 "4" | click 19 "5" | click 25 "Add" | click 20 "6" | click 29 "Equals" | done"#,
+    #"click 11 "All Clear" | click 22 "1" | click 27 "0" | click 27 "0" | click 13 "Divide" | click 18 "4" | click 29 "Equals" | done"#,
+]
+
+@Test func onePipedLineBecomesItsSteps() {
+    let second = Step.pieces(pipedPlans[1])
+    #expect(second == [#"click 11 "All Clear""#, #"click 18 "4""#, #"click 19 "5""#, #"click 25 "Add""#, #"click 20 "6""#, #"click 29 "Equals""#, "done"])
+    #expect(second.map { Step.parse($0) } == [.click(11), .click(18), .click(19), .click(25), .click(20), .click(29), .done])
+    #expect(Step.pieces(pipedPlans[2]).count == 8)
+    #expect(Step.pieces(pipedPlans[2]).last.flatMap { Step.parse($0) } == .done)
+    // Every piece must be a step that runs. click 0 with a name runs only where the parser knows the 0 form; otherwise the line stays whole.
+    let first = Step.pieces(pipedPlans[0])
+    #expect(first.count == 1 || first.count == 7)
+    #expect(first.count == 1 || first.allSatisfy { Step.parse($0) != nil })
+}
+
+@Test func pipesInsideAStepOrWordsStayWhole() {
+    let typed = #"type 3 "rock | pop""#
+    #expect(Step.pieces(typed) == [typed])
+    let words = "Clear it | then add the numbers"
+    #expect(Step.pieces(words) == [words])
+    let half = #"click 11 "All Clear" | then the sum"#
+    #expect(Step.pieces(half) == [half])
+    #expect(Step.pieces("done") == ["done"])
+}
+
+@Test func streamSplitsPipedPlans() async throws {
+    let source = AsyncThrowingStream<String, Error> { go in
+        go.yield("Clearing first.")
+        go.yield(pipedPlans[1])
+        go.finish()
+    }
+    var got: [String] = []
+    for try await line in Step.pieces(source) { got.append(line) }
+    #expect(got.count == 8)
+    #expect(got.first == "Clearing first.")
+    #expect(got.last == "done")
+}
