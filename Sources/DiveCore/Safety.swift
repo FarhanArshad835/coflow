@@ -142,8 +142,8 @@ public enum Safety {
             return one.count > n ? String(one.prefix(n)) + "…" : one
         }
         let to = fields.first { Router.key($0.0.label).hasPrefix("to") && !$0.1.trimmingCharacters(in: .whitespaces).isEmpty }.map { plain($0.1, 60) }
-        let body = fields.filter { body($0.0) }.map(\.1).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.max { $0.count < $1.count }.map { plain($0, 60) }
-        switch (to, body) {
+        let text = fields.filter { body($0.0) }.map(\.1).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.max { $0.count < $1.count }.map { plain($0, 60) }
+        switch (to, text) {
         case let (t?, b?): return "To \(t): “\(b)”"
         case let (t?, nil): return "To \(t)"
         case let (nil, b?): return "“\(b)”"
