@@ -44,6 +44,8 @@ import SwiftUI
             ("overlay-4-together", hud(HUDState(status: "search Wikipedia for Saturn", running: true, rows: [.init(id: 1, text: "open Notes: Typing the title"), .init(id: 2, text: "search Wikipedia for Saturn: Reading the page")]))),
             ("overlay-5-question", hud(HUDState(status: "Send this email to Sam now?", question: "Send this email to Sam now?", running: true))),
             ("overlay-6-done", hud(HUDState(status: "Done. The note is called groceries."))),
+            ("overlay-6b-long-answer", hud(HUDState(status: "Your next meeting is the design review with Sam and Priya at 3 PM in the Lisbon room, and it runs for one hour. Should I join it now?"))),
+            ("overlay-6c-long-done", hud(HUDState(status: "Opened Spotify, searched for your Liked Songs playlist, started it on shuffle and turned the volume up to seventy percent as asked."))),
             ("overlay-7-stopped", hud(HUDState(status: "Stopped"))),
             ("overlay-8-hands-free", hud(HUDState(status: "Hands-free: listening", handsFree: true))),
             ("overlay-9-hands-free-paused", hud(HUDState(status: "Hands-free paused: Zoom is using the microphone", handsFree: true))),

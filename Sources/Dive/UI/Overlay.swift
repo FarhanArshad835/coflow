@@ -13,9 +13,11 @@ struct Overlay: View {
         HStack(alignment: state.rows.isEmpty ? .center : .top, spacing: Space.m) {
             Indicator(phase: state.phase, meter: meter)
             VStack(alignment: .leading, spacing: 3) {
-                Text(state.title)
+                Text(state.shown)
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(state.phase == .question ? nil : 3)
+                    // Live words keep the newest end in view; anything else loses its middle, never its end.
+                    .truncationMode(state.phase == .listening ? .head : .middle)
                     .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(state.phase == .listening && state.status == "Listening" ? .secondary : .primary)
                 if let hint = state.hint {
@@ -26,7 +28,7 @@ struct Overlay: View {
                         ForEach(state.rows) { row in
                             HStack(spacing: 6) {
                                 Circle().fill(Color.dive).frame(width: 5, height: 5).accessibilityHidden(true)
-                                Text(row.text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                                Text(row.text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                             }
                         }
                     }.padding(.top, 2)

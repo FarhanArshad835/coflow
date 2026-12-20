@@ -31,6 +31,10 @@ public struct HUDState: Equatable, Sendable {
     /// The main line. The bare "Listening" becomes an ellipsis until words arrive.
     public var title: String { phase == .listening && status == "Listening" ? "Listening…" : status }
 
+    /// The main line as the overlay draws it. Replies and work lines are fitted to 15 words; a question and
+    /// the owner's own words while listening are never shortened.
+    public var shown: String { phase == .message || phase == .working ? fits(title, words: 15) : title }
+
     /// The small line under the main one. Nil when the main line says it all.
     public var hint: String? {
         switch phase {
