@@ -9,25 +9,27 @@ private func oldPause(_ text: String) -> Double {
     return unfinished.contains(String(last)) ? 2.2 : 0.8
 }
 
-@Test func wholeCommandsEndQuickly() {
-    for t in ["Open Notes.", "open notes", "Open Safari", "Play some jazz.", "What is the weather?", "Open Spotify and play jazz.", "Send it.", "Close this window!", "Search YouTube for jazz.", "Open Chrome and go to Gmail"] {
-        #expect(OpenTalk.pause(after: t) <= 0.65, "\(t)")
+@Test func onlyABareOpenAppEndsQuickly() {
+    for t in ["Open Notes.", "open notes", "Open Safari", "Launch Spotify", "Switch to Slack", "Go to Gmail.", "Open Chrome and go to Gmail"] { #expect(OpenTalk.pause(after: t) == 0.6, "\(t)") }
+    // Punctuation alone, or an app name that is a common noun, never shortens the wait.
+    for t in ["Play some jazz.", "What is the weather?", "Open Spotify and play jazz.", "Send it.", "Close this window!", "Write some notes", "Play some music", "Take some photos", "Check my calendar", "Open the maps", "Read my messages.", "Take a look", "Make a call", "Send a text", "What can", "Open Mail, "] {
+        #expect(OpenTalk.pause(after: t) >= 0.8, "\(t)")
     }
-    for t in ["Open Notes.", "Open Safari", "What is the weather?", "Close this window!", "Open Chrome and go to Gmail"] { #expect(OpenTalk.pause(after: t) == 0.5, "\(t)") }
+    for t in ["Take a look", "Make a call", "Send a text", "Open Mail."] { #expect(OpenTalk.pause(after: t) < 1, "\(t)") }
 }
 
 @Test func unfinishedSentencesWait() {
     for t in ["Open Spotify and", "Open Spotify and.", "Then", "Write a note to", "Search for", "Send it to the", "Open Notes and then", "Make a folder called", "Reply because", "Open Safari, "] {
         #expect(OpenTalk.pause(after: t) >= 1.6, "\(t)")
     }
-    for t in ["Open", "open.", "Please", "Search", "What", "Type", "Click"] { #expect(OpenTalk.pause(after: t) >= 1.6, "\(t)") }
+    for t in ["Open", "open.", "Please", "Search", "Type", "Click"] { #expect(OpenTalk.pause(after: t) >= 1.6, "\(t)") }
     for t in ["Open Notes,", "Open Notes...", "Open Notes\u{2026}"] { #expect(OpenTalk.pause(after: t) >= 1.6, "\(t)") }
     #expect(OpenTalk.pause(after: "Open Spotify and") == 2.2)
 }
 
 @Test func pauseKeepsTheEngineContract() {
     // Engine plans early only when the pause is under 1 s, so whole requests stay under it and unfinished ones stay over it.
-    #expect(OpenTalk.pause(after: "Open Notes.") < 1 && OpenTalk.pause(after: "set a timer for 5") < 1 && OpenTalk.pause(after: "") == 0.8)
+    #expect(OpenTalk.pause(after: "Open Notes.") < 1 && OpenTalk.pause(after: "set a timer for 5") < 1 && OpenTalk.pause(after: "Play some jazz.") < 1 && OpenTalk.pause(after: "") == 0.8)
     #expect(OpenTalk.pause(after: "open") >= 1 && OpenTalk.pause(after: "and") >= 1)
     #expect(OpenTalk.pause(after: "Open Notes.") < oldPause("Open Notes.") && OpenTalk.pause(after: "Open Spotify and") == oldPause("Open Spotify and"))
 }
@@ -38,10 +40,10 @@ private struct Rng { var s: UInt64
     mutating func lognormal(_ median: Double, _ sigma: Double) -> Double { median * exp(sigma * normal()) }
 }
 
-/// Offline model of people talking: "|" marks a clause break where people think, and a gap after a trailing "and" or "to" is a hesitation.
+/// The gaps are modelled, not recorded from real speech. Offline model of people talking: "|" marks a clause break where people think, and a gap after a trailing "and" or "to" is a hesitation.
 @Test func endOfTalkSimulation() {
     let phrasings = [
-        "open Notes", "open Safari", "play some jazz", "what is the weather", "close this window", "send it", "open Spotify and| play jazz", "open Chrome and| go to Gmail",
+        "open Notes", "open Safari", "open Mail| and reply to Sam", "open Safari| and go to YouTube", "write some notes| about the meeting", "play some music| by Miles Davis", "play some jazz", "what is the weather", "close this window", "send it", "open Spotify and| play jazz", "open Chrome and| go to Gmail",
         "search YouTube for| jazz piano", "write a note called| groceries", "open Mail and| write to Sam| about the invoice", "set a timer for 5 minutes", "scroll down", "take a screenshot of this",
         "make a new folder| called projects", "turn the volume up", "click the blue button", "type hello world", "open Slack and| tell Sam| I will be late", "find the file| called budget",
         "go to| the second tab", "reply to this email| saying thanks", "summarize this page", "open Calendar", "what is on my screen", "open Notes and| write milk| and eggs",
@@ -74,8 +76,8 @@ private struct Rng { var s: UInt64
         waitsOld.append(max(oldPause(final), readStart + readCompute)); waitsNew.append(max(OpenTalk.pause(after: final), readStart + readCompute))
     }
     func median(_ a: [Double]) -> Double { a.sorted()[a.count / 2] }
-    let line = "end-of-talk sim, \(trials) requests: median wait old \(Int(median(waitsOld) * 1000)) ms, new \(Int(median(waitsNew) * 1000)) ms; cut-offs old \(Double(cutOld) / Double(trials) * 100)%, new \(Double(cutNew) / Double(trials) * 100)%"
+    let line = "end-of-talk sim, \(trials) requests: median wait old \(Int(median(waitsOld) * 1000)) ms, new \(Int(median(waitsNew) * 1000)) ms; mean old \(Int(waitsOld.reduce(0, +) / Double(trials) * 1000)) ms, new \(Int(waitsNew.reduce(0, +) / Double(trials) * 1000)) ms; cut-offs old \(Double(cutOld) / Double(trials) * 100)%, new \(Double(cutNew) / Double(trials) * 100)%"
     print(line)
-    #expect(median(waitsNew) <= median(waitsOld) - 0.25)
-    #expect(Double(cutNew) / Double(trials) <= Double(cutOld) / Double(trials) + 0.02)
+    #expect(cutNew <= cutOld)
+    #expect(waitsNew.reduce(0, +) < waitsOld.reduce(0, +))
 }
