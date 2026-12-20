@@ -159,12 +159,13 @@ extension HUDState {
         return item
     }
 
-    /// The menu bar mark: a microphone while hands-free listens, sound bars while you hold the key, dots while it works.
+    /// The menu bar mark, the app icon's bars and dot: bars light up while you hold the key, the dot opens to a ring
+    /// in hands-free, and three dots show while it works.
     private func refreshIcon() {
-        let (symbol, label) = engine.listening ? ("waveform", "OsmoDive, listening") : engine.running ? ("ellipsis.circle", "OsmoDive, working")
-            : engine.handsFree ? ("mic.fill", "OsmoDive, hands-free") : ("cursorarrow.rays", "OsmoDive")
+        let (lit, dot, label): (Bool, Mark.Dot, String) = engine.listening ? (true, .solid, "OsmoDive, listening") : engine.running ? (false, .three, "OsmoDive, working")
+            : engine.handsFree ? (true, .ring, "OsmoDive, hands-free") : (false, .solid, "OsmoDive")
         guard item.button?.image?.accessibilityDescription != label else { return }
-        item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.button?.image = Mark.menuBar(bars: lit, dot: dot, label: label)
     }
 
     private var asked: String?

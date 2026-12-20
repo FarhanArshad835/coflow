@@ -21,7 +21,22 @@ import SwiftUI
             AnyView(Overlay(state: s, meter: meter ?? silent).padding(.horizontal, 40).padding(.vertical, 32).frame(minWidth: 560).background(backdrop))
         }
         let working = HUDState(status: "Opening Notes", running: true)
+        func ai(_ choice: ModelChoice, _ c: Connections, height: CGFloat, _ fill: (PickerForm) -> Void) -> AnyView {
+            let m = model { $0.ai = choice }, f = PickerForm(draft: choice, connections: c)
+            fill(f)
+            return AnyView(HomeWindow(engine: m, page: .ai, permissions: ready, connections: c, form: f).frame(width: 780, height: height))
+        }
+        let codex = ModelList(main: ["gpt-6-luna", "gpt-5.6-luna"], other: ["gpt-reserve", "gpt-5.6-terra"])
+        let chatReady = Connections(claude: .ready, chatgpt: .ready, local: nil)
+        let router = ModelChoice(.api, address: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-5.5")
         return [
+            ("icon-marks", AnyView(Marks())),
+            ("window-ai-chatgpt-other-models", ai(ModelChoice(.chatgpt, model: "gpt-5.6-terra"), chatReady, height: 820) { $0.found = codex }),
+            ("window-ai-chatgpt-recommended", ai(ModelChoice(.chatgpt, model: "gpt-6-luna"), chatReady, height: 820) { $0.found = codex }),
+            ("window-ai-copied-prompt", ai(ModelChoice(.claude), found, height: 660) { $0.copied = true }),
+            ("window-ai-key-test-ok", ai(router, found, height: 900) { $0.key = "sk-or-v1-0000000000000000000000"; $0.check = KeyCheck(ok: true, line: "The key works and the model is there.") }),
+            ("window-ai-key-test-failed", ai(router, found, height: 900) { $0.key = "sk-or-v1-0000000000000000000000"; $0.check = KeyCheck(ok: false, line: "The server did not accept this key.") }),
+            ("window-ai-key-testing", ai(ModelChoice(.api, address: "https://api.openai.com/v1", model: "gpt-6-luna"), found, height: 900) { $0.key = "sk-proj-000000000000000000000"; $0.checking = true }),
             ("window-home-ready", window(model(), .home)),
             ("window-home-first-run", window(model { $0.speechInstalled = false; $0.speechReady = false }, .home, fresh, height: 720)),
             ("window-home-speech-installing", window(model { $0.speechInstalled = false; $0.speechSetup.preview(.running("Step 2 of 3: downloading the speech model")) }, .home)),
@@ -50,6 +65,42 @@ import SwiftUI
             ("overlay-8-hands-free", hud(HUDState(status: "Hands-free: listening", handsFree: true))),
             ("overlay-9-hands-free-paused", hud(HUDState(status: "Hands-free paused: Zoom is using the microphone", handsFree: true))),
         ]
+    }
+
+    /// The app icon at three sizes, and the menu bar glyph in each state, on a strip like the menu bar.
+    struct Marks: View {
+        var body: some View {
+            VStack(alignment: .leading, spacing: Space.xl) {
+                HStack(alignment: .bottom, spacing: Space.xl) {
+                    ForEach([30, 52, 128] as [CGFloat], id: \.self) { size in
+                        VStack(spacing: Space.s) { AppMark(size: size); Text("\(Int(size)) pt").font(.rowDetail).foregroundStyle(.secondary) }
+                    }
+                    VStack(spacing: Space.s) {
+                        ZStack { Circle().fill(Color.dive.opacity(0.16)); MarkGlyph(tint: .dive).frame(width: 16, height: 16) }.frame(width: 30, height: 30)
+                        Text("Pill").font(.rowDetail).foregroundStyle(.secondary)
+                    }
+                }
+                HStack(spacing: Space.xl) {
+                    ForEach(Array(states.enumerated()), id: \.offset) { _, s in
+                        VStack(spacing: Space.s) {
+                            Image(nsImage: Mark.menuBar(bars: s.lit, dot: s.dot, label: s.name)).renderingMode(.template).foregroundStyle(.primary)
+                                .frame(width: 18, height: 22)
+                            Text(s.name).font(.rowDetail).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, Space.l).padding(.vertical, Space.s)
+                .background(.bar, in: RoundedRectangle(cornerRadius: 8))
+                HStack(spacing: Space.xl) {
+                    ForEach(Array(states.enumerated()), id: \.offset) { _, s in
+                        Image(nsImage: Mark.menuBar(bars: s.lit, dot: s.dot, label: s.name)).resizable().renderingMode(.template).foregroundStyle(.primary)
+                            .frame(width: 72, height: 72)
+                    }
+                }
+            }
+            .padding(Space.xl).background(Color(nsColor: .windowBackgroundColor))
+        }
+        private let states: [(name: String, lit: Bool, dot: Mark.Dot)] = [("Idle", false, .solid), ("Holding key", true, .solid), ("Hands-free", true, .ring), ("Working", false, .three)]
     }
 
     /// A busy desktop behind the overlay, so glass shows.

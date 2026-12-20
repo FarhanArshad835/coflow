@@ -44,12 +44,13 @@ struct HomeWindow<M: DiveModel>: View {
     private let frozen: Bool
     @StateObject private var form: PickerForm
 
-    init(engine: M, page: Page = .home, permissions: Permissions? = nil, connections: Connections? = nil) {
+    /// `form` is only given by --render-ui pictures, to show a filled-in AI Model page.
+    init(engine: M, page: Page = .home, permissions: Permissions? = nil, connections: Connections? = nil, form: PickerForm? = nil) {
         self.engine = engine
         _page = State(initialValue: page)
         _permissions = State(initialValue: permissions ?? .now())
         frozen = permissions != nil
-        _form = StateObject(wrappedValue: PickerForm(draft: connections == nil ? .saved : engine.ai, connections: connections))
+        _form = StateObject(wrappedValue: form ?? PickerForm(draft: connections == nil ? .saved : engine.ai, connections: connections))
     }
 
     /// Steps left before OsmoDive can work.
@@ -144,20 +145,6 @@ private struct Sidebar: View {
         .frame(width: 208)
         .frame(maxHeight: .infinity)
         .background(.thinMaterial)
-    }
-}
-
-/// The OsmoDive mark: the app's symbol on a blue tile.
-struct AppMark: View {
-    var size: CGFloat = 52
-    var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-            .fill(LinearGradient(colors: [Color(red: 0.25, green: 0.6, blue: 1), Color(red: 0.02, green: 0.3, blue: 0.86)], startPoint: .top, endPoint: .bottom))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
-            .frame(width: size, height: size)
-            .overlay(Image(systemName: "cursorarrow.rays").font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white))
-            .shadow(color: Color(red: 0.02, green: 0.3, blue: 0.86).opacity(0.3), radius: size * 0.12, y: size * 0.05)
-            .accessibilityHidden(true)
     }
 }
 

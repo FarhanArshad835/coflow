@@ -287,3 +287,81 @@ private func fakeTool(_ printed: String) throws -> String {
     print("LIVE connections:", c.claude, c.chatgpt, c.local.map(\.address) ?? "no local server", "best:", c.best?.kind.rawValue ?? "none")
     #expect(c.best != nil)
 }
+
+// MARK: - Model list, setup prompt and key help
+
+private func fakeConfig(_ host: String, _ status: Int, _ body: String) -> URLSessionConfiguration {
+    FakeServer.lock.lock(); FakeServer.replies[host] = (status, [:], body); FakeServer.lock.unlock()
+    let c = URLSessionConfiguration.ephemeral
+    c.protocolClasses = [FakeServer.self]
+    return c
+}
+
+@Test func codexListPutsHiddenModelsUnderOther() {
+    let rows: [[String: Any]] = [
+        ["model": "gpt-reserve", "hidden": true], ["model": "gpt-6-luna", "hidden": false, "isDefault": true],
+        ["model": "gpt-5.6-terra", "hidden": true], ["model": "gpt-5.6-luna", "hidden": false], ["model": "codex-auto-review", "hidden": true],
+        ["id": "gpt-6-luna", "hidden": true],
+    ]
+    let list = ModelList.codex(rows)
+    #expect(list.main == ["gpt-6-luna", "gpt-5.6-luna"])
+    #expect(list.other == ["gpt-reserve", "gpt-5.6-terra"])
+    #expect(list.note(for: "gpt-5.6-terra")?.contains("slower") == true)
+    #expect(list.note(for: "gpt-6-luna") == nil)
+    #expect(list.note(for: "") == nil)
+}
+
+@Test func setupPromptNamesTheRealFieldsAndKeepsTheKeyOutOfChat() {
+    let t = SetupPrompt.text
+    for name in ["\"AI Model\"", "\"Provider\"", "\"API key\"", "\"Local model\"", "\"Address\"", "\"Model\"", "\"Hard requests\"",
+                 "\"Presets\"", "\"Models\"", "\"Use This AI\"", "\"Show OsmoDive\"", "\"Get a Key\"", "\"Paste\"", "\"Test\""] {
+        #expect(t.contains(name), "\(name)")
+    }
+    #expect(t.contains("never ask me to paste my API key into this chat"))
+    #expect(!t.contains("\u{2014}"))
+    for preset in ModelChoice.presets { #expect(t.contains(preset.address), "\(preset.name)") }
+}
+
+@Test func pastedTextMustLookLikeAKeyForThatServer() {
+    let openai = URL(string: "https://api.openai.com/v1"), router = URL(string: "https://openrouter.ai/api/v1")
+    let gemini = URL(string: "https://generativelanguage.googleapis.com/v1beta/openai"), other = URL(string: "https://llm.example.com/v1")
+    #expect(KeyHelp.key(in: "  sk-proj-abcdefghijklmnopqrstuvwxyz\n", for: openai) == "sk-proj-abcdefghijklmnopqrstuvwxyz")
+    #expect(KeyHelp.key(in: "sk-or-v1-abcdefghijklmnopqrstuvwxyz", for: openai) == nil)
+    #expect(KeyHelp.key(in: "sk-or-v1-abcdefghijklmnopqrstuvwxyz", for: router) != nil)
+    #expect(KeyHelp.key(in: "sk-proj-abcdefghijklmnopqrstuvwxyz", for: router) == nil)
+    #expect(KeyHelp.key(in: "AIzaSyAbcdefghijklmnopqrstuvwxyz012345", for: gemini) != nil)
+    #expect(KeyHelp.key(in: "hello there this is a sentence", for: other) == nil)
+    #expect(KeyHelp.key(in: "short", for: other) == nil)
+    #expect(KeyHelp.key(in: "any-server-token-1234567890", for: other) != nil)
+    #expect(KeyHelp.provider(for: router)?.page.host == "openrouter.ai")
+    #expect(KeyHelp.provider(for: URL(string: "https://api.anthropic.com/v1"))?.page.absoluteString == "https://platform.claude.com/settings/keys")
+    #expect(KeyHelp.provider(for: other) == nil)
+}
+
+@Test func scrubTakesOutTheKeyAndItsPieces() {
+    let key = "sk-or-v1-SECRETSECRET1234"
+    let s = KeyHelp.scrub("bad key \(key) and ...SECRET1234 end", key: key)
+    #expect(!s.contains(key)); #expect(!s.contains("SECRET1234")); #expect(s.contains("[key]"))
+}
+
+@Test func keyCheckIsFreeAndPlain() async {
+    let list = #"{"data":[{"id":"gpt-6-luna"},{"id":"other"}]}"#
+    var r = await ServerSession.check(URL(string: "https://ok.test/v1")!, key: "k-123456789", model: "gpt-6-luna", configuration: fakeConfig("ok.test", 200, list))
+    #expect(r.ok); #expect(r.line.contains("model is there"))
+    #expect(FakeServer.request("ok.test")?.url?.path == "/v1/models")
+    #expect(FakeServer.request("ok.test")?.httpMethod ?? "GET" == "GET")
+    #expect(FakeServer.request("ok.test")?.value(forHTTPHeaderField: "Authorization") == "Bearer k-123456789")
+    r = await ServerSession.check(URL(string: "https://nomodel.test/v1")!, key: "k-123456789", model: "missing", configuration: fakeConfig("nomodel.test", 200, list))
+    #expect(!r.ok); #expect(r.line.contains("no model missing"))
+    r = await ServerSession.check(URL(string: "https://denied.test/v1")!, key: "k-SECRET-99", model: "", configuration: fakeConfig("denied.test", 401, "bad key k-SECRET-99"))
+    #expect(!r.ok); #expect(r.line == "The server did not accept this key.")
+    r = await ServerSession.check(URL(string: "https://empty.test/v1")!, key: "  ", model: "", configuration: fakeConfig("empty.test", 200, list))
+    #expect(!r.ok); #expect(FakeServer.request("empty.test") == nil)
+}
+
+/// Lists the real plan's models through Codex, which uses none of the plan: DIVE_LIVE_CODEX_LIST=1 swift test --filter liveCodexModelList
+@Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE_CODEX_LIST"] != nil)) func liveCodexModelList() async throws {
+    let list = try await CodexSession.allModels()
+    print("LIVE Codex models: main \(list.main) other \(list.other)")
+    #expect(!list.main.isEmpty)
+}
