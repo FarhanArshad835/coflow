@@ -915,26 +915,46 @@ private final class NoBrain: Brain {
         return last
     }
 
-    /// A control named ahead of a screen change, on the screen as it is now. On a screen that changed it must show in two reads
-    /// in a row at the same place, so a window that is still opening is not clicked half way. A screen that stopped changing without it ends the search.
-    private func byName(_ name: String, typing: Bool, in shot: Shot, moved: Bool) async throws -> (Shot, Int)? {
+    /// A control named ahead of a screen change, on the screen as it is now. It must show in two reads in a row at the same place,
+    /// so a window that is still opening is not clicked half way. A screen that stopped changing without it ends the search.
+    /// `expect` says which other app the last step meant to bring to the front. Any other app in front means a new look.
+    private func byName(_ name: String, typing: Bool, in shot: Shot, moved: Bool, expect: (String) -> Bool) async throws -> (Shot, Int)? {
         if !moved { return Step.find(name, in: shot.targets, typing: typing).map { (shot, $0) } }
+        // The old screen had a control of that name too, so until the screen changes, a match may be the old one.
+        let old = Step.find(name, in: shot.targets, typing: typing) != nil
         let began = ContinuousClock.now
         var last: Target?, before = shot.targets, first = true
         while began.duration(to: .now) < .milliseconds(900) {
-            try await sleepMS(first ? 100 : 60)
+            try await sleepMS(first ? 100 : 60); first = false
             let now = try await look()
+            if !Step.sameApp(was: shot.pid, now: now.pid, expected: expect(now.bundle)) { return nil }
             if let i = Step.find(name, in: now.targets, typing: typing) {
-                // A keypad or a list that did not change needs no second read.
-                if last == now.targets[i] || (first && now.pid == shot.pid && now.targets == shot.targets) { return (now, i) }
-                last = now.targets[i]
+                let t = now.targets[i], changed = now.pid != shot.pid || now.targets != shot.targets
+                // A keypad never changes. Its keys count after 250 ms, but never typing, and never a click that sends, pays or deletes.
+                let fresh = Step.fresh(old: old, changed: changed, typing: typing, waited: began.duration(to: .now) >= .milliseconds(250),
+                                       harmless: Safety.check(.click(i + 1), target: t, focus: nil, bundle: now.bundle) == .allow)
+                if last == t, fresh { return (now, i) }
+                last = t
             } else {
                 if before == now.targets, began.duration(to: .now) > .milliseconds(450) { return nil }
                 last = nil
             }
-            before = now.targets; first = false
+            before = now.targets
         }
         return nil
+    }
+
+    /// The app a step that opens something is meant to bring to the front.
+    private func expected(_ step: Step) -> (String) -> Bool {
+        switch step {
+        case .open: let b = opened?.bundle; return { $0 == b }
+        case .web(let site, let query):
+            guard let url = Sites.url(site, query) else { return { _ in false } }
+            let own = apps.opener(url, in: nil).flatMap { Bundle(url: $0)?.bundleIdentifier }
+            let web = url.scheme == "https"
+            return { $0 == own || (web && (Screen.isBrowser($0) || $0 == "com.apple.Safari")) }
+        default: return { _ in false }
+        }
     }
 
     private func plan(_ request: String, _ first: Shot, did: [String] = [], guess: Guess? = nil, pointing: String = "") async throws {
@@ -972,7 +992,7 @@ private final class NoBrain: Brain {
             var reading = false, seeing: Bool?, listing = false, again = false, ended = false, started = false
             // What the AI saw this turn, and whether a step may have changed the screen since the last scan.
             let given = shot.targets
-            var moved = false, rescanned = false
+            var moved = false, rescanned = false, expect: (String) -> Bool = { _ in false }
             do { for try await line in lines {
                 try Task.checkCancellation()
                 // The stream must still drain after the plan ends, whatever else it says.
@@ -993,11 +1013,11 @@ private final class NoBrain: Brain {
                 // A control the plan expects after the screen changes is found by its name. If it is not there, the AI looks again.
                 if let name = Step.later(line) {
                     let typing: Bool = if case .type = step { true } else { false }
-                    guard let (now, i) = try await byName(name, typing: typing, in: shot, moved: moved) else {
+                    guard let (now, i) = try await byName(name, typing: typing, in: shot, moved: moved, expect: expect) else {
                         history.append("failed: nothing named \(Prompt.quote(name, 40)) is on screen now, so look again"); again = true
                         continue
                     }
-                    shot = now; rescanned = true; moved = false
+                    shot = now; rescanned = true; moved = false; expect = { _ in false }
                     step = if case .type(_, let text) = step { .type(i + 1, text) } else { .click(i + 1) }
                 } else if rescanned {
                     // Numbers from this turn's list hold only where the new screen still has the same control.
@@ -1006,6 +1026,15 @@ private final class NoBrain: Brain {
                         again = true
                         continue
                     }
+                }
+                // Planned without seeing the filled message: send only when the owner asked to send.
+                if rescanned, !Safety.askedToSend(request), !Safety.askedToSend(job.earlier) {
+                    let sends: Bool = switch step {
+                    case .click(let n): shot.targets.indices.contains(n - 1) && Safety.sends(shot.targets[n - 1])
+                    case .key(["return"]): await screen.focus(shot.pid).map(Safety.body) ?? false
+                    default: false
+                    }
+                    if sends { history.append("stopped before sending: the owner did not ask to send, so it stays a draft"); ended = true; continue }
                 }
                 if case .click(let n) = step, shot.targets.indices.contains(n - 1), !Step.names(line, shot.targets[n - 1]) {
                     mark.mismatched += 1
@@ -1036,6 +1065,7 @@ private final class NoBrain: Brain {
                     do {
                         moved = true
                         if let did = try await perform(step, in: free ? nil : shot) { history.append(did) } else { again = true }
+                        if free { expect = expected(step) }
                         if testing, again { seenKeys.append("#\(job.id) round \(mark.rounds): moved before \(line.prefix(30))") }
                         if mark.rounds > 3 { show("Step \(mark.steps): \(request.prefix(60))") }
                     } catch let miss as Miss {
@@ -1098,8 +1128,8 @@ private final class NoBrain: Brain {
 
     // MARK: acting
 
-    private func gate(_ step: Step, _ target: Target?, _ focus: Target?, _ bundle: String) async throws {
-        let verdict = Safety.check(step, target: target, focus: focus, bundle: bundle), app = job.home?.name ?? "this app"
+    private func gate(_ step: Step, _ target: Target?, _ focus: Target?, _ bundle: String, detail: String? = nil) async throws {
+        let verdict = Safety.detailed(Safety.check(step, target: target, focus: focus, bundle: bundle), detail), app = job.home?.name ?? "this app"
         if !asks, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: job.earlier + " " + request) {
             throw DiveError("I did not type or click in \(app), because you did not name it. Say its name if you want that.")
         }
@@ -1264,7 +1294,10 @@ private final class NoBrain: Brain {
             try await Input.type(text, to: jobs.count > 1 ? front.pid : nil) { try Task.checkCancellation(); try self.same(front) }
             return "typed \(text.count) characters"
         case .key(let keys):
-            try await gate(step, nil, await screen.focus(front.pid), front.bundle)
+            let focus = await screen.focus(front.pid)
+            // Return in a message field sends it, so the question shows what goes where.
+            let sending = keys == ["return"] && focus.map(Safety.body) == true
+            try await gate(step, nil, focus, front.bundle, detail: sending ? Safety.sendDetail(await screen.fields(front.pid)) : nil)
             try same(front)
             try Input.key(keys); mark.acted(since: job.released)
             return "pressed \(keys.joined(separator: "+"))"
@@ -1341,7 +1374,7 @@ private final class NoBrain: Brain {
     }
 
     private func click(_ it: Item, _ step: Step, _ front: Front) async throws -> Bool {
-        try await gate(step, it.target, nil, front.bundle)
+        try await gate(step, it.target, nil, front.bundle, detail: Safety.sends(it.target) ? Safety.sendDetail(await screen.fields(front.pid)) : nil)
         guard let now = await screen.current(it.element), now.role == it.target.role, now.label == it.target.label else { return false }
         try Task.checkCancellation(); try same(front)
         let point = CGPoint(x: now.rect.midX, y: now.rect.midY)

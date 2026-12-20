@@ -49,7 +49,9 @@ public enum Step: Equatable, Sendable {
         case "type":
             if rest.hasPrefix("\""), let text = unquote(rest) { return .type(nil, text) }
             let bits = rest.split(separator: " ", maxSplits: 1).map(String.init)
-            if bits.count == 2, bits[0] == "0" { return pair(bits[1]).map { .type(0, $0.1) } }
+            // type N "field name" "text": the name form also comes with a number from the list.
+            if bits.count == 2, let n = Int(bits[0]), let both = pair(bits[1]) { return .type(n, both.1) }
+            if bits.count == 2, bits[0] == "0" { return nil }
             guard bits.count == 2, let n = Int(bits[0]), let text = unquote(bits[1]) else { return nil }
             return .type(n, text)
         case "key": return Keys.parse(rest).map(Step.key)
@@ -131,6 +133,16 @@ public enum Step: Equatable, Sendable {
         return loose.count == 1 ? loose[0] : nil
     }
 
+    /// Whether a name match on a re-scan is the new control, not one the old screen had.
+    /// `old`: the screen before the step had one of that name. `changed`: the screen or the front app is different now.
+    /// A screen that never changes, such as a keypad, counts after 250 ms, but only for a harmless click: never typing, and never sending, paying or deleting.
+    public static func fresh(old: Bool, changed: Bool, typing: Bool, waited: Bool, harmless: Bool) -> Bool {
+        !old || changed || (!typing && waited && harmless)
+    }
+
+    /// A re-scan may land in another app only when the last step meant to open it.
+    public static func sameApp(was: Int32, now: Int32, expected: Bool) -> Bool { was == now || expected }
+
     /// Two quoted strings, such as "To" "anna@example.com".
     static func pair(_ s: String) -> (String, String)? {
         var quoted: [String] = [], part = "", inside = false, escaped = false
@@ -188,7 +200,7 @@ public enum Prompt {
     - Start with the first step. Never explain or think in the output.
     - Use only numbers from the list, or 0 as below. After click N, copy the first words of that control's label in quotes. Give every step you can already see, in order, then end with done or look.
     - On a keypad or on-screen keyboard, click one key per character, left to right, repeating keys as needed.
-    - Use look when the next control is not listed yet because an earlier step will change the screen. When you are sure of its name (Reply in Mail opens Message Body, Calculator has its keys), go on with 0 as its number instead: type 0 "Message Body" "text", click 0 "Send". It is found by that name after the change. If it is not there, you get a new turn. Plan the whole request this way, up to its last step, such as Send for a reply.
+    - Use look when the next control is not listed yet because an earlier step will change the screen. When you are sure of its name (Reply in Mail opens Message Body, Calculator has its keys), go on with 0 as its number instead: type 0 "Message Body" "text", click 0 "Send". It is found by that name after the change. If it is not there, you get a new turn. Plan the whole request this way. Add Send only when the owner's words ask to send or reply; "write an email to X saying Y" ends at the filled draft.
     - type puts the cursor in that field and adds text. It does not press return. Add key return only if the request needs it.
     - To open a website or search the web use web, never the address bar: web youtube "jazz", web example.com "", web google "weather". Use a full address only when the owner said it, else web google. web spotify "artist or song" searches inside the Spotify app. Then look if the request goes on.
     - Finish the whole request. Opening an app or a search page is only the first step when the owner also asked to play, write, click or find something: use look, then go on.
