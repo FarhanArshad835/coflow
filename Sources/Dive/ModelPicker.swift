@@ -30,65 +30,100 @@ extension ModelChoice {
     }
 }
 
-struct ModelPicker: View {
-    @ObservedObject var engine: Engine
-    @State private var draft = ModelChoice.saved
-    @State private var key = ""
-    @State private var found: [String] = []
-    @State private var message = ""
-    @State private var conn: Connections?
+/// What the owner is filling in on the AI Model page, kept while other pages show.
+@MainActor final class PickerForm: ObservableObject {
+    @Published var draft: ModelChoice
+    @Published var key = ""
+    @Published var found: [String] = []
+    @Published var message = ""
+    @Published var conn: Connections?
+    let live: Bool
+    init(draft: ModelChoice, connections: Connections? = nil) { self.draft = draft; conn = connections; live = connections == nil }
+}
+
+struct ModelPicker<M: DiveModel>: View {
+    @ObservedObject var engine: M
+    /// Owned by the window, so an unsaved address, model or key survives a switch to another page.
+    @ObservedObject var form: PickerForm
+    private var draft: ModelChoice { get { form.draft } nonmutating set { form.draft = newValue } }
+    private var key: String { get { form.key } nonmutating set { form.key = newValue } }
+    private var found: [String] { get { form.found } nonmutating set { form.found = newValue } }
+    private var message: String { get { form.message } nonmutating set { form.message = newValue } }
+    private var conn: Connections? { get { form.conn } nonmutating set { form.conn = newValue } }
+    /// False in --render-ui pictures: show the given connections and check nothing.
+    private var live: Bool { form.live }
 
     private var serves: Bool { draft.kind == .local || draft.kind == .api }
     private var presets: [(name: String, kind: ModelChoice.Kind, address: String)] { ModelChoice.presets.filter { $0.kind == draft.kind } }
 
+    private struct Provider { let kind: ModelChoice.Kind, title: String, detail: String, symbol: String, tint: Color, beta: Bool }
+    private let providers = [
+        Provider(kind: .claude, title: "Claude plan", detail: "Uses your Claude Code login", symbol: "sparkle", tint: Color(red: 0.85, green: 0.47, blue: 0.34), beta: false),
+        Provider(kind: .chatgpt, title: "ChatGPT plan", detail: "Uses your Codex login", symbol: "bubble.left.fill", tint: Color(red: 0.06, green: 0.64, blue: 0.5), beta: true),
+        Provider(kind: .local, title: "Local model", detail: "Ollama or LM Studio on this Mac", symbol: "desktopcomputer", tint: .gray, beta: true),
+        Provider(kind: .api, title: "API key", detail: "OpenAI, OpenRouter, Gemini or another server", symbol: "key.fill", tint: .purple, beta: true),
+    ]
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker(selection: $draft.kind) {
-                Text(name("Claude plan", .claude)).tag(ModelChoice.Kind.claude)
-                Text(name("ChatGPT plan (beta)", .chatgpt)).tag(ModelChoice.Kind.chatgpt)
-                Text(name("Local model (beta)", .local)).tag(ModelChoice.Kind.local)
-                Text("API key (beta)").tag(ModelChoice.Kind.api)
-            } label: { Text("AI model").font(.headline) }
+        VStack(alignment: .leading, spacing: Space.xl) {
+            SettingsSection("Provider") {
+                ForEach(Array(providers.enumerated()), id: \.element.kind) { n, p in
+                    if n > 0 { RowDivider() }
+                    providerRow(p)
+                }
+            }
             if let note = setupNote {
-                HStack {
-                    Text(note).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                    if let script = Connections.setupScript(draft.kind) { Button("Set up") { setUp(script) } }
+                Notice(text: note, button: Connections.setupScript(draft.kind) == nil ? nil : "Set Up") {
+                    if let script = Connections.setupScript(draft.kind) { setUp(script) }
                 }
             }
             if draft.kind == .chatgpt {
-                HStack {
-                    TextField("Model (empty: Codex default)", text: $draft.model)
-                    models
+                SettingsSection("Model") {
+                    field("Model") { TextField("Model", text: $form.draft.model, prompt: Text("Codex default")); models }
+                    RowDivider()
+                    field("Hard requests") { TextField("Stronger model", text: $form.draft.strong, prompt: Text("Optional stronger model")) }
                 }
-                TextField("Stronger model for hard requests (optional)", text: $draft.strong)
             }
             if serves {
-                HStack {
-                    TextField("Server address", text: $draft.address)
-                    Menu("Servers") { ForEach(presets, id: \.name) { p in Button(p.name) { draft.address = p.address } } }.fixedSize()
+                SettingsSection("Server", footer: draft.kind == .api ? "The key is kept in your login keychain, saved for this server only." : nil) {
+                    field("Address") {
+                        TextField("Server address", text: $form.draft.address, prompt: Text("https://…"))
+                        Menu { ForEach(presets, id: \.name) { p in Button(p.name) { draft.address = p.address } } } label: { Text("Presets") }
+                            .fixedSize().accessibilityLabel("Server presets")
+                    }
+                    RowDivider()
+                    field("Model") { TextField("Model", text: $form.draft.model, prompt: Text("Model name")); models }
+                    RowDivider()
+                    field("Hard requests") { TextField("Stronger model", text: $form.draft.strong, prompt: Text("Optional stronger model")) }
+                    if draft.kind == .api {
+                        RowDivider()
+                        field("API key") { SecureField("API key", text: $form.key, prompt: Text("Empty keeps the saved key")) }
+                    }
                 }
-                HStack {
-                    TextField("Model", text: $draft.model)
-                    models
-                }
-                TextField("Stronger model for hard requests (optional)", text: $draft.strong)
-                if draft.kind == .api { SecureField("API key (empty: keep the saved one)", text: $key) }
             }
-            if draft != engine.ai || !key.isEmpty { Button("Use this AI") { use() }.buttonStyle(.borderedProminent) }
-            if !message.isEmpty { Text(message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: Space.m) {
+                if !message.isEmpty {
+                    Text(message).font(.rowDetail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if draft != engine.ai || !key.isEmpty {
+                    Button("Use This AI") { use() }.buttonStyle(.borderedProminent).tint(.dive).controlSize(.large)
+                } else {
+                    Label("In use", systemImage: "checkmark.circle.fill").font(.rowTitle).foregroundStyle(.green)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textFieldStyle(.roundedBorder)
         // A key typed for one server must not go to another.
         .onChange(of: draft.address) { _ in key = ""; found = [] }
-        // First run can switch the AI by itself. Show what is in use.
-        .onChange(of: engine.ai) { now in draft = now }
         .onChange(of: draft.kind) { kind in
             message = ""; found = []; key = ""
             draft = kind == engine.ai.kind ? engine.ai : ModelChoice(kind, address: ModelChoice.presets.first { $0.kind == kind }?.address ?? "")
         }
         // Checks what is set up on this Mac. While the chosen AI is not ready, it checks again every 3 seconds for up to 10 minutes.
         .task(id: draft.kind) {
+            guard live else { return }
             var before = conn?.state(draft.kind)
             for _ in 0..<200 {
                 let c = await Connections.detect()
@@ -102,12 +137,46 @@ struct ModelPicker: View {
         }
     }
 
-    private func name(_ title: String, _ kind: ModelChoice.Kind) -> String {
-        switch conn?.state(kind) {
-        case .ready?: title + " · ready"
-        case .signedOut?: title + " · not signed in"
-        case .missing?: title + (kind == .local ? " · none running" : " · not set up")
-        case nil: title
+    private func providerRow(_ p: Provider) -> some View {
+        let chosen = draft.kind == p.kind
+        return Button { draft.kind = p.kind } label: {
+            SettingRow(p.title, symbol: p.symbol, tint: p.tint, detail: p.detail, badge: p.beta ? "Beta" : nil) {
+                HStack(spacing: Space.s) {
+                    if let s = conn?.state(p.kind) { StateLabel(state: s, local: p.kind == .local) }
+                    Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16)).foregroundStyle(chosen ? Color.dive : Color.secondary.opacity(0.5))
+                }
+            }
+            .contentShape(Rectangle())
+            .background(chosen ? Color.dive.opacity(0.07) : .clear)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// A labelled line inside a group, with the field and its menu.
+    private func field<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: Space.m) {
+            Text(label).font(.rowTitle).frame(width: 104, alignment: .leading)
+            content()
+        }
+        .padding(.horizontal, Space.m).padding(.vertical, 9)
+    }
+
+    /// Ready, not signed in, or not set up, as a small coloured line.
+    private struct StateLabel: View {
+        let state: Connections.State, local: Bool
+        var body: some View {
+            let (text, color): (String, Color) = switch state {
+            case .ready: ("Ready", .green)
+            case .signedOut: ("Not signed in", .orange)
+            case .missing: (local ? "None running" : "Not set up", .secondary)
+            }
+            HStack(spacing: 4) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -142,7 +211,7 @@ struct ModelPicker: View {
 
     /// The models the chosen plan or server offers. Pick one for normal requests, or set it as the stronger one.
     private var models: some View {
-        Menu("Models") {
+        Menu {
             if found.isEmpty { Button("Load list") { load() } }
             ForEach(found, id: \.self) { m in
                 Menu(m) {
@@ -150,7 +219,7 @@ struct ModelPicker: View {
                     Button("Use for hard requests") { draft.strong = m }
                 }
             }
-        }.fixedSize()
+        } label: { Text("Models") }.fixedSize().accessibilityLabel("Load or pick a model")
     }
 
     /// A typed key is saved for the typed server only.
