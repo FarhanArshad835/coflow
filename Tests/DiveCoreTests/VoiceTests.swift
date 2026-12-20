@@ -496,3 +496,28 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
         #expect(refused(g.decide(doCall(words), question: nil, running: 1, at: 0)), "\(words)")
     }
 }
+
+@Test func voiceNumbersWithAnySeparator() {
+    let owner = "text Sam on 415 555 0199"
+    #expect(VoiceGate.unsaid("415\u{2009}555\u{2009}0199", owner: owner) == nil)
+    #expect(VoiceGate.unsaid("４１５ ５５５ ０１９９", owner: owner) == nil)
+    #expect(VoiceGate.unsaid("4155/550/199", owner: owner) == nil)
+    #expect(VoiceGate.unsaid("415\u{2009}555\u{2009}0100", owner: owner) != nil)
+    #expect(VoiceGate.unsaid("call 9\u{00A0}900\u{202F}555_0000", owner: owner) != nil)
+    #expect(VoiceGate.unsaid("call 900,555,0000", owner: owner) != nil)
+    #expect(VoiceGate.unsaid("mail a@evil\u{FF0E}co", owner: owner) != nil)
+    #expect(VoiceGate.addresses(in: "4155/550/199").count == 1)
+}
+
+@Test func voiceVerbsAfterSmallWords() {
+    #expect(VoiceGate.verbs("the wire money to Bob").contains(VoiceGate.stem("wire")))
+    #expect(VoiceGate.verbs("and frobnicate it").contains(VoiceGate.stem("frobnicate")))
+    #expect(VoiceGate.verbs("open Notes, then the frobnicate list").contains(VoiceGate.stem("frobnicate")))
+    #expect(!VoiceGate.verbs("open the latest note").contains(VoiceGate.stem("latest")))
+    var g = VoiceGate()
+    g.heard("show the money page for Bob", final: true, at: 0)
+    #expect(refused(g.decide(doCall("the wire money to Bob"), question: nil, running: 0, at: 1)))
+    var h = VoiceGate()
+    h.heard("show my notes", final: true, at: 0)
+    #expect(refused(h.decide(doCall("and frobnicate my notes"), question: nil, running: 0, at: 1)))
+}

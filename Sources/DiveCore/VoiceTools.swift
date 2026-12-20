@@ -256,9 +256,11 @@ public struct VoiceGate: Sendable {
             let words = OpenTalk.key(part).split(separator: " ").map(String.init)
             var first = true
             for w in words {
-                if joins.contains(w) || ["osmodive", "osmo", "dive", "hey", "ok", "okay"].contains(w) { first = true; continue }
                 let st = stem(w)
-                if verbLexicon.contains(st) || first && !stopwords.contains(w) { out.insert(st) }
+                if verbLexicon.contains(st) { out.insert(st); first = false; continue }
+                // Small words and joins before the first real word keep looking for it: "the wire money" starts with "wire".
+                if joins.contains(w) || stopwords.contains(w) || ["osmodive", "osmo", "hey"].contains(w) { if joins.contains(w) { first = true }; continue }
+                if first { out.insert(st) }
                 first = false
             }
         }
@@ -290,7 +292,7 @@ public struct VoiceGate: Sendable {
 
     private static let emailPattern = #"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"#
     private static let webPattern = #"(?i)(?:https?://|www\.)[^\s"'<>]+|\b[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.(?:com|net|org|io|co|ai|app|dev|me|xyz|info|biz|us|uk|in|de|ru|cn|ly|gg|to|sh|tv|so|link|site|online|store|shop)\b(?:[/?#][^\s"'<>]*)?"#
-    private static let numberPattern = #"\+?\d[\d \t().\-]*\d"#
+    private static let numberPattern = #"\+?\d[\d\s().\-/_,]*\d"#
     private static let digitWords = ["zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9"]
 
     private static func matches(_ pattern: String, in text: String) -> [String] {
@@ -308,8 +310,16 @@ public struct VoiceGate: Sendable {
         return a
     }
 
+    /// Compatibility forms folded (fullwidth digits and letters become ASCII), and every kind of space becomes a plain one.
+    static func plain(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.precomposedStringWithCompatibilityMapping.unicodeScalars.map { u -> Unicode.Scalar in
+            u.properties.isWhitespace || u.properties.generalCategory == .spaceSeparator ? " " : u
+        }))
+    }
+
     /// Every email address, web address and phone number (seven digits or more) in the text, in order.
     public static func addresses(in text: String) -> [String] {
+        let text = plain(text)
         let emails = matches(emailPattern, in: text)
         // An address inside a web address is listed on its own too.
         let webs = matches(webPattern, in: text).filter { w in !emails.contains { $0.hasSuffix(w) || $0 == w } }
@@ -319,6 +329,7 @@ public struct VoiceGate: Sendable {
 
     /// The addresses and digit strings the owner said, rebuilt from speech: "sam at acme dot com" is sam@acme.com, "five five five" is 555.
     static func spoken(_ owner: String) -> (addresses: Set<String>, numbers: Set<String>) {
+        let owner = plain(owner)
         var t = " " + owner.lowercased() + " "
         for (word, sign) in [("dot", "."), ("slash", "/"), ("underscore", "_"), ("dash", "-"), ("hyphen", "-")] {
             t = t.replacingOccurrences(of: #"\s+"# + word + #"\s+"#, with: sign, options: .regularExpression)
@@ -339,7 +350,7 @@ public struct VoiceGate: Sendable {
         let said = spoken(owner)
         for item in addresses(in: typed) {
             let digits = item.filter(\.isNumber)
-            let isNumber = item.range(of: #"^\+?[\d \t().\-]+$"#, options: .regularExpression) != nil
+            let isNumber = item.range(of: #"^\+?[\d\s().\-/_,]+$"#, options: .regularExpression) != nil
             if isNumber ? !said.numbers.contains(digits) : !said.addresses.contains(address(item)) { return item }
         }
         return nil
