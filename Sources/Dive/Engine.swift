@@ -874,6 +874,8 @@ private final class NoBrain: Brain {
     }
 
     private func look(_ early: Task<Shot?, Never>? = nil) async throws -> Shot {
+        // Without Accessibility every list is empty, and the AI plans blind: it searches or gives up instead of clicking.
+        guard AXIsProcessTrusted() else { throw DiveError("I cannot read the screen. Turn on OsmoDive in System Settings, Privacy & Security, Accessibility") }
         // Dive's own window may still be closing.
         for _ in 0..<25 where await here() == nil { try await sleepMS(20) }
         if panel == nil, request.lowercased().contains("notification"), let nc = Self.center(), await screen.parts(nc.pid) > 0 { panel = nc; under = Front.current()?.pid }

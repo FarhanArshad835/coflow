@@ -6,6 +6,16 @@ public class WindowsTests
     private static Verdict Check(Step s, Target? t = null, Target? focus = null, string app = "x") => Safety.Check(s, t, focus, app);
 
     [Fact]
+    public void KeySignsMeanTheSign()
+    {
+        Assert.Equal(new[] { "shift", "=" }, Keys.Parse("+"));
+        Assert.Equal(new[] { "shift", "=" }, Keys.Parse(" plus "));
+        Assert.Equal(new[] { "shift", "8" }, Keys.Parse("*"));
+        Assert.Equal(new[] { "shift", "=" }, Keys.Parse("shift+equal"));
+        Assert.Equal(new[] { "ctrl", "=" }, Keys.Parse("cmd+plus"));
+    }
+
+    [Fact]
     public void KeysAcceptWindowsModifiersAndMapMacHabits()
     {
         Assert.Equal(new[] { "ctrl", "alt", "delete" }, Keys.Parse("ctrl+alt+delete"));

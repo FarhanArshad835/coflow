@@ -114,9 +114,12 @@ public enum Keys {
     ]
     public static let modifiers = ["cmd", "ctrl", "option", "shift"]
     private static let alias = ["command": "cmd", "control": "ctrl", "alt": "option", "enter": "return", "esc": "escape",
-                                "backspace": "delete", "spacebar": "space", "plus": "=", "minus": "-"]
+                                "backspace": "delete", "spacebar": "space", "plus": "=", "minus": "-", "equal": "=", "equals": "="]
+    /// A sign on its own means the sign, as on a calculator: "key +" is shift and =, never the = key.
+    private static let signs: [String: [String]] = ["+": ["shift", "="], "plus": ["shift", "="], "*": ["shift", "8"], "asterisk": ["shift", "8"]]
 
     public static func parse(_ raw: String) -> [String]? {
+        if let sign = signs[raw.lowercased().trimmingCharacters(in: .whitespaces)] { return sign }
         var text = raw.lowercased()
         for (a, b) in [("page up", "pageup"), ("page down", "pagedown"), ("+", " ")] {
             text = text.replacingOccurrences(of: a, with: b)
@@ -149,6 +152,9 @@ public enum Prompt {
     - Words come from speech recognition and can be misheard: "airports" may be AirPods.
     - The list shows only what is on screen now. If the thing is not listed, it may be further down: scroll down 25, then look, and repeat until you find it or the steps say the page did not move. Only that note means the end: a list that looks the same does not, so keep scrolling and use read. To answer from, sum up or compare a long page, use scroll down 25 then read, and repeat the same way; text you already read stays in the list. scroll down end goes to the end of the page. scroll down slowly is for an owner who wants to read while it moves; it runs until they say stop.
     - Work like a person at the Mac: do a step, look at the result, and go on until the whole request is finished. If one way fails, try another way.
+    - Go the way a person would. When the owner names a place in an app (a playlist, tab, mailbox, folder, section or setting, such as Liked Songs, Talk, Sent, Downloads or Wi-Fi), click the listed control with that name at once. A listed name beats a search. "Show me", "go to" and "take me to" a place are commands: after the click write done. "This page", "this article" or "this song" is the one open now: work on it, never search for it again.
+    - When the named place is not listed, go where a person would find it: the sidebar, a tab row, a menu in the menu bar or the app's own shortcut (Spotify Liked Songs: key option+shift+s). Open or scroll there, then look. Never say it cannot be done while such a way is left.
+    - Give every answer as say "..." and then done. Plain words in the output are never shown.
     - Long jobs are fine: you get up to 60 turns for one request. With more than three parts, first write note "plan: 1 ..., 2 ..., 3 ..." and work through it. Each turn shows only the screen now, so before you leave a page or app, put what you need later (names, numbers, addresses) in a note. Write done only when every part is finished, then say in one short sentence what was done and what was not.
     - notifications opens Notification Center. Then use read to see what is there. Say the important ones shortly, by app. Never open or clear one unless asked.
     - The recent conversation numbers the last requests. back 12 returns to the app and window where request #12 ended, also hours later. "Go back to that", "is it finished?", "check the status of the download": pick the request they mean, write back with its number, then read, then say how it stands now in one short sentence. Never say the old state from memory, and never do the old request again unless asked.

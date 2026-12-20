@@ -329,6 +329,35 @@ actor Screen {
         return out
     }
 
+    /// Inspect mode: where controls whose names hold these words sit, in the usual scan and in a walk with no limits.
+    /// Writes only those names, never the rest of the window. Reads only: it clicks and sets nothing.
+    func find(_ words: String, _ front: Front) -> [String: Any] {
+        let want = words.lowercased()
+        var out: [String: Any] = ["words": words]
+        if let shot = scan(front) {
+            out["scan"] = ["items": shot.items.count, "complete": shot.complete, "ms": Int(shot.ms),
+                           "hits": shot.targets.enumerated().filter { $0.element.label.lowercased().contains(want) }.map { "\($0.offset + 1) \($0.element.role) \($0.element.label)" }] as [String: Any]
+        }
+        guard let window = window(front) else { out["deep"] = "no window"; return out }
+        let frame = rect(read(window, [kAXPositionAttribute, kAXSizeAttribute]), 0) ?? .infinite
+        let deadline = ContinuousClock.now + .seconds(5)
+        var queue: [(AXUIElement, Int)] = [(window, 0)], i = 0, hits: [String] = []
+        while i < queue.count, i < 50000, .now < deadline {
+            let (node, depth) = queue[i]
+            i += 1
+            let v = read(node, Self.keys)
+            let role = v[0] as? String ?? "?"
+            let own = role == kAXStaticTextRole ? copy(node, kAXValueAttribute) as? String : nil
+            if let name = [own, v[2] as? String, v[3] as? String, v[9] as? String].compactMap({ $0 }).first(where: { $0.lowercased().contains(want) }) {
+                let seen = rect(v, 5).map { $0.intersects(frame) } ?? false
+                hits.append("walk \(i) depth \(depth) \(role) \(v[1] as? String ?? "") kind \(Self.kinds[role] ?? "not listed") on screen \(seen): \(name.prefix(80))")
+            }
+            queue += (v[7] as? [AXUIElement] ?? []).map { ($0, depth + 1) }
+        }
+        out["deep"] = ["nodes": i, "complete": i == queue.count, "hits": Array(hits.prefix(40))] as [String: Any]
+        return out
+    }
+
     func press(_ node: AXUIElement) -> Bool { AXUIElementPerformAction(node, kAXPressAction as CFString) == .success }
 
     // MARK: reading

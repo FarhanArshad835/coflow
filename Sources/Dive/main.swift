@@ -281,6 +281,15 @@ struct Home: View {
     static func run() async {
         let target = CommandLine.arguments.contains("--inspect-spotify") ? "com.spotify.client" : "com.brave.Browser"
         var out: [String: Any] = ["trusted": AXIsProcessTrusted()]
+        // --inspect-find=words: is a named control in the list the AI gets? Never switches flags or apps, never clicks.
+        if let words = CommandLine.arguments.first(where: { $0.hasPrefix("--inspect-find=") })?.dropFirst(15), !words.isEmpty {
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: target).first {
+                out["find"] = await Screen().find(String(words), Front(pid: app.processIdentifier, name: "App", bundle: target))
+            } else { out["app"] = "not running" }
+            let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Dive/inspect-find.json")
+            try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]).write(to: file)
+            return NSApp.terminate(nil)
+        }
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: target).first {
             let screen = Screen(), front = Front(pid: app.processIdentifier, name: "App", bundle: target)
             let back = NSWorkspace.shared.frontmostApplication
