@@ -9,9 +9,11 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
 
 @Test func splitsCommands() {
     let cases: [(String, [String])] = [
-        ("open Mail, reply to Anna and say I'll be late, then open Notes", ["open Mail", "reply to Anna and say I'll be late", "open Notes"]),
-        ("Open Mail. Reply to Anna and say I'll be late. Then open Notes.", ["Open Mail", "Reply to Anna and say I'll be late", "open Notes"]),
-        ("open mail then reply to anna then open notes", ["open mail", "reply to anna", "open notes"]),
+        // After a message verb everything is the message until "also".
+        ("open Mail, reply to Anna and say I'll be late, then open Notes", ["open Mail", "reply to Anna and say I'll be late, then open Notes"]),
+        ("Open Mail. Reply to Anna and say I'll be late. Then open Notes.", ["Open Mail", "Reply to Anna and say I'll be late. Then open Notes"]),
+        ("open mail then reply to anna then open notes", ["open mail", "reply to anna then open notes"]),
+        ("open Mail, check the inbox, then open Notes", ["open Mail", "check the inbox", "open Notes"]),
         ("open Safari and go to YouTube", ["open Safari", "go to YouTube"]),
         ("send Anna a message and also start a timer for 10 minutes", ["send Anna a message", "start a timer for 10 minutes"]),
         ("play some jazz and set a timer for five minutes", ["play some jazz", "set a timer for five minutes"]),
@@ -41,7 +43,8 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
 
 @Test func splitsAfterDictationOnlyOnClearWords() {
     #expect(parts("text Anna saying I'll be late and also start a timer") == ["text Anna saying I'll be late", "start a timer"])
-    #expect(parts("tell Anna I'm late, then open Notes") == ["tell Anna I'm late", "open Notes"])
+    #expect(parts("tell Anna I'm late, then open Notes").count == 1)
+    #expect(parts("tell Anna I'm late and also open Notes") == ["tell Anna I'm late", "open Notes"])
     #expect(parts("say we need milk and also buy eggs").count == 1)
     #expect(parts("reply to Anna saying call me then send the file").count == 1)   // "then send" can be the message
     #expect(parts("say thanks, then open Notes").count == 2)
@@ -79,9 +82,9 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
 @Test func pauseClosesOnlySafeEnds() {
     #expect(Clauses.split("close this window", paused: true).last?.closer == .pause)
     #expect(Clauses.split("mute", paused: true).last?.closer == .pause)
-    #expect(Clauses.split("turn on dark mode", paused: true).last?.closer == .pause)
-    // A search, a message, a click or a number can go on after a breath.
-    for said in ["search for rock", "reply to Anna and say I'll be", "set a timer for 10", "click the blue", "open Microsoft", "go to", "turn on", "close"] {
+    // A search, a message, a click, a number or a place can go on after a breath.
+    for said in ["search for rock", "reply to Anna and say I'll be", "set a timer for 10", "click the blue", "open Microsoft", "go to", "turn on", "close",
+                 "go back", "go back to the top", "turn on dark mode", "switch to Safari"] {
         #expect(Clauses.split(said, paused: true).last?.closer == nil, "\(said)")
     }
     #expect(Clauses.split("close this window").last?.closer == nil)
@@ -89,7 +92,8 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
 
 @Test func startsEarlyOnlySafeClauses() {
     let a = Clauses.split("open Mail, reply to Anna and say I'll be late, then open Notes")
-    #expect(a.map { Clauses.early($0) } == [true, true, false])
+    #expect(a.map { Clauses.early($0) } == [true, false])
+    #expect(Clauses.split("open Mail, check the inbox, then open Notes").map { Clauses.early($0) } == [true, true, false])
     #expect(!Clauses.early(Clauses.split("I think, open Mail", paused: true)[0]) || Clauses.split("I think, open Mail", paused: true).count == 1)
     // A correction never starts by itself.
     #expect(Clauses.split("open Mail. Actually, Notes, then play music").map { Clauses.early($0) } == [true, false, false])
@@ -98,19 +102,19 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
 
 @Test func trackerStartsInOrderAndHolds() {
     var t = Clauses.Tracker()
-    #expect(t.feed("open Mail, reply", paused: false).isEmpty)          // seen once: wait for the same words again
-    let first = t.feed("open Mail, reply to", paused: false)
+    #expect(t.feed("open Mail, check", paused: false).isEmpty)          // seen once: wait for the same words again
+    let first = t.feed("open Mail, check the", paused: false)
     #expect(first.map(\.text) == ["open Mail"])
     first.forEach { t.start($0) }
-    #expect(t.feed("open Mail, reply to Anna, then", paused: false).isEmpty)
-    #expect(t.feed("open Mail, reply to Anna, then open", paused: false).isEmpty)
-    let second = t.feed("open Mail, reply to Anna, then open Notes", paused: false)
-    #expect(second.map(\.text) == ["reply to Anna"])
+    #expect(t.feed("open Mail, check the inbox, then", paused: false).isEmpty)
+    #expect(t.feed("open Mail, check the inbox, then open", paused: false).isEmpty)
+    let second = t.feed("open Mail, check the inbox, then open Notes", paused: false)
+    #expect(second.map(\.text) == ["check the inbox"])
     second.forEach { t.start($0) }
-    #expect(t.feed("open Mail, reply to Anna, then open Notes", paused: false).isEmpty)
-    _ = t.feed("open Mail, reply to Anna, then open Notes. Actually", paused: false)
+    #expect(t.feed("open Mail, check the inbox, then open Notes", paused: false).isEmpty)
+    _ = t.feed("open Mail, check the inbox, then open Notes. Actually", paused: false)
     #expect(t.held)
-    #expect(t.feed("open Mail, reply to Anna, then open Notes, then play music", paused: false).isEmpty)
+    #expect(t.feed("open Mail, check the inbox, then open Notes, then play music", paused: false).isEmpty)
 
     // The words changed under a started command, so nothing more starts.
     var u = Clauses.Tracker()
@@ -141,7 +145,8 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
 
 @Test func splitsOnlyIndependentTasks() {
     #expect(Clauses.tasks("send Anna a message and also start a timer for 10 minutes") == ["send Anna a message", "start a timer for 10 minutes"])
-    #expect(Clauses.tasks("play some jazz and set a timer for five minutes") == ["play some jazz", "set a timer for five minutes"])
+    #expect(Clauses.tasks("play some jazz and also set a timer for five minutes") == ["play some jazz", "set a timer for five minutes"])
+    #expect(Clauses.tasks("play some jazz and at the same time set a timer") == ["play some jazz", "set a timer"])
     #expect(Clauses.tasks("search for flights to Paris and also check the weather in Paris") == ["search for flights to Paris", "check the weather in Paris"])
     #expect(Clauses.tasks("open Safari and search for cats and also start a timer") == ["open Safari and search for cats", "start a timer"])
     #expect(Clauses.tasks("text Anna saying I'll be late and also start a timer") == ["text Anna saying I'll be late", "start a timer"])
@@ -149,7 +154,10 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
     for said in ["open Mail and reply to Anna", "open Mail and also reply to Anna", "find the invoice and send it to Anna", "send Anna a message and then start a timer",
                  "search for cats and click the first result", "open Safari, go to YouTube and play lofi", "open Spotify, play Daft Punk",
                  "play some jazz", "reply to Anna and say I'll be late", "copy this and paste it in Notes", "open Mail. Actually, Notes",
-                 "send Anna a message and call her", "open Notes, then create a note called groceries"] {
+                 "send Anna a message and call her", "open Notes, then create a note called groceries",
+                 // QA probes: the second part needs the first, and only "also" says otherwise.
+                 "search for flights to Paris and email Anna the best price", "check my calendar and text Anna what I have today",
+                 "play some jazz and set a timer for five minutes"] {
         #expect(Clauses.tasks(said) == nil, "\(said): \(Clauses.tasks(said) ?? [])")
     }
 }
@@ -157,7 +165,6 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
 @Test func restKeepsTheWordsAsSaid() {
     let said = "open Mail, reply to Anna and say I'll be late, then open Notes"
     let cs = Clauses.split(said, paused: true)
-    #expect(Clauses.rest(said, from: cs[2]) == "open Notes")
     #expect(Clauses.rest(said, from: cs[1]) == "reply to Anna and say I'll be late, then open Notes")
 }
 
@@ -244,4 +251,95 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
         }
         #expect(started.isEmpty, "\(said): \(started)")
     }
+}
+
+
+/// QA probes: a message never loses its second half, with instant mode on or off.
+@Test func keepsWholeMessages() {
+    for said in ["text Anna I'm running late and call me back", "text Anna I'm leaving now and set the table", "text Mom I'll be there, call you back",
+                 "email Tom the report is done. Check it tonight.", "message Ben I'm outside, open the door", "reply to Anna sure, then call me",
+                 "send Anna a message I'm late and search for parking", "write to Tom thanks and play it cool", "tell Anna I'll see her then"] {
+        #expect(parts(said).count == 1, "\(said): \(parts(said))")
+        #expect(Clauses.tasks(said) == nil, "\(said)")
+        // Nothing of it starts while talking.
+        var t = Clauses.Tracker(), sofar = "", started: [String] = []
+        for w in said.split(separator: " ") {
+            sofar += (sofar.isEmpty ? "" : " ") + w
+            for _ in 0..<2 { for c in t.feed(sofar, paused: false) { t.start(c); started.append(c.text) } }
+        }
+        #expect(started.isEmpty, "\(said): \(started)")
+    }
+    #expect(parts("text Anna I'm running late and also set a timer") == ["text Anna I'm running late", "set a timer"])
+}
+
+/// QA probe: saying a split request again is a repeat of the whole, not a new request.
+@Test func catchesRepeatsOfSplitRequests() {
+    let said = "send Anna a message and also start a timer for 10 minutes"
+    #expect(Clauses.same(said, "Send Anna a message, and also start a timer for ten minutes."))
+    #expect(!Clauses.same(said, "send Anna a message"))
+    #expect(!Clauses.same("", ""))
+}
+
+/// QA probes: what happens to started parts at the end of talk.
+@Test func endsStartedParts() {
+    // All said parts match: the rest runs after them.
+    var e = Clauses.ending(started: [("open mail", true), ("check the inbox", false)], said: "open Mail, check the inbox, then open Notes")
+    #expect(e == Clauses.Ending(halt: false, drop: [], redirect: nil, rest: "open Notes", kept: 2))
+    // Numbers said two ways: a finished part is not run again.
+    e = Clauses.ending(started: [("set a timer for 10 minutes", true)], said: "set a timer for ten minutes, then open Notes")
+    #expect(e.rest == "open Notes" && e.kept == 1)
+    #expect(Clauses.key("set a timer for ten minutes") == Clauses.key("Set a timer for 10 minutes."))
+    // A finished part on other words is not rerun either.
+    e = Clauses.ending(started: [("open male", true)], said: "open Mail, then open Notes")
+    #expect(e.rest == "open Notes" && e.redirect == nil)
+    // A running part on words the final transcript does not have is redirected.
+    e = Clauses.ending(started: [("search for rock", false)], said: "search for rock and roll")
+    #expect(e.redirect == 0 && e.rest == "search for rock and roll" && e.drop.isEmpty)
+    // Stop ends everything.
+    #expect(Clauses.ending(started: [("open mail", false)], said: "stop").halt)
+    #expect(Clauses.ending(started: [("open mail", false)], said: "open Mail, check the inbox, stop").halt)
+    // Words that are not a request stop the running parts and start nothing.
+    for said in ["um", "okay", "stop listening"] {
+        e = Clauses.ending(started: [("open mail", true), ("check the inbox", false)], said: said)
+        #expect(e.drop == [1] && e.rest == nil && !e.halt, "\(said)")
+    }
+    // Nothing more said: nothing more runs.
+    e = Clauses.ending(started: [("open mail", false)], said: "open Mail")
+    #expect(e.rest == nil && e.drop.isEmpty)
+    // A correction right after a running part takes it over.
+    e = Clauses.ending(started: [("open mail", false)], said: "open Mail. Actually, Notes")
+    #expect(e.redirect == 0 && e.rest == "Actually, Notes")
+}
+
+/// QA probes: a stop stays a stop for the rest of the words, and risky steps never run without a clean end.
+@Test func utteranceLifecycle() {
+    var u = Utterance()
+    let send = Verdict.confirm("Click “Send”?")
+    let a = u.part()
+    #expect(a != nil && u.talking(a) && u.acts(a) == true)
+    #expect(u.waits(a, .click(1), send) && !u.waits(a, .click(1), .allow))
+    // Requests that are not parts follow the old rules.
+    #expect(u.acts(nil) == nil && !u.waits(nil, .click(1), send))
+    // A correction holds the parts.
+    u.hold()
+    #expect(u.acts(a) == false)
+    // Clean end: risky steps may now run (after their question).
+    #expect(u.end() && !u.talking(a) && !u.waits(a, .click(1), send))
+
+    // Stopped part way: the same words start nothing more.
+    var v = Utterance()
+    let b = v.part()
+    v.stop()
+    #expect(v.hushed && !v.talking(b) && v.part() == nil && v.part() == nil)
+    // New words clear the stop.
+    #expect(!v.begin() && !v.hushed && v.part() != nil)
+
+    // No clean end (ignored, rejected or missed words): the next words report it, so the old parts stop.
+    var w = Utterance()
+    let c = w.part()
+    #expect(w.talking(c))
+    #expect(w.begin() && !w.talking(c))
+    // Parts of an older request never count as being said.
+    let d = w.part()
+    #expect(d != c && !w.talking(c) && w.talking(d))
 }

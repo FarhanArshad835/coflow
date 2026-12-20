@@ -52,13 +52,14 @@ public enum Clauses {
     private static let fillers: Set<String> = ["please", "also", "just", "now", "quickly", "kindly", "ok", "okay", "so", "lets", "let's", "hey", "hi", "um", "uh", "oh", "and", "well", "alright"]
     private static let asks: [[String]] = [["can", "you"], ["could", "you"], ["would", "you"], ["you", "can"], ["i", "want", "you", "to"], ["go", "ahead", "and"]]
     private static let thens: [[String]] = [["and", "after", "that"], ["and", "then"], ["and", "next"], ["and", "afterwards"], ["after", "that"], ["then"], ["next"], ["afterwards"]]
-    private static let alsos: [[String]] = [["and", "at", "the", "same", "time"], ["at", "the", "same", "time"], ["and", "meanwhile"], ["and", "also"], ["meanwhile"], ["also"], ["plus"]]
+    private static let alsos: [[String]] = [["and", "at", "the", "same", "time"], ["at", "the", "same", "time"], ["and", "meanwhile"], ["and", "also"], ["meanwhile"], ["also"]]
     /// Corrections that need no comma before them.
     private static let fixes: [[String]] = [["no", "wait"], ["no", "no"], ["no", "sorry"], ["scratch", "that"], ["i", "mean"], ["i", "meant"], ["actually"]]
     /// Corrections that need a comma or full stop before them, since "no" and "wait" are ordinary words too.
     private static let fixesAfterStop: Set<String> = ["no", "not", "nope", "stop", "cancel", "instead", "wait", "sorry", "rather"]
     /// A pause ends a command with these. A search or a message can go on after a breath, and opening is done by `Live`.
-    static let pauseEnds: Set<String> = ["close", "quit", "switch", "go", "turn", "mute", "unmute", "pause", "resume", "skip", "scroll", "minimize", "maximize", "hide", "save", "undo", "copy", "paste"]
+    /// "Go back", "turn on" and "switch to" can go on after a breath, so they are not here.
+    static let pauseEnds: Set<String> = ["close", "quit", "mute", "unmute", "pause", "resume", "skip", "scroll", "minimize", "maximize", "hide", "save", "undo", "copy", "paste"]
     /// Done with no more words.
     private static let bare: Set<String> = ["undo", "save", "pause", "resume", "skip", "mute", "unmute", "paste", "copy"]
 
@@ -91,16 +92,26 @@ public enum Clauses {
 
     // MARK: splitting
 
+    private static let numbers: [String: String] = ["zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
+                                                    "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "fifteen": "15", "twenty": "20", "thirty": "30",
+                                                    "forty": "40", "fifty": "50", "sixty": "60", "ninety": "90", "hundred": "100"]
+    /// The words to compare, with numbers as digits: "ten minutes" and "10 minutes" are the same command.
+    public static func key(_ s: String) -> String {
+        OpenTalk.key(s).split(separator: " ").map { numbers[String($0)] ?? String($0) }.joined(separator: " ")
+    }
+
     /// `paused`: the owner stopped talking for a moment, which can close the last command too.
     public static func split(_ text: String, paused: Bool = false) -> [Clause] {
         let w = words(text)
         guard !w.isEmpty else { return [] }
         var out: [Clause] = []
-        var from = 0, joiner = Joiner.start, verb: String? = command(w, 0).map { w[$0].key }, dictates = false
+        var from = 0, joiner = Joiner.start, verb: String? = command(w, 0).map { w[$0].key }
+        // After a message verb, everything past the recipient is the message.
+        var dictates = verb.map(messages.contains) ?? false
         func close(_ end: Int, _ closer: Closer?) {
             guard end > from else { return }
             let s = String(text[w[from].raw.lowerBound..<w[end - 1].raw.upperBound])
-            out.append(Clause(text: s, key: OpenTalk.key(s), joiner: joiner, closer: closer, verb: verb, dictates: dictates,
+            out.append(Clause(text: s, key: key(s), joiner: joiner, closer: closer, verb: verb, dictates: dictates,
                               at: text.distance(from: text.startIndex, to: w[from].raw.lowerBound)))
         }
         var i = 0
@@ -109,7 +120,7 @@ public enum Clauses {
                 close(i, .words)
                 from = i + skip; joiner = kind; i = from
                 verb = kind == .correction ? nil : w[next].key
-                dictates = false
+                dictates = verb.map(messages.contains) ?? false
                 continue
             }
             let k = w[i].key
@@ -137,6 +148,11 @@ public enum Clauses {
         if !dictates || stop || comma {
             if let f = fixes.first(where: { starts(w, i, $0) }), !dictates || f.count > 1 { return (i, .correction, 0) }
             if (stop || comma), fixesAfterStop.contains(w[i].key), !dictates { return (i, .correction, 0) }
+        }
+        // A message ends only at "also": "text Anna I'm late and call me back" is one message.
+        if let v = verb, messages.contains(v) {
+            if let c = alsos.first(where: { starts(w, i, $0) }), let n = command(w, i + c.count), alsoAfterMessage.contains(w[n].key) { return (n, .also, n - i) }
+            return nil
         }
         for (list, kind) in [(thens, Joiner.then), (alsos, Joiner.also)] {
             let need = !dictates ? verbs : kind == .also ? alsoAfterMessage : strong
@@ -205,9 +221,6 @@ public enum Clauses {
     private static let pointers: Set<String> = ["it", "its", "that", "this", "them", "they", "those", "these", "there", "here", "him", "her", "his", "same", "result", "results", "one", "ones"]
     /// Ends that the next command builds on: it works in the app or on the thing this one found.
     private static let setup: Set<String> = ["open", "launch", "go", "switch", "select", "copy", "click", "press", "find", "look", "bring", "pull"]
-    /// Commands that stand alone.
-    private static let alone: Set<String> = ["send", "message", "text", "email", "call", "facetime", "set", "start", "remind", "schedule", "play", "pause",
-                                             "resume", "mute", "unmute", "turn", "check", "search", "google", "book", "create", "make", "add", "note", "reply"]
 
     /// Separate tasks in one request that can run at the same time, as their own words. Nil when the request is one task or the parts depend on each other.
     public static func tasks(_ text: String) -> [String]? {
@@ -217,8 +230,8 @@ public enum Clauses {
         for c in cs.dropFirst() {
             let before = groups[groups.count - 1].last!
             let words = Set(c.key.split(separator: " ").map(String.init))
-            let free = words.isDisjoint(with: pointers) && !setup.contains(before.verb ?? "") && c.joiner != .then
-            let separate = free && (c.joiner == .also || (alone.contains(c.verb ?? "") && alone.contains(before.verb ?? "")))
+            // Only "also", "at the same time" or "meanwhile" says the tasks are separate. "Check my calendar and text Anna what I have" is one.
+            let separate = c.joiner == .also && words.isDisjoint(with: pointers) && !setup.contains(before.verb ?? "")
             if separate { groups.append([c]) } else { groups[groups.count - 1].append(c) }
         }
         guard groups.count > 1 else { return nil }
@@ -230,8 +243,82 @@ public enum Clauses {
         }
     }
 
+    /// The same request said again, also when the earlier one was split into parts. Doing it twice could send a message twice.
+    public static func same(_ a: String, _ b: String) -> Bool { !key(a).isEmpty && key(a) == key(b) }
+
+    /// What to do at the end of talk with the parts instant mode started.
+    public struct Ending: Equatable, Sendable {
+        /// Stop everything, as for "stop".
+        public var halt = false
+        /// Started parts to stop, by their place in `started`.
+        public var drop: [Int] = []
+        /// The started part the rest of the words take over, by place.
+        public var redirect: Int?
+        /// Words still to run, after the parts that stay.
+        public var rest: String?
+        /// How many started parts match the final words.
+        public var kept = 0
+    }
+
+    /// `started`: the key of each part started while talking and whether it has ended. `said`: the final words.
+    public static func ending(started: [(key: String, ended: Bool)], said: String) -> Ending {
+        var e = Ending()
+        let running = started.indices.filter { !started[$0].ended }
+        switch OpenTalk.kind(said) {
+        case .request: break
+        case .stop: e.halt = true; return e
+        // Words that are not a request do not match the parts, so they stop and nothing new starts.
+        case .ignore, .off: e.drop = running; return e
+        }
+        let final = split(said, paused: true)
+        if let last = final.last, OpenTalk.kind(last.text) == .stop { e.halt = true; return e }
+        var m = 0
+        // A part that already finished on slightly different words is not run again, unless the new words correct it.
+        while m < started.count, m < final.count, started[m].key == final[m].key || (started[m].ended && !final[m].corrects) { m += 1 }
+        e.kept = m
+        // Started on words the final transcript does not have.
+        let wrong = running.filter { $0 >= m }
+        guard m < final.count else { e.drop = wrong; return e }
+        e.redirect = wrong.first ?? (final[m].corrects ? running.last(where: { $0 < m }) : nil)
+        e.drop = Array(wrong.dropFirst())
+        e.rest = rest(said, from: final[m])
+        return e
+    }
+
     /// The words from command `n` to the end, as said.
     public static func rest(_ text: String, from c: Clause) -> String {
         String(text[text.index(text.startIndex, offsetBy: min(c.at, text.count))...]).trimmingCharacters(in: .whitespaces)
     }
+}
+
+/// One spoken request in instant mode. Parts started from it may act while it lasts. Risky steps wait until it ends cleanly,
+/// and a request that never ends cleanly stops its parts.
+public struct Utterance: Sendable {
+    public private(set) var id = 0
+    /// Parts started and the clean end not heard yet.
+    public private(set) var open = false
+    /// A correction was heard: the parts hold still until the end.
+    public private(set) var held = false
+    /// The owner stopped everything part way through. Nothing more starts from these words.
+    public private(set) var hushed = false
+    public init() {}
+
+    /// New words begin. True when the last request never ended cleanly, so its parts must stop.
+    public mutating func begin() -> Bool { defer { open = false; held = false; hushed = false }; return open }
+    /// The id a new part shares, or nil after a stop.
+    public mutating func part() -> Int? {
+        guard !hushed else { return nil }
+        if !open { id += 1; open = true }
+        return id
+    }
+    public mutating func hold() { if open { held = true } }
+    public mutating func stop() { open = false; held = false; hushed = true }
+    /// The end of talk, clean or not. True when parts were started from these words.
+    public mutating func end() -> Bool { defer { open = false; held = false }; return open }
+    /// A part of this request while it is still being said.
+    public func talking(_ part: Int?) -> Bool { open && part != nil && part == id }
+    /// Whether this part may click and type now. Nil for requests that are not a part being said.
+    public func acts(_ part: Int?) -> Bool? { talking(part) ? !held : nil }
+    /// Whether this step of this part waits for the clean end.
+    public func waits(_ part: Int?, _ step: Step, _ verdict: Verdict) -> Bool { talking(part) && Clauses.waits(step, verdict) }
 }
