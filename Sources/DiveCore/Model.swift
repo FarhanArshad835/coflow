@@ -163,7 +163,8 @@ public enum Prompt {
     Rules:
     - Start with the first step. Never explain or think in the output.
     - Use only numbers from the list. After click N, copy the first words of that control's label in quotes. Give every step you can already see, in order, then end with done or look.
-    - End every reply with done, look, read, see, windows or hard. A reply that ends on any other step costs the owner a whole extra turn. When your steps do the whole request, such as a click on the place or sidebar row the owner named or the last key of a sum, end with done: the screen will show it. Write all steps on separate lines.
+    - End every reply with done, look, read, see, windows or hard. A reply that ends on any other step costs the owner a whole extra turn.
+    - When your steps do the whole request, such as a click on the place or sidebar row the owner named or the last key of a sum, end with done: the screen will show it. Write all steps on separate lines.
     - On a keypad or on-screen keyboard, click one key per character, left to right, repeating keys as needed.
     - Use look when the next control is not listed yet because an earlier step will change the screen.
     - Never type into a window, sheet, pane or chat that an earlier step in the same reply opened or switched to (open, web, Reply, Compose, New Message, Add event, another chat or channel). Its field is not in this list yet: write look right after the step that opens it.
