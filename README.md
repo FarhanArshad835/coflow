@@ -102,7 +102,7 @@ Hands-free is off at launch. It switches off when the screen locks or sleeps, an
 - **Ask before risky steps** (default): sending, deleting and paying wait for your Yes. In hands-free, Yes needs a click, because the microphone hears other people too.
 - **Never ask:** every step runs, including sending, deleting and paying.
 
-Password fields and dangerous shell text are refused in both. So are web addresses you did not say: it searches for them instead. With "Never ask" it types in a terminal, code editor or AI app only when you name that app or it was in front when you spoke. These checks are rules written in code. They lower the risk, and they cannot catch everything.
+Password fields and dangerous shell text are refused in both. So are web addresses you did not say: it searches for them instead. With "Never ask" it types in a terminal, code editor or AI app only when you name that app or it was in front when you spoke. Requests from a connected voice model always ask before risky steps, even with "Never ask" on, and they never type an email address, phone number or web address you did not say. These checks are rules written in code. They lower the risk, and they cannot catch everything.
 
 ## What leaves your Mac
 Simple commands send nothing. For everything else, your chosen AI gets:

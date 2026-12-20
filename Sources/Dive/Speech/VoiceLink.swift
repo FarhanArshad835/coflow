@@ -63,6 +63,8 @@ final class MonoAt {
     private var playingUntil: TimeInterval = 0
     private var outgoing = Data()
     private var change: NSObjectProtocol?
+    /// Tool calls not yet answered. Their words are not used up at a turn boundary.
+    private var deciding = 0
     private var audioStarted: TimeInterval = 0
     private var bag = Set<AnyCancellable>()
     /// Requests the model started, how they ended, and the ones whose call already returned.
@@ -192,12 +194,12 @@ final class MonoAt {
                 guard audio == nil else { continue }
                 do { try startAudio(); show("\(provider.title) is listening. Double-tap right Option to end.") }
                 catch { stop("\(provider.title): \(error.localizedDescription)") }
-            case .audio(let data, let rate): play(data, rate)
+            case .audio(let data, let rate): gate.responded(); play(data, rate)
             case .interrupted: hush()
             case .speechStarted: gate.began(at: Self.now)
             case .heard(let words, let final): gate.heard(words, final: final, at: Self.now)
-            case .boundary: gate.boundary()
-            case .call(let call): Task { await run(call) }
+            case .boundary: gate.boundary(busy: deciding > 0)
+            case .call(let call): deciding += 1; Task { await run(call); deciding -= 1 }
             case .cancelled(let ids): cancelled.formUnion(ids)
             // Before it is set up, a problem means the setup was refused, such as a wrong model name.
             case .problem(let why):
@@ -223,7 +225,11 @@ final class MonoAt {
         // Deciding and starting happen in one go on the main thread, so no question can open in between.
         switch gate.decide(call, question: engine.question, running: engine.voiceRunning, most: Engine.most, at: Self.now) {
         case .refuse(let why): reply = why; failed = true
-        case .stop: engine.stop(); engine.finish("Stopped"); reply = "Stopped every request."
+        case .stop:
+            let n = engine.voiceStop(mine)
+            mine.removeAll(); handedOff.removeAll()
+            if n > 0 { engine.finish("Stopped") }
+            reply = n > 0 ? "Stopped \(n) of your requests." : "None of your requests were running. The owner's own requests are theirs to stop."
         case .status: reply = engine.voiceStatus()
         case .readScreen:
             // The owner sees each time their screen goes to the provider.
@@ -236,6 +242,8 @@ final class MonoAt {
             } else {
                 reply = "It did not start: \(Prompt.quote(engine.status, 160))"; failed = true
             }
+            // The reply can quote the screen. Nothing it says may start more work from the same words.
+            gate.spend(owner: owner)
         }
         guard gen == generation, live, !cancelled.contains(call.id), var codec else { return }
         let out = codec.result(call, reply, failed: failed)

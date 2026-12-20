@@ -54,6 +54,8 @@ private final class NoBrain: Brain {
         var ended = false, failed = false
         /// A connected voice model wrote the request. These are the owner's own words, as its provider wrote them down: only they count as said.
         var owner: String?
+        /// What a voice request typed, shown in its questions such as "Send?".
+        var typed: [String] = []
         fileprivate init(_ id: Int, _ text: String, direct: Bool, released: ContinuousClock.Instant, after: [Job]) {
             self.id = id; self.text = text; self.direct = direct; self.released = released; self.after = after
             line = text; mark = Mark(speech: 0)
@@ -570,6 +572,9 @@ private final class NoBrain: Brain {
     /// Starts a request a voice model asked for. `owner` is what the owner said. Nil when it did not start, with the reason in `status`.
     func voiceRequest(_ text: String, owner: String) -> Int? {
         guard question == nil, jobs.count < Self.most else { return nil }
+        // A voice request never halts, corrects or takes over the owner's own requests.
+        let bare = OpenTalk.direct(text) ?? text
+        guard OpenTalk.kind(bare) == .request, !OpenTalk.corrects(bare) else { status = "Only you can stop or change a running request."; return nil }
         let before = count, queued = waiting.count
         handle(text, from: .now)
         // A queued request would start later without the owner's words. It is dropped instead.
@@ -578,6 +583,17 @@ private final class NoBrain: Brain {
         guard count > before, let j = jobs.last, j.id == count else { return nil }
         j.owner = owner
         return j.id
+    }
+    /// Ends only the given requests, the ones a voice model started. Returns how many were running.
+    func voiceStop(_ ids: Set<Int>) -> Int {
+        let ending = jobs.filter { ids.contains($0.id) }
+        guard !ending.isEmpty else { return 0 }
+        for j in ending { j.task?.cancel(); j.ended = true; j.mark.stopped = true; Self.$current.withValue(j) { log() } }
+        jobs.removeAll { $0.ended }; refresh()
+        // A reply still running for a stopped request must not hold up the others.
+        for b in ending.compactMap(\.brain) where !jobs.contains(where: { $0.brain === b }) { b.stop(); b.warm() }
+        if jobs.isEmpty { reply(false) }
+        return ending.count
     }
     var voiceRunning: Int { jobs.count }
     func voiceRunning(_ id: Int) -> Bool { jobs.contains { $0.id == id } }
@@ -1095,7 +1111,12 @@ private final class NoBrain: Brain {
     // MARK: acting
 
     private func gate(_ step: Step, _ target: Target?, _ focus: Target?, _ bundle: String) async throws {
-        let verdict = Safety.check(step, target: target, focus: focus, bundle: bundle), app = job.home?.name ?? "this app"
+        var verdict = Safety.check(step, target: target, focus: focus, bundle: bundle)
+        let app = job.home?.name ?? "this app"
+        // For a voice request the owner sees what it typed, such as the recipient and the message, before it sends.
+        if job.owner != nil, case .confirm(let ask) = verdict, !job.typed.isEmpty {
+            verdict = .confirm(ask + " It typed: " + job.typed.suffix(3).map { Prompt.quote($0, 80) }.joined(separator: ", "))
+        }
         if !asking, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: saidAll) {
             throw DiveError("I did not type or click in \(app), because you did not name it. Say its name if you want that.")
         }
@@ -1251,6 +1272,11 @@ private final class NoBrain: Brain {
             }
             let focus = await screen.focus(front.pid)
             guard let focus, focus.isField || focus.role == "password" else { throw Miss("Click into a text field first.") }
+            // A voice model could slip in an address or number it read somewhere. Only ones the owner said are typed.
+            if let owner = job.owner {
+                if let bad = VoiceGate.unsaid(text, owner: owner) { throw DiveError("I did not type \(Prompt.quote(bad, 60)), because you did not say it.") }
+                job.typed.append(focus.role == "password" ? "(password)" : text)
+            }
             try await gate(step, nil, focus, front.bundle)
             try same(front)
             mark.acted(since: job.released)

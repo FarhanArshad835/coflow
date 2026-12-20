@@ -21,16 +21,16 @@ The model never clicks or types by itself. It has four tools, and OsmoDive runs 
 | `do` | `request` (text) | Starts the request as if you had said it: the same plan with your chosen AI, the same step language and the same safety checks and questions. Returns how it ended, or after 12 seconds that it is still working. When a long one ends, the model gets a short update with only its number and whether it finished. |
 | `read_screen` | none | Returns the app in front, the names of up to 60 visible controls and up to 80 lines of visible text, marked as untrusted screen text. This text goes to the provider. Password fields and password apps (such as 1Password and Keychain Access) are left out, and OsmoDive shows a note each time. |
 | `status` | none | Returns the running requests and any question that waits for your Yes. |
-| `stop` | none | Stops every running request. |
+| `stop` | none | Stops the requests the voice model started. Your own requests keep running; you stop those yourself. |
 
 ## Safety
 
 Every request runs through `Safety.swift` exactly as before. On top of that (`Sources/DiveCore/VoiceTools.swift`, `VoiceGate`):
 
-- **Your words, not the model's.** Some rules ask whether you named something: an app it opens, a web address, a window, a terminal. For requests from a voice model, these rules read what you said, as the provider wrote it down. A model that read an address on a web page cannot open it unless you said it. A request that names an app or window you did not say asks before it goes on, also with "Never ask" on.
-- **Your latest words only.** Each `do` must come from what you said last, written down by the provider and at most 30 seconds old, and most of its words must be yours. OsmoDive waits up to 1.5 seconds for that text. Your words back at most three requests, and only the first may be reworded. A question, or a request to read the screen, never starts an action. After a screen read or an update, the model needs new words from you.
+- **Your words, not the model's.** Some rules ask whether you named something: an app it opens, a web address, a window, a terminal. For requests from a voice model, these rules read what you said, as the provider wrote it down. A model that read an address on a web page cannot open it unless you said it. Voice-model requests always ask before risky steps, even with "Never ask" on, so one that names an app or window you did not say asks first. They never type an email address, phone number or web address you did not say, and the Send question shows what they typed.
+- **Your latest words only.** Each `do` must come from what you said last, written down by the provider and at most 30 seconds old, Two thirds of its words must be yours, and any verb that sends, changes or spends (send, forward, delete, reply, type, pay, buy and similar) must be one you said. OsmoDive waits up to 1.5 seconds for that text. Your words back at most three requests, and only the first may be reworded. A question, or a request to read the screen, never starts an action. After a screen read, an update, a reply that quotes the screen, or the model's spoken answer, the model needs new words from you.
+- **Only you stop or change your work.** A voice request that says stop, cancel, "actually" or "instead" is refused. The model stops only its own requests, with the `stop` tool.
 - **Screen reads are limited.** `read_screen` also needs your fresh words, and runs at most twice per thing you say and six times a minute.
-- **A request needs new words from you.** One thing you say can become at most three requests. Words older than two minutes count for nothing. Without new words from you, `do` is refused.
 - **Questions need your click.** While OsmoDive waits for a Yes, `do` is refused, and "yes", "go ahead" and the like are never passed on as a request. You click Yes or No.
 - **At most three requests at once**, as with your own voice. A request is one plain line of at most 600 characters.
 - Any click or key press by you still stops everything.

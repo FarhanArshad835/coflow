@@ -310,7 +310,7 @@ public struct VoiceCodec: Sendable {
             return (fresh(call), [])
         case "response.done":
             responding = false
-            var out: [VoiceEvent] = []
+            var out: [VoiceEvent] = [.boundary]
             for call in ((o["response"] as? [String: Any])?["output"] as? [[String: Any]] ?? []).compactMap(item) { out += fresh(call) }
             var send: [String] = []
             if wantsResponse { wantsResponse = false; responding = true; send.append(json(["type": "response.create"])) }
@@ -366,7 +366,12 @@ public struct VoiceCodec: Sendable {
         case "user_transcript":
             let t = ((o["user_transcription_event"] as? [String: Any])?["user_transcript"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return (t.isEmpty ? [] : [.heard(t, final: true)], [])
-        case "interruption": return ([.interrupted], [])
+        // The owner started speaking over the agent, or the agent finished its answer.
+        case "interruption": return ([.interrupted, .speechStarted], [])
+        case "agent_response": return ([.boundary], [])
+        case "vad_score":
+            let score = (o["vad_score_event"] as? [String: Any])?["vad_score"] as? Double ?? 0
+            return (score >= 0.9 ? [.speechStarted] : [], [])
         case "ping":
             let id = (o["ping_event"] as? [String: Any])?["event_id"] ?? 0
             return ([], [json(["type": "pong", "event_id": id])])
