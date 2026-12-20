@@ -67,7 +67,10 @@ extension ServerSession {
         defer { net.finishTasksAndInvalidate() }
         func get(_ path: String) async throws -> (Int, Data) {
             var r = URLRequest(url: server.appendingPathComponent(path))
-            r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            // Anthropic's own format, for a Claude API key. Its model list is free too.
+            if server.host?.lowercased() == "api.anthropic.com" {
+                r.setValue(key, forHTTPHeaderField: "x-api-key"); r.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            } else { r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
             let (data, answer) = try await net.data(for: r)
             return ((answer as? HTTPURLResponse)?.statusCode ?? 0, data)
         }

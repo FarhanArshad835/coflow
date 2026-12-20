@@ -365,3 +365,14 @@ private func fakeConfig(_ host: String, _ status: Int, _ body: String) -> URLSes
     print("LIVE Codex models: main \(list.main) other \(list.other)")
     #expect(!list.main.isEmpty)
 }
+
+@Test func claudeKeyCheckUsesAnthropicHeaders() async {
+    let r = await ServerSession.check(URL(string: "https://api.anthropic.com/v1")!, key: "sk-ant-test-123456789", model: "claude-haiku-5-5",
+                                      configuration: fakeConfig("api.anthropic.com", 200, #"{"data":[{"id":"claude-haiku-5-5"}]}"#))
+    #expect(r.ok)
+    let sent = FakeServer.request("api.anthropic.com")
+    #expect(sent?.url?.path == "/v1/models")
+    #expect(sent?.value(forHTTPHeaderField: "x-api-key") == "sk-ant-test-123456789")
+    #expect(sent?.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01")
+    #expect(sent?.value(forHTTPHeaderField: "Authorization") == nil)
+}
