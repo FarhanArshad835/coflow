@@ -30,8 +30,8 @@ namespace OsmoDive.App;
 //   speech.DeviceId                        -> null follows the Windows default device (and its changes); else an Id.
 //   speech.PreRoll                         -> off by default; on keeps the mic open and keeps 300 ms before the key.
 //   speech.Vocabulary                      -> app names; Whisper gets them as its prompt (set after Apps load).
-//   speech.Start() / Finish() / Stop() / Transcribe(audio, whisperModel, ct) -> as before. Finish records 250 ms more
-//                                             after the key comes up. Transcribe throws DiveError("Speech is not set up
+//   speech.Start() / Finish() / Stop() / Transcribe(audio, whisperModel, ct) -> as before. Finish records up to 250 ms
+//                                             more after the key comes up (less once the end is quiet). Transcribe throws DiveError("Speech is not set up
 //                                             yet...") when no engine is installed, and DiveError(SpeechSetup.RuntimeMessage)
 //                                             when the native library cannot load (Visual C++ Redistributable link).
 // =====================================================================================================================
@@ -84,13 +84,16 @@ internal sealed class Speech : IDisposable
         return ok;
     }
 
-    /// <summary>Records 250 ms more, stops and returns the audio (16 kHz mono), or null for a tap, silence or a stop.</summary>
-    public async Task<(float[] Audio, string? Why)?> Finish()
+    /// <summary>
+    /// Records up to 250 ms more (less once the end is quiet), stops and returns the audio (16 kHz mono) and the tail's
+    /// length, or null for a tap, silence or a stop.
+    /// </summary>
+    public async Task<(float[] Audio, string? Why, double TailMs)?> Finish()
     {
         if (await mic.End() is not { } got) return null;
         if (got.Held.TotalSeconds < 0.3) return null;
-        if (got.Loudest < 0.01) return (Array.Empty<float>(), "I did not hear anything. Check the microphone in Windows Settings, Privacy, Microphone.");
-        return (got.Audio, null);
+        if (got.Loudest < 0.01) return (Array.Empty<float>(), "I did not hear anything. Check the microphone in Windows Settings, Privacy, Microphone.", got.TailMs);
+        return (got.Audio, null, got.TailMs);
     }
 
     public void Stop() => mic.Abort();

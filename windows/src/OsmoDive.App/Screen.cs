@@ -49,10 +49,12 @@ internal sealed class Screen : IDisposable
 
     private readonly UIA3Automation automation = new();
     private readonly CacheRequest cache;
+    /// <summary>Only what the quick settle check needs: three properties, so each call to the app carries less.</summary>
+    private readonly CacheRequest light;
     private readonly ConditionBase controls;
     private readonly ITreeWalker walker;
     private readonly int self = Environment.ProcessId;
-    private readonly PropertyId toggleState, isSelected;
+    private readonly PropertyId toggleState, isSelected, valueId;
 
     /// <summary>Time-outs in the read that runs on this thread. Every read runs on one worker thread from start to end.</summary>
     [ThreadStatic] private static int timeouts;
@@ -79,6 +81,7 @@ internal sealed class Screen : IDisposable
         controls = new PropertyCondition(e.IsControlElement, true);
         toggleState = lib.Toggle.ToggleState;
         isSelected = lib.SelectionItem.IsSelected;
+        valueId = lib.Value.Value;
         // Element and Children: one cross-process call brings an element and its children's properties, so the walk
         // reads every second level from the cache.
         cache = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
@@ -90,6 +93,8 @@ internal sealed class Screen : IDisposable
         })
             cache.Add(p);
         walker = automation.TreeWalkerFactory.GetControlViewWalker();
+        light = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
+        foreach (var p in new[] { e.ControlType, e.Name, e.IsOffscreen, e.IsPassword, lib.Value.Value, toggleState, isSelected }) light.Add(p);
     }
 
     public void Dispose() => automation.Dispose();
@@ -436,6 +441,54 @@ internal sealed class Screen : IDisposable
         if (Focus(front) is not { } f || f.Target.Role != "search") return false;
         try { return f.Element.Patterns.Value.TryGetPattern(out var v) && (v.Value.ValueOrDefault ?? "").Length > 0; }
         catch (Exception e) { Native.Log("old search", e); return false; }
+    }
+
+    /// <summary>Nodes and time the quick settle check may use.</summary>
+    public const int CheckNodes = 400, CheckMs = 150;
+
+    /// <summary>
+    /// A quick check of what the window shows: one hash per control (type, name, visibility, field value, check mark) for up to 400 controls,
+    /// breadth first like <see cref="Scan"/>, popups of the same app included. It changes when the content changes, and
+    /// it is never stored or sent. Cheaper than a full read: a node cap of 400 instead of 3000, seven cached properties
+    /// instead of sixteen, and no labels from inside controls or check marks. Null when the window could not be read.
+    /// </summary>
+    public Glance? Check(Front front)
+    {
+        var clock = Stopwatch.StartNew();
+        timeouts = 0;
+        var nodes = new List<int>();
+        int i = 0;
+        var queue = new List<(AutomationElement El, bool Cached)>();
+        using (light.Activate())
+        {
+            if (Root(front.Hwnd) is not { } root) return null;
+            foreach (var popup in front.Popups()) if (Root(popup) is { } p) queue.Add((p, true));
+            queue.Add((root, true));
+            while (i < queue.Count && i < CheckNodes && clock.ElapsedMilliseconds < CheckMs && !TimedOut)
+            {
+                var (node, cached) = queue[i++];
+                ControlType type;
+                try
+                {
+                    var p = node.Properties;
+                    type = p.ControlType.ValueOrDefault;
+                    // Field text and check marks change without a new control. Password fields give no value.
+                    var f = node.FrameworkAutomationElement;
+                    var value = p.IsPassword.ValueOrDefault ? "" : f.TryGetPropertyValue<string>(valueId, out var v) ? v ?? "" : "";
+                    var toggled = f.TryGetPropertyValue<ToggleState>(toggleState, out var t) ? (int)t : -1;
+                    var selected = f.TryGetPropertyValue<bool>(isSelected, out var sel) && sel;
+                    nodes.Add(HashCode.Combine((int)type, p.Name.ValueOrDefault ?? "", p.IsOffscreen.ValueOrDefault, value, toggled, selected));
+                }
+                catch (Exception e) { Failed("check", e); nodes.Add(0); continue; }
+                if (Leaves.Contains(type)) continue;
+                var kids = Kids(node, cached);
+                foreach (var k in kids.Kids.Take(120)) queue.Add((k, kids.Cached));
+            }
+        }
+        if (TimedOut || nodes.Count < 2) return null;
+        // Whole only when the walk reached the end of the tree. Stopped by the clock or the node limit: only a prefix.
+        var whole = i >= queue.Count;
+        return new Glance(nodes, whole);
     }
 
     /// <summary>Where things are in the window. It changes when the page moves, and says nothing about the content.</summary>
