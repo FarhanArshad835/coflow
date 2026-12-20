@@ -121,6 +121,10 @@ private final class NoBrain: Brain {
     private var request: String { job.text }
     /// What the owner said, for the checks that ask whether they named something.
     private var said: String { job.owner ?? job.text }
+    /// The same with earlier words this request carries on from. A voice model's request counts only the owner's latest utterance.
+    private var saidAll: String { job.owner ?? (job.earlier + " " + job.text) }
+    /// Requests from a voice model always ask before risky steps, also in "Never ask".
+    private var asking: Bool { asks || job.owner != nil }
     /// The last eight requests, what came of them and where, for "no, the other one" and "go back and check that". Memory only, never on disk.
     private var talk: [(at: ContinuousClock.Instant, home: Front?, done: Done)] = []
     private var trail: [String] { get { job.trail } set { job.trail = newValue } }
@@ -565,9 +569,11 @@ private final class NoBrain: Brain {
 
     /// Starts a request a voice model asked for. `owner` is what the owner said. Nil when it did not start, with the reason in `status`.
     func voiceRequest(_ text: String, owner: String) -> Int? {
-        guard question == nil else { return nil }
-        let before = count
+        guard question == nil, jobs.count < Self.most else { return nil }
+        let before = count, queued = waiting.count
         handle(text, from: .now)
+        // A queued request would start later without the owner's words. It is dropped instead.
+        if waiting.count > queued { waiting.removeLast(); return nil }
         // The request's task has not run yet, so its checks see the owner's words from the first step.
         guard count > before, let j = jobs.last, j.id == count else { return nil }
         j.owner = owner
@@ -580,7 +586,10 @@ private final class NoBrain: Brain {
     /// The app in front, or the one behind OsmoDive's own window.
     func voiceScreen() async -> String {
         let front = Front.current() ?? Front.behind().map { Front(pid: $0.processIdentifier, name: $0.localizedName ?? "App", bundle: $0.bundleIdentifier ?? "") }
-        guard let front, let shot = await screen.scan(front) else { return VoiceTools.screen(app: "", targets: [], text: []) }
+        guard let front else { return VoiceTools.screen(app: "", targets: [], text: []) }
+        // Password apps never go to the voice model, the same as with pictures.
+        if Look.secret(front.bundle) { return "\(front.name) holds passwords, so OsmoDive does not read it out." }
+        guard let shot = await screen.scan(front) else { return VoiceTools.screen(app: "", targets: [], text: []) }
         return VoiceTools.screen(app: shot.app, targets: shot.targets, text: await screen.words(front))
     }
 
@@ -1087,14 +1096,14 @@ private final class NoBrain: Brain {
 
     private func gate(_ step: Step, _ target: Target?, _ focus: Target?, _ bundle: String) async throws {
         let verdict = Safety.check(step, target: target, focus: focus, bundle: bundle), app = job.home?.name ?? "this app"
-        if !asks, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: job.earlier + " " + said) {
+        if !asking, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: saidAll) {
             throw DiveError("I did not type or click in \(app), because you did not name it. Say its name if you want that.")
         }
         try await settle(verdict)
     }
 
     private func settle(_ verdict: Verdict) async throws {
-        switch verdict.inMode(asks: asks) {
+        switch verdict.inMode(asks: asking) {
         case .allow: return
         case .deny(let why): throw DiveError(why)
         case .confirm(let ask):
@@ -1227,7 +1236,7 @@ private final class NoBrain: Brain {
             guard let app = NSRunningApplication(processIdentifier: place.pid), let win = await screen.window(place.pid, at: place.rect) else { throw Miss("I cannot tell which window that is. It moved, closed, or another window of the app has the same place. Use windows for a new list.") }
             let goal = Front(pid: place.pid, name: place.app, bundle: app.bundleIdentifier ?? "", window: win)
             // Text on a screen must not be able to pick the window: the owner named the app, or said where it is.
-            try await settle(Safety.checkWindow(app: goal.name, bundle: goal.bundle, request: job.earlier + " " + said))
+            try await settle(Safety.checkWindow(app: goal.name, bundle: goal.bundle, request: saidAll))
             panel = nil; opened = nil; lastHands = -1
             mark.acted(since: job.released)
             try await bring(goal)
@@ -1308,7 +1317,7 @@ private final class NoBrain: Brain {
             return "opened \(Prompt.quote(home.name, 30)), but the window of request #\(id) was closed, so find it again"
         case .web(let site, let query):
             // Text on a screen must not be able to send the owner to an address they never said.
-            let words = job.earlier + " " + said
+            let words = saidAll
             if site.contains("."), Safety.saidAddress(site, words) == nil { throw Miss("I only open addresses you say. Use web google with their words.") }
             guard let page else { throw Miss("I can't open that site.") }
             try await settle(Safety.checkWeb(site, query, request: words))

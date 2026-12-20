@@ -62,6 +62,8 @@ final class MonoAt {
     /// Without echo cancelling the microphone would send the model its own voice, so it is muted until playing ends.
     private var playingUntil: TimeInterval = 0
     private var outgoing = Data()
+    private var change: NSObjectProtocol?
+    private var audioStarted: TimeInterval = 0
     private var bag = Set<AnyCancellable>()
     /// Requests the model started, how they ended, and the ones whose call already returned.
     private var mine = Set<Int>(), results: [Int: (line: String, failed: Bool)] = [:], handedOff = Set<Int>()
@@ -105,7 +107,9 @@ final class MonoAt {
                 self.connect(request, choice, gen)
             } catch {
                 guard let self, gen == self.generation else { return }
-                self.stop("\(choice.provider.title): \(error.localizedDescription)")
+                // Network errors can carry the address, and Gemini's address holds the key. Show only a safe line.
+                let why = error is URLError ? "the connection failed (\((error as! URLError).code.rawValue))." : VoiceWire.scrub(error.localizedDescription, key: KeyStore.read(choice.provider.host) ?? "")
+                self.stop("\(choice.provider.title): \(why)")
             }
         }
     }
@@ -116,6 +120,8 @@ final class MonoAt {
         reader?.cancel(); reader = nil; micReader?.cancel(); micReader = nil
         socket?.cancel(with: .normalClosure, reason: nil); socket = nil
         session?.invalidateAndCancel(); session = nil
+        if let change { NotificationCenter.default.removeObserver(change) }
+        change = nil
         if let audio { audio.inputNode.removeTap(onBus: 0); audio.stop() }
         audio = nil; player = nil; playRate = 0; resampler = nil; outgoing = Data(); playingUntil = 0
         codec = nil; gate = VoiceGate()
@@ -162,7 +168,8 @@ final class MonoAt {
                 } catch {
                     guard let self, gen == self.generation else { return }
                     // The provider's reason, such as a wrong key or a session limit. It never holds the key.
-                    let why = socket.closeReason.map { String(decoding: $0, as: UTF8.self) }.flatMap { $0.isEmpty ? nil : String($0.prefix(160)) }
+                    let key = KeyStore.read(choice.provider.host) ?? ""
+                    let why = socket.closeReason.map { VoiceWire.scrub(String(decoding: $0, as: UTF8.self), key: key) }.flatMap { $0.isEmpty ? nil : $0 }
                     return self.stop("\(choice.provider.title) ended the conversation" + (why.map { ": \($0)" } ?? "."))
                 }
             }
@@ -187,11 +194,15 @@ final class MonoAt {
                 catch { stop("\(provider.title): \(error.localizedDescription)") }
             case .audio(let data, let rate): play(data, rate)
             case .interrupted: hush()
-            case .heard(let words): gate.heard(words, at: Self.now)
+            case .speechStarted: gate.began(at: Self.now)
+            case .heard(let words, let final): gate.heard(words, final: final, at: Self.now)
+            case .boundary: gate.boundary()
             case .call(let call): Task { await run(call) }
             case .cancelled(let ids): cancelled.formUnion(ids)
             // Before it is set up, a problem means the setup was refused, such as a wrong model name.
-            case .problem(let why): if audio == nil { stop("\(provider.title): \(why.prefix(160))") } else { state = "\(provider.title): \(why.prefix(160))" }
+            case .problem(let why):
+                let safe = VoiceWire.scrub(why, key: KeyStore.read(provider.host) ?? "")
+                if audio == nil { stop("\(provider.title): \(safe)") } else { state = "\(provider.title): \(safe)" }
             case .closing: state = "\(provider.title) will end the conversation soon."
             }
         }
@@ -202,9 +213,10 @@ final class MonoAt {
     private func run(_ call: VoiceCall) async {
         guard let engine, live else { return }
         let gen = generation
-        // The provider may write the owner's words down a moment after the call.
-        if call.name == "do", !gate.hasFresh(at: Self.now) {
-            for _ in 0..<15 where !gate.hasFresh(at: Self.now) { try? await sleepMS(100) }
+        // The provider may write the owner's words down a moment after the call. Wait for this turn's transcript, briefly.
+        if call.name == "do" || call.name == "read_screen" {
+            let until = Self.now + VoiceGate.transcriptWait
+            while gate.waiting(at: Self.now), Self.now < until { try? await sleepMS(50) }
         }
         guard gen == generation else { return }
         var reply: String, failed = false
@@ -213,7 +225,10 @@ final class MonoAt {
         case .refuse(let why): reply = why; failed = true
         case .stop: engine.stop(); engine.finish("Stopped"); reply = "Stopped every request."
         case .status: reply = engine.voiceStatus()
-        case .readScreen: reply = await engine.voiceScreen()
+        case .readScreen:
+            // The owner sees each time their screen goes to the provider.
+            engine.finish("Read the screen for \(provider.title)")
+            reply = await engine.voiceScreen()
         case .start(let request, let owner):
             if let id = engine.voiceRequest(request, owner: owner) {
                 mine.insert(id)
@@ -251,7 +266,9 @@ final class MonoAt {
         guard handedOff.remove(id) != nil else { results[id] = (line, failed); return }
         mine.remove(id)
         guard var codec else { return }
-        let out = codec.note(VoiceTools.ended(id, line, failed: failed))
+        // Only the number and outcome. Whatever the model says next cannot use earlier words to start something.
+        gate.forget()
+        let out = codec.note(id, failed: failed)
         self.codec = codec
         out.forEach(send)
     }
@@ -276,6 +293,12 @@ final class MonoAt {
         let (stream, sink) = AsyncStream<SpeechBlock>.makeStream(bufferingPolicy: .bufferingNewest(200))
         input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(sink))
         micReader = Task { [weak self] in for await block in stream { guard !Task.isCancelled else { return }; self?.heard(block) } }
+        // A new microphone or speaker stops the sound without an error. End clearly instead.
+        change = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            // Switching on echo cancelling can send one change at the start. That one is not a new device.
+            MainActor.assumeIsolated { if let self, self.live, Self.now - self.audioStarted > 2 { self.stop("The microphone or speakers changed. Start talking again.") } }
+        }
+        audioStarted = Self.now
         engine.prepare()
         try engine.start()
         player.play()

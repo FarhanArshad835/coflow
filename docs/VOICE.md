@@ -18,8 +18,8 @@ The model never clicks or types by itself. It has four tools, and OsmoDive runs 
 
 | Tool | Argument | What OsmoDive does |
 |---|---|---|
-| `do` | `request` (text) | Starts the request as if you had said it: the same plan with your chosen AI, the same step language and the same safety checks and questions. Returns how it ended, or after 12 seconds that it is still working. When a long one ends, the model gets an update. |
-| `read_screen` | none | Returns the app in front, the names of up to 60 visible controls and up to 80 lines of visible text, marked as untrusted screen text. |
+| `do` | `request` (text) | Starts the request as if you had said it: the same plan with your chosen AI, the same step language and the same safety checks and questions. Returns how it ended, or after 12 seconds that it is still working. When a long one ends, the model gets a short update with only its number and whether it finished. |
+| `read_screen` | none | Returns the app in front, the names of up to 60 visible controls and up to 80 lines of visible text, marked as untrusted screen text. This text goes to the provider. Password fields and password apps (such as 1Password and Keychain Access) are left out, and OsmoDive shows a note each time. |
 | `status` | none | Returns the running requests and any question that waits for your Yes. |
 | `stop` | none | Stops every running request. |
 
@@ -27,7 +27,9 @@ The model never clicks or types by itself. It has four tools, and OsmoDive runs 
 
 Every request runs through `Safety.swift` exactly as before. On top of that (`Sources/DiveCore/VoiceTools.swift`, `VoiceGate`):
 
-- **Your words, not the model's.** Some rules ask whether you named something: an app it opens, a web address, a window, a terminal. For requests from a voice model, these rules read what you said, as the provider wrote it down, never the model's wording. A model that read an address on a web page cannot open it unless you said it.
+- **Your words, not the model's.** Some rules ask whether you named something: an app it opens, a web address, a window, a terminal. For requests from a voice model, these rules read what you said, as the provider wrote it down. A model that read an address on a web page cannot open it unless you said it. A request that names an app or window you did not say asks before it goes on, also with "Never ask" on.
+- **Your latest words only.** Each `do` must come from what you said last, written down by the provider and at most 30 seconds old, and most of its words must be yours. OsmoDive waits up to 1.5 seconds for that text. Your words back at most three requests, and only the first may be reworded. A question, or a request to read the screen, never starts an action. After a screen read or an update, the model needs new words from you.
+- **Screen reads are limited.** `read_screen` also needs your fresh words, and runs at most twice per thing you say and six times a minute.
 - **A request needs new words from you.** One thing you say can become at most three requests. Words older than two minutes count for nothing. Without new words from you, `do` is refused.
 - **Questions need your click.** While OsmoDive waits for a Yes, `do` is refused, and "yes", "go ahead" and the like are never passed on as a request. You click Yes or No.
 - **At most three requests at once**, as with your own voice. A request is one plain line of at most 600 characters.
@@ -35,13 +37,13 @@ Every request runs through `Safety.swift` exactly as before. On top of that (`So
 
 ## What leaves your Mac
 
-While a conversation is on, your microphone sound goes to that provider. So do the requests the model passes on and, when the model calls `read_screen`, the app in front, its control names and its visible text. The provider bills you for it under your own account and terms. OsmoDive keeps nothing of the conversation on disk. Everything in "What leaves your Mac" in the README still goes to your chosen AI as well, since OsmoDive plans each request with it.
+While a conversation is on, your microphone sound goes to that provider. So do the requests the model passes on and, when the model calls `read_screen`, the app in front, its control names and its visible text. The provider bills you for it under your own account and terms. The provider hears everything near the microphone, so other audio in the room, such as a video or another person, can be heard as you and written down as your words. OsmoDive keeps nothing of the conversation on disk. Everything in "What leaves your Mac" in the README still goes to your chosen AI as well, since OsmoDive plans each request with it.
 
 ## Setup per provider
 
-**Gemini Live.** Get a key in [Google AI Studio](https://aistudio.google.com). The default model is `gemini-live-1`. OsmoDive asks for spoken replies and a transcript of your words.
+**Gemini Live.** Get a key in [Google AI Studio](https://aistudio.google.com). The default model is `gemini-live-1`. OsmoDive asks for spoken replies and a transcript of your words. Google's Live API takes the key in the address (`?key=`), as its WebSocket docs say. The documents name no header for it. OsmoDive never shows or logs that address, and connection errors are cut down so the key cannot appear in them.
 
-**OpenAI Realtime.** Use an API key from your OpenAI account. The default model is `gpt-realtime-2.1`. An OpenAI key you saved for "API key" under "AI model" is the same key and is reused, because keys are saved per server.
+**OpenAI Realtime.** Use an API key from your OpenAI account. The default model is `gpt-realtime-2.1`. An OpenAI key you saved for "API key" under "AI model" is the same key and is reused, because keys are saved per server. Your words are written down with `gpt-realtime-whisper`, a model the client events reference names for `session.audio.input.transcription.model`.
 
 **ElevenLabs Agents.** Tools for ElevenLabs agents live in the agent, so set it up once in the ElevenLabs dashboard:
 
@@ -77,6 +79,7 @@ Checked on 2026-12-21.
 - OpenAI transcription event `conversation.item.input_audio_transcription.completed`: https://developers.openai.com/api/docs/guides/realtime-transcription
 - `gpt-realtime-2.1` model page: https://developers.openai.com/api/docs/models/gpt-realtime-2.1
 - Gemini Live over WebSocket (endpoint, `key` parameter, setup, `realtimeInput.audio` at 16 kHz, `serverContent`, `toolCall` and `toolResponse`, 120 second idle close): https://aistudio.google.com/docs/live-api/get-started-websocket.md.txt
+- Gemini Live authentication over raw WebSocket (API key as the `key` query parameter, ephemeral tokens as `access_token`): https://ai.google.dev/gemini-api/docs/live-api/get-started-websocket
 - Gemini Live API reference (setup fields, `inputAudioTranscription`, `toolCallCancellation`, `goAway`): https://aistudio.google.com/api-reference/live
 - Gemini Live tool use (function declarations, responses by id, `gemini-live-1`): https://aistudio.google.com/docs/live-api/tools.md.txt
 - Gemini Live session limits: https://firebase.google.com/docs/ai-logic/live-api/limits-and-specs

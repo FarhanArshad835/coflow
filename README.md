@@ -74,7 +74,8 @@ By default OsmoDive turns your speech into text on your Mac and speaks its own a
 | OpenAI Realtime | An OpenAI API key | OpenAI bills you | Beta, not tested with a real account |
 
 - While the conversation is on, your voice goes to that company, and so does what OsmoDive reads on screen when the model asks.
-- The safety rules check what you said, as the provider wrote it down, never the model's own words. Questions such as "Send?" always need your click.
+- Rules about naming an app, address or window check what you said, as the provider wrote it down. A request that names one you did not say asks first, and questions such as "Send?" always need your click. Each request must come from your latest words.
+- The provider hears everything near the microphone, so other audio in the room, such as a video, can be heard as you.
 - Holding right Option still uses OsmoDive's own speech. So does hands-free.
 - Keys are saved in your macOS keychain.
 
@@ -113,7 +114,7 @@ Simple commands send nothing. For everything else, your chosen AI gets:
 
 With a connected voice model (off at first), that company also gets your voice while the conversation is on, the requests its model passes on and, when the model asks, the name of the app in front with the names of its controls and its visible text.
 
-In hands-free, talk that is not a command also goes to the AI, which is told to ignore it. With "Only listen after OsmoDive" on, talk without the name stays on your Mac. Anything said near the microphone could also lead to a picture while "Look at pictures" is on. Audio leaves the Mac only with a connected voice model. Camera pictures never leave the Mac. With a local model and OsmoDive's own voice, nothing in this list leaves the Mac either. Websites and searches you ask for open in your browser as usual.
+In hands-free, talk that is not a command also goes to the AI, which is told to ignore it. With "Only listen after OsmoDive" on, talk without the name stays on your Mac. Anything said near the microphone could also lead to a picture while "Look at pictures" is on. Audio leaves the Mac only with a connected voice model. Camera pictures never leave the Mac. With a local model and OsmoDive's own voice, this list goes only to that model on your Mac. Websites and searches you ask for open in your browser as usual.
 
 OsmoDive has no account and no server of its own. Timings are written to `~/Library/Logs/Dive/timings.jsonl` on your Mac, without your words. Anonymous usage data, with nothing from the list above, is described in [Privacy and analytics](#privacy-and-analytics).
 
