@@ -38,6 +38,13 @@ import SwiftUI
         }
     }
 
+    /// Private mode changed: hides the update when private, and checks only if the last check is old, so switching back
+    /// and forth does not call GitHub each time.
+    func refresh() {
+        guard allowed else { available = nil; return }
+        if Date().timeIntervalSince(lastCheck ?? .distantPast) >= Updates.interval { check() }
+    }
+
     func check() {
         guard allowed, let current = Self.current else { available = nil; return }
         lastCheck = Date()

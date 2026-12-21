@@ -25,11 +25,13 @@ import SwiftUI
     static var showNotice = false
     private static var bag = Set<AnyCancellable>()
     private static var running: URL { folder.appendingPathComponent("running") }
-    private static weak var engine: Engine?
+    private(set) static weak var engine: Engine?
     private static var begun = false
 
     static func start(_ engine: Engine) {
         self.engine = engine
+        // A crash marker from a run that shared must not count as an unclean exit after a private run.
+        if !recorder.isEnabled { try? FileManager.default.removeItem(at: running) }
         showNotice = !defaults.bool(forKey: "analyticsNoticed") && recorder.isEnabled
         if recorder.isEnabled { defaults.set(true, forKey: "analyticsNoticed") }
         begin()
@@ -38,6 +40,7 @@ import SwiftUI
     /// Private mode or the switch changed: sends nothing more when off, and starts when sharing is allowed again.
     static func refresh() {
         recorder.setOptedIn(!testing && sharing)
+        if !recorder.isEnabled { try? FileManager.default.removeItem(at: running) }
         begin()
     }
 

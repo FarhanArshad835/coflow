@@ -3,9 +3,10 @@
 set -e
 cd "${0:A:h}/.."
 # Private mode, asked once: nothing leaves this Mac except requests to your AI.
-# OSMODIVE_PRIVATE=1 or 0 answers without asking. With no answer and no terminal, the app asks on its first launch.
+# OSMODIVE_PRIVATE=1 or 0 answers without asking, also over an earlier answer. With no answer and no terminal,
+# the app asks on its first launch.
 domain=local.skydive-lab.dive
-if ! defaults read "$domain" privateMode >/dev/null 2>&1; then
+if [ -n "${OSMODIVE_PRIVATE-}" ] || ! defaults read "$domain" privateMode >/dev/null 2>&1; then
   answer="${OSMODIVE_PRIVATE-}"
   if [ -z "$answer" ] && [ -t 0 ]; then
     print "Private mode keeps everything on this Mac except your requests to the AI you choose:"
@@ -16,6 +17,8 @@ if ! defaults read "$domain" privateMode >/dev/null 2>&1; then
   case "${answer:l}" in
     y|yes|1|true|on) defaults write "$domain" privateMode -bool YES; print "Private mode is on." ;;
     n|no|0|false|off) defaults write "$domain" privateMode -bool NO; print "Private mode is off: anonymous usage data and update checks are on." ;;
+    "") ;;
+    *) print "Not a yes or no, so nothing is decided yet: OsmoDive asks when it opens, and nothing is sent until then." ;;
   esac
 fi
 export DIVE_SIGN_IDENTITY="${DIVE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')}"

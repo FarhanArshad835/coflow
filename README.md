@@ -101,12 +101,15 @@ In hands-free, talk that is not a command also goes to the AI, which is told to 
 OsmoDive has no account and no server of its own. Timings are written to `~/Library/Logs/Dive/timings.jsonl` on your Mac, without your words. Anonymous usage data, with nothing from the list above, is described in [Privacy and analytics](#privacy-and-analytics).
 
 ## Private mode
-Private mode keeps everything on your Mac except your requests to the AI you chose. With it on, OsmoDive sends no anonymous usage data and makes no update check, and it starts Claude Code with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, so Claude Code's own telemetry, error reports and auto-updater stay off too.
+Private mode keeps everything on your Mac except your requests to the AI you chose. With it on, the Mac app sends no anonymous usage data and makes no update check, and it starts Claude Code with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, so Claude Code's own telemetry, error reports and auto-updater stay off too. Switching it restarts the Claude sessions, so the new setting counts at once. Turning usage data off also deletes the random install id.
 
 - **You choose once.** `Support/install` asks "Turn on private mode? [Y/n]" the first time. If it could not ask, the OsmoDive window asks on the first launch. Until you answer, nothing is sent.
 - **Change it any time** under General > Privacy.
 - **Without asking:** `OSMODIVE_PRIVATE=1 Support/install` or `OSMODIVE_PRIVATE=0 Support/install`. Set for the app itself, `OSMODIVE_PRIVATE=1` forces private mode whatever the switch says.
 - **Still on your click only:** Set Up buttons (Claude Code, speech) download what they install, and "What is sent" opens this page in your browser.
+- **Other AIs:** the ChatGPT lane runs the Codex CLI, which has its own settings for what it sends; an API key or local model gets only your requests.
+- **Already installed?** After the update OsmoDive asks once. Usage data and update checks wait until you answer.
+- **Windows:** not covered yet; the Windows app keeps its own switch.
 
 ## Privacy and analytics
 OsmoDive sends anonymous usage data so we can see what breaks, what is slow and which features people use. It is sent only after you chose to share in the [private mode](#private-mode) question, and one switch turns it off. It never sends what you said or typed, your speech, your screen or what is on it, the names of apps you open, window titles or file paths.

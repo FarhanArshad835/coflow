@@ -13,10 +13,15 @@ import SwiftUI
     var isPrivate: Bool { !sharing }
 
     func set(private on: Bool) {
+        let was = choice
         UserDefaults.standard.set(on, forKey: Privacy.key)
         choice = Privacy.current
+        // The owner just chose to share here, so the one-time line about usage data has nothing left to say.
+        if !on { UserDefaults.standard.set(true, forKey: "analyticsNoticed") }
         Usage.refresh()
-        Updater.shared.check()
+        Updater.shared.refresh()
+        // Claude Code reads its quiet setting when it starts, so the warm sessions start again with the new one.
+        if Privacy.allowsSharing(was) != Privacy.allowsSharing(choice) { Usage.engine?.restartAI() }
     }
 }
 
