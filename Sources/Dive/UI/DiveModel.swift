@@ -24,9 +24,15 @@ import SwiftUI
     func setUpSpeech()
     var ai: ModelChoice { get }
     func use(_ choice: ModelChoice) throws
+    /// Why the chosen model did not work, such as a model the ChatGPT plan does not offer.
+    var aiProblem: String? { get }
     /// What a double tap of right Option does, shown under Hands-free. A voice provider can change it
     /// (for example to start a voice conversation) by giving Engine its own `doubleTapHint`.
     var doubleTapHint: String { get }
+    /// Instant mode: each finished part starts while the owner says the rest. Off at first.
+    var instant: Bool { get set }
+    /// Separate tasks joined by "also" run at the same time. On at first.
+    var simultaneous: Bool { get set }
     /// A connected voice model (VoiceLink): start or end the conversation.
     func toggleVoice()
     /// A key for this voice provider is in the keychain.
@@ -62,6 +68,9 @@ extension Engine: DiveModel {
     @Published var speechInstalled = true
     @Published var speechReady = true
     @Published var ai = ModelChoice(.claude)
+    @Published var aiProblem: String?
+    @Published var instant = false
+    @Published var simultaneous = true
     let speechSetup = SpeechSetup()
     func toggleVoice() {}
     func voiceKeySaved(_ provider: VoiceProvider) -> Bool { false }
@@ -70,7 +79,7 @@ extension Engine: DiveModel {
     func calibrate() {}
     func setPictures(_ on: Bool) { pictures = on }
     func setUpSpeech() {}
-    func use(_ choice: ModelChoice) throws { ai = choice }
+    func use(_ choice: ModelChoice) throws { ai = choice; aiProblem = nil }
 }
 
 /// The macOS switches OsmoDive needs. Read every second while the window is open.

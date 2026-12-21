@@ -31,7 +31,7 @@ Not ported: `CodexSession` (ChatGPT sign-in) and `GazeFit` (eye tracking).
 
 Static members:
 - `Step? Step.Parse(string raw)`: one model line to a step, or null. Null never runs.
-- `bool Step.Names(string raw, Target target)`: true when the quoted name in `click N "name"` matches the control.
+- `bool Step.Names(string raw, Target target, IReadOnlyList<Target>? targets = null)`: true when the quoted name in `click N "name"` matches the control. A leading role word is allowed unless the name is exactly another control's name in `targets`.
 
 ### Keys
 

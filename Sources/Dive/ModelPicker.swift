@@ -57,25 +57,62 @@ struct ModelPicker<M: DiveModel>: View {
     private var conn: Connections? { get { form.conn } nonmutating set { form.conn = newValue } }
     /// False in --render-ui pictures: show the given connections and check nothing.
     private var live: Bool { form.live }
+    /// Shown once after the update that moved quick requests to Haiku, to owners on the default.
+    @AppStorage("haikuNoticeSeen") private var haikuNoticeSeen = false
 
-    private var serves: Bool { draft.kind == .local || draft.kind == .api }
+    private var serves: Bool { (draft.kind == .local || draft.kind == .api) && !draft.isClaudeKey }
+
+    /// What the owner picks. A Claude API key is an API server underneath, in Anthropic's own format.
+    private enum Lane: Hashable { case claude, claudeKey, chatgpt, local, api }
+    private var lane: Binding<Lane> {
+        Binding(get: {
+            if draft.isClaudeKey { return .claudeKey }
+            switch draft.kind { case .claude: return .claude; case .chatgpt: return .chatgpt; case .local: return .local; case .api: return .api }
+        }, set: pick)
+    }
+
+    /// A new choice starts from what is in use, when it is the same kind, else from the first preset.
+    private func pick(_ lane: Lane) {
+        message = ""; found = ModelList(); key = ""; form.check = nil
+        let now = engine.ai
+        switch lane {
+        case .claudeKey: draft = now.isClaudeKey ? now : .claudeKey()
+        case .api: draft = now.kind == .api && !now.isClaudeKey ? now : ModelChoice(.api, address: ModelChoice.presets.first { $0.kind == .api }?.address ?? "")
+        case .claude, .chatgpt, .local:
+            let kind: ModelChoice.Kind = lane == .claude ? .claude : lane == .chatgpt ? .chatgpt : .local
+            draft = now.kind == kind ? now : ModelChoice(kind, address: ModelChoice.presets.first { $0.kind == kind }?.address ?? "")
+        }
+    }
+
+    /// The saved name stays in the list even when it is not one of the usual ones.
+    private func claudeModels(_ names: [(String, String)], _ current: String) -> [(String, String)] {
+        names.contains { $0.0 == current } || current.isEmpty ? names : names + [(current, current)]
+    }
     private var presets: [(name: String, kind: ModelChoice.Kind, address: String)] { ModelChoice.presets.filter { $0.kind == draft.kind } }
 
-    private struct Provider { let kind: ModelChoice.Kind, title: String, detail: String, symbol: String, tint: Color, beta: Bool }
+    /// `kind` is the connection whose state shows on the row; the Claude API key row shows none.
+    private struct Provider { let lane: Lane, kind: ModelChoice.Kind?, title: String, detail: String, symbol: String, tint: Color, beta: Bool }
     private let providers = [
-        Provider(kind: .claude, title: "Claude plan", detail: "Uses your Claude Code login", symbol: "sparkle", tint: Color(red: 0.85, green: 0.47, blue: 0.34), beta: false),
-        Provider(kind: .chatgpt, title: "ChatGPT plan", detail: "Uses your Codex login", symbol: "bubble.left.fill", tint: Color(red: 0.06, green: 0.64, blue: 0.5), beta: true),
-        Provider(kind: .local, title: "Local model", detail: "Ollama or LM Studio on this Mac", symbol: "desktopcomputer", tint: .gray, beta: true),
-        Provider(kind: .api, title: "API key", detail: "OpenAI, OpenRouter, Gemini or another server", symbol: "key.fill", tint: .purple, beta: true),
+        Provider(lane: .claude, kind: .claude, title: "Claude plan", detail: "Uses your Claude Code login", symbol: "sparkle", tint: Color(red: 0.85, green: 0.47, blue: 0.34), beta: false),
+        Provider(lane: .claudeKey, kind: nil, title: "Claude API key (fast)", detail: "Anthropic directly, billed per token", symbol: "bolt.fill", tint: Color(red: 0.85, green: 0.47, blue: 0.34), beta: false),
+        Provider(lane: .chatgpt, kind: .chatgpt, title: "ChatGPT plan", detail: "Uses your Codex login", symbol: "bubble.left.fill", tint: Color(red: 0.06, green: 0.64, blue: 0.5), beta: true),
+        Provider(lane: .local, kind: .local, title: "Local model", detail: "Ollama or LM Studio on this Mac", symbol: "desktopcomputer", tint: .gray, beta: true),
+        Provider(lane: .api, kind: .api, title: "API key", detail: "OpenAI, OpenRouter, Gemini or another server", symbol: "key.fill", tint: .purple, beta: true),
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             SettingsSection("Provider") {
-                ForEach(Array(providers.enumerated()), id: \.element.kind) { n, p in
+                ForEach(Array(providers.enumerated()), id: \.element.lane) { n, p in
                     if n > 0 { RowDivider() }
                     providerRow(p)
                 }
+            }
+            if !haikuNoticeSeen, engine.ai.kind == .claude, engine.ai.model.trimmingCharacters(in: .whitespaces).isEmpty {
+                Notice(text: "Quick requests now use Haiku for speed. Change it under Model below.", button: "OK") { haikuNoticeSeen = true }
+            }
+            if let problem = engine.aiProblem, draft == engine.ai {
+                Notice(text: problem)
             }
             if let note = setupNote {
                 Notice(text: note, button: Connections.setupScript(draft.kind) == nil ? nil : "Set Up") {
@@ -109,6 +146,40 @@ struct ModelPicker<M: DiveModel>: View {
                 }
                 if let slow = found.note(for: draft.model) ?? found.note(for: draft.strong) {
                     Label(slow, systemImage: "tortoise.fill").font(.rowDetail).foregroundStyle(.orange).padding(.leading, Space.xs)
+                }
+            }
+            if draft.kind == .claude {
+                SettingsSection("Model") {
+                    field("Quick model") {
+                        Picker("Quick model", selection: $form.draft.model) {
+                            ForEach(claudeModels([("", "Haiku 5.5 (fastest)"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        .labelsHidden()
+                    }
+                }
+            }
+            if draft.isClaudeKey {
+                SettingsSection("Model", footer: "Talks to Anthropic directly and is billed per token to your Anthropic account, not your Claude plan. Keeps a cache warm: one small cache write when OsmoDive starts or you switch to it. After that only your requests cost. The key is kept in your login keychain.") {
+                    field("Model") {
+                        Picker("Model", selection: $form.draft.model) {
+                            ForEach(claudeModels([("claude-haiku-5-5", "Haiku 5.5 (fastest)"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        .labelsHidden()
+                    }
+                    RowDivider()
+                    field("Hard requests") {
+                        Picker("Hard requests", selection: $form.draft.strong) {
+                            ForEach(claudeModels([("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.strong), id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        .labelsHidden()
+                    }
+                    RowDivider()
+                    field("API key") {
+                        SecureField("Anthropic API key", text: $form.key, prompt: Text("Empty keeps the saved key"))
+                        Button("Paste") { paste() }.fixedSize().accessibilityHint("Fills the key from the clipboard")
+                        Button("Test") { test() }.fixedSize().disabled(form.checking).accessibilityHint("Checks the key with a free call")
+                    }
+                    keyStatus
                 }
             }
             if serves {
@@ -150,10 +221,7 @@ struct ModelPicker<M: DiveModel>: View {
         // A key typed for one server must not go to another.
         .onChange(of: draft.address) { _ in key = ""; found = ModelList(); form.check = nil }
         .onChange(of: form.key) { _ in form.check = nil }
-        .onChange(of: draft.kind) { kind in
-            message = ""; found = ModelList(); key = ""; form.check = nil
-            draft = kind == engine.ai.kind ? engine.ai : ModelChoice(kind, address: ModelChoice.presets.first { $0.kind == kind }?.address ?? "")
-        }
+        // A new provider is chosen through pick(). HomeWindow copies engine.ai into the form when it changes.
         // Checks what is set up on this Mac. While the chosen AI is not ready, it checks again every 3 seconds for up to 10 minutes.
         .task(id: draft.kind) {
             guard live else { return }
@@ -171,11 +239,11 @@ struct ModelPicker<M: DiveModel>: View {
     }
 
     private func providerRow(_ p: Provider) -> some View {
-        let chosen = draft.kind == p.kind
-        return Button { draft.kind = p.kind } label: {
+        let chosen = lane.wrappedValue == p.lane
+        return Button { if !chosen { pick(p.lane) } } label: {
             SettingRow(p.title, symbol: p.symbol, tint: p.tint, detail: p.detail, badge: p.beta ? "Beta" : nil) {
                 HStack(spacing: Space.s) {
-                    if let s = conn?.state(p.kind) { StateLabel(state: s, local: p.kind == .local) }
+                    if let k = p.kind, let s = conn?.state(k) { StateLabel(state: s, local: k == .local) }
                     Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 16)).foregroundStyle(chosen ? Color.dive : Color.secondary.opacity(0.5))
                 }

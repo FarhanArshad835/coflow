@@ -296,8 +296,7 @@ struct SpeechRow<M: DiveModel>: View {
 
 // MARK: - Listening
 
-/// Speech, hands-free, the Voice connector (Gemini Live, ElevenLabs, OpenAI Realtime) and eye tracking.
-/// Open slot: Instant mode goes here as a new row.
+/// Speech, hands-free, Instant mode, the Voice connector (Gemini Live, ElevenLabs, OpenAI Realtime) and eye tracking.
 private struct ListeningPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     var body: some View {
@@ -311,6 +310,11 @@ private struct ListeningPage<M: DiveModel>: View {
             RowDivider()
             ToggleRow(title: "Only listen after “OsmoDive”", symbol: "text.bubble.fill", tint: .indigo,
                       detail: "Ignores talk that does not start with its name. “Stop” always works.", isOn: $engine.nameOnly)
+        }
+        SettingsSection("While you talk", footer: "Works when you hold right ⌥ and in hands-free.") {
+            ToggleRow(title: "Instant mode", symbol: "bolt.fill", tint: .yellow,
+                      detail: "Each finished part starts while you say the rest. Sending, deleting and paying wait until you finish.",
+                      badge: "Beta", isOn: $engine.instant)
         }
         VoiceSettings(engine: engine)
         SettingsSection("Eye tracking") {
@@ -343,7 +347,6 @@ private struct AIPage<M: DiveModel>: View {
 
 // MARK: - Actions
 
-/// Open slot: Simultaneous mode goes in the "Requests" section as a `ToggleRow`.
 private struct ActionsPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     let permissions: Permissions
@@ -373,6 +376,10 @@ private struct ActionsPage<M: DiveModel>: View {
             SettingRow("Stop any time", symbol: "stop.fill", tint: .red, detail: "Click anything or press any key. Escape also answers No.") {
                 Keycap("esc")
             }
+            RowDivider()
+            ToggleRow(title: "Simultaneous tasks", symbol: "square.stack.3d.up.fill", tint: .dive,
+                      detail: "Tasks joined by “also”, “at the same time” or “meanwhile” run at once, up to three.",
+                      isOn: $engine.simultaneous)
         }
     }
 }
