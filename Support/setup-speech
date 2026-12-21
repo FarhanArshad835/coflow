@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Installs the speech model that runs on this Mac. Downloads about 2.5 GB from Hugging Face, plus Python packages.
 # OsmoDive runs this itself from its window. You can also run it by hand.
-# Without the model, holding right Option still works with Apple's speech recognition.
+# Without the model, holding the talk shortcut still works with Apple's speech recognition.
 set -e
 unset HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE   # OsmoDive looks in the standard folder
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"

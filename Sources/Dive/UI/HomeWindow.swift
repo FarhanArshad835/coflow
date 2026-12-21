@@ -176,6 +176,7 @@ private struct HomePage<M: DiveModel>: View {
         let model = ai.model.trimmingCharacters(in: .whitespaces)
         return model.isEmpty ? name : "\(name), \(model)"
     }
+    private var shortcut: TalkShortcut { engine.talkKey.shortcut }
     private var needsSpeech: Bool { SpeechSetup.supported && !engine.speechInstalled }
     private var ready: Bool { permissions.trusted && permissions.hears == nil && !needsSpeech }
 
@@ -185,12 +186,13 @@ private struct HomePage<M: DiveModel>: View {
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: Space.s) {
                     Text("Hold")
-                    Keycap("right ⌥", wide: true).scaleEffect(1.25).padding(.horizontal, 6)
+                    // The cap grows by a quarter without taking more room, so a long name needs more space around it.
+                    Keycap(shortcut.short, wide: true).scaleEffect(1.25).padding(.horizontal, shortcut.short.count > 7 ? CGFloat(shortcut.short.count) + 2 : 6)
                     Text("and speak")
                 }
                 .font(.system(size: 26, weight: .semibold))
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Hold right Option and speak")
+                .accessibilityLabel("Hold \(shortcut.name) and speak")
                 Text("Let go to send. Click anything or press a key to stop.").font(.system(size: 13)).foregroundStyle(.secondary)
             }
         }
@@ -273,7 +275,7 @@ struct SpeechRow<M: DiveModel>: View {
         } else {
             switch setup.state {
             case .running(let step):
-                SettingRow("Installing Parakeet speech", symbol: "arrow.down", tint: .blue, detail: "\(step). Keep OsmoDive open; holding right ⌥ still works meanwhile.") {
+                SettingRow("Installing Parakeet speech", symbol: "arrow.down", tint: .blue, detail: "\(step). Keep OsmoDive open; holding \(engine.talkKey.shortcut.short) still works meanwhile.") {
                     ProgressView().controlSize(.small)
                 }
             case .failed(let why):
@@ -302,6 +304,7 @@ private struct ListeningPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     var body: some View {
         PageHeader(title: "Listening", line: "How OsmoDive hears you.")
+        TalkShortcutSection(talk: engine.talkKey)
         SettingsSection("Speech") { SpeechRow(engine: engine, setup: engine.speechSetup) }
         SettingsSection("Hands-free", footer: engine.doubleTapHint) {
             ToggleRow(title: "Hands-free", symbol: "mic.fill", tint: .red,

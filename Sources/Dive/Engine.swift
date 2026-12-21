@@ -72,7 +72,9 @@ private final class NoBrain: Brain {
     /// A quick AI session for the third request. The first two use `fast` and `spare`.
     private var extra: Brain?
 
-    @Published var status = "Hold right Option and speak"
+    /// The shortcut the owner holds to talk.
+    let talkKey = TalkKey()
+    @Published var status = ""
     @Published var question: String?
     @Published var listening = false
     @Published var visible = false
@@ -189,6 +191,7 @@ private final class NoBrain: Brain {
                 if best == self.ai { ModelChoice.saved = best } else { try? self.use(best) }
             }
         }
+        status = "Hold \(talkKey.shortcut.name) and speak"
         if gaze.fit == nil { eyes = false }
         fast.warm()
         if spare !== fast { spare.warm() }
