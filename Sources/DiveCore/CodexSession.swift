@@ -225,6 +225,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
             case "error":
                 // Codex may try again by itself. Once a step was given, a second try could repeat it.
                 if p["willRetry"] as? Bool == true, !t.said { t.lines = Reply(); continue }
+                if let no = Self.rejected(p["error"] as? [String: Any], model: model) { drop(t, no); continue }
                 drop(t, BrainError("ChatGPT: \(((p["error"] as? [String: Any])?["message"] as? String ?? "request failed").prefix(160))"))
             case "turn/completed":
                 turns[thread] = nil
@@ -232,10 +233,23 @@ public final class CodexSession: Brain, @unchecked Sendable {
                 if turn?["status"] as? String == "completed" {
                     t.lines.end().forEach { t.reply.yield($0) }
                     t.reply.finish()
+                } else if let no = Self.rejected(turn?["error"] as? [String: Any], model: model) {
+                    t.reply.finish(throwing: no)
                 } else { t.reply.finish(throwing: BrainError("ChatGPT: \(((turn?["error"] as? [String: Any])?["message"] as? String ?? "request stopped").prefix(160))")) }
             default: break
             }
         }
+    }
+
+    /// The plan does not offer the chosen model, as in "The 'gpt-x' model is not supported when using Codex with a ChatGPT account".
+    /// Asking again gives the same answer, so the request ends at once with a plain line.
+    static func rejected(_ error: [String: Any]?, model: String) -> ModelRejected? {
+        guard let error else { return nil }
+        let text = error["message"] as? String ?? ""
+        guard error["codexErrorInfo"] as? String == "modelNotFound" || text.contains("not supported when using Codex with a ChatGPT account") else { return nil }
+        // The name in the message, else the one OsmoDive asked for.
+        let named = text.range(of: #"'[^']{1,60}'"#, options: .regularExpression).map { String(text[$0].dropFirst().dropLast()) }
+        return ModelRejected(model: named ?? (model.isEmpty ? nil : model))
     }
 
     /// No API keys and nothing else Codex does not need.
@@ -258,13 +272,18 @@ public final class CodexSession: Brain, @unchecked Sendable {
         return found
     }
 
-    /// The models this ChatGPT plan can use, as Codex lists them. Default first. Uses none of the plan.
+    /// The models Codex recommends for this ChatGPT plan. Default first. Uses none of the plan.
     public static func models(executable: String? = CodexSession.executable()) async throws -> [String] {
+        try await allModels(executable: executable).main
+    }
+
+    /// Every model this ChatGPT plan can use: the recommended ones, then the ones Codex hides from its own menu.
+    public static func allModels(executable: String? = CodexSession.executable()) async throws -> ModelList {
         guard let path = executable else { throw BrainError("Codex is not installed. Install it and sign in with ChatGPT.") }
         return try await Task.detached { try listModels(path) }.value
     }
 
-    private static func listModels(_ path: String) throws -> [String] {
+    private static func listModels(_ path: String) throws -> ModelList {
         let p = Process(), stdin = Pipe(), stdout = Pipe()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = ["app-server", "-c", "model_provider=\"openai\""]
@@ -301,17 +320,18 @@ public final class CodexSession: Brain, @unchecked Sendable {
         guard (try reply(2)["account"] as? [String: Any])?["type"] as? String == "chatgpt" else {
             throw BrainError("Codex is not signed in with ChatGPT. Run codex login in Terminal.")
         }
-        var found: [(String, Bool)] = [], cursor: String?, id = 2
+        // includeHidden also returns models Codex leaves out of its own menu. Older Codex versions ignore it.
+        var rows: [[String: Any]] = [], cursor: String?, id = 2
         repeat {
             id += 1
-            try send(["id": id, "method": "model/list", "params": cursor.map { ["cursor": $0] } ?? [String: Any]()])
+            var params: [String: Any] = ["includeHidden": true]
+            if let cursor { params["cursor"] = cursor }
+            try send(["id": id, "method": "model/list", "params": params])
             let page = try reply(id)
-            for m in page["data"] as? [[String: Any]] ?? [] where m["hidden"] as? Bool != true {
-                if let name = m["model"] as? String ?? m["id"] as? String { found.append((name, m["isDefault"] as? Bool == true)) }
-            }
+            rows += page["data"] as? [[String: Any]] ?? []
             cursor = page["nextCursor"] as? String
         } while cursor != nil && id < 12
-        return found.filter(\.1).map(\.0) + found.filter { !$0.1 }.map(\.0)
+        return ModelList.codex(rows)
     }
 
     /// Runs a short Codex command and returns what it printed, or nil when it failed.

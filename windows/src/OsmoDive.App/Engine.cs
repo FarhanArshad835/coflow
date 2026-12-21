@@ -29,8 +29,9 @@ internal sealed class Engine
         public string Lane = "", Why = "";
         public double Scan;
         public bool Asked, Failed, Stopped, Said, Read, Ignored;
-        public int Rounds, Mismatched, Steps;
-        public double? Brain, First;
+        public int Rounds, Mismatched, Steps, Settles, Checks;
+        public double? Brain, First, Speech, Tail;
+        public double Settle;
     }
 
     private sealed class Job(int id, string text)
@@ -99,15 +100,41 @@ internal sealed class Engine
 
     public Engine(Settings settings) { this.settings = settings; }
 
-    /// <summary>Reads the installed apps (their names go in the AI's instructions), then starts the AI and checks the Claude sign-in.</summary>
+    /// <summary>Bumped when the AI sessions are replaced, so a check of old sessions does not report on the new ones.</summary>
+    private int brainsVersion;
+
+    /// <summary>
+    /// Reads the installed apps (their names go in the AI's instructions), starts the AI and checks the Claude sign-in.
+    /// The app names of the last start are kept in a file (<see cref="AppNameCache"/>), so Claude Code can start and spend
+    /// its slow first turn while the apps are still being read. When the apps on this PC changed, the sessions start again
+    /// with the new names. On the first start there is no file, and the AI starts after the apps, as before.
+    /// </summary>
     public async Task StartAsync()
     {
         try
         {
-            apps = await Apps.LoadAsync();
-            AppsLoaded?.Invoke(apps.Names.ToArray());
-            (fast, spare, strong) = settings.Model.Brains(BrainFolder, apps.Names, null);
-            _ = CheckClaude();
+            var clock = Stopwatch.StartNew();
+            var loading = Apps.LoadAsync();
+            var cached = AppNameCache.Read(Path.Combine(BrainFolder, AppNameCache.FileName));
+            if (cached.Count > 0)
+            {
+                // A failure here is reported once the apps are read, by the start below.
+                try { UseBrains(cached); }
+                catch (BrainError) { cached.Clear(); }
+            }
+            var loaded = await loading;
+            var appsMs = clock.Elapsed.TotalMilliseconds;
+            var names = AppNameCache.Clean(loaded.Names);
+            // Only the instructions matter: the same instructions mean the early sessions are the right ones.
+            // Requests wait for apps (Handle), so no request can be using the early sessions when they are replaced here:
+            // apps is set only after the swap. UseBrains marks Claude as checking (not ready) until the new check ends.
+            var early = cached.Count > 0 && AppNameCache.SamePrompt(cached, names);
+            if (!early && job is null) UseBrains(names);
+            else if (!early) Native.Log("start", new InvalidOperationException("a request ran before the apps were read"));
+            apps = loaded;
+            AppsLoaded?.Invoke(loaded.Names.ToArray());
+            AppNameCache.Write(Path.Combine(BrainFolder, AppNameCache.FileName), names);
+            AppLog.Info("start", $"apps read in {(int)appsMs} ms ({names.Count}); AI started {(early ? "before" : "after")} the apps");
         }
         catch (BrainError e) { SetClaude(e.Message, false); }
         catch (Exception e)
@@ -128,26 +155,43 @@ internal sealed class Engine
 
     private void SetClaude(string text, bool ready) { Claude = text; ClaudeReady = ready; Changed?.Invoke(); }
 
-    /// <summary>Finds claude.exe, then spends the slow first turn now (the Mac warms the same way). A failure here means not installed or not signed in.</summary>
+    /// <summary>Starts new AI sessions with these app names, stops any earlier ones, and checks the Claude sign-in.</summary>
+    private void UseBrains(IReadOnlyList<string> names)
+    {
+        var old = (fast, spare, strong);
+        (fast, spare, strong) = settings.Model.Brains(BrainFolder, names, null);
+        brainsVersion++;
+        old.fast?.Stop(); old.spare?.Stop(); old.strong?.Stop();
+        _ = CheckClaude();
+    }
+
+    /// <summary>
+    /// Finds claude.exe, then spends the slow first turn now (the Mac warms the same way). A failure here means not installed
+    /// or not signed in. The second quick session warms at the same time, as on the Mac, instead of after the check.
+    /// </summary>
     public async Task CheckClaude()
     {
         if (fast is null) return;
+        var version = brainsVersion;
+        var clock = Stopwatch.StartNew();
         try
         {
             if (ClaudeSession.Executable() is null) { SetClaude(InstallText, false); Usage.Setup("claude_code", "failed", "not_installed"); return; }
         }
         catch (BrainError e) { SetClaude(e.Message, false); Usage.Setup("claude_code", "failed", "not_installed"); return; }
         SetClaude("Checking Claude Code for Windows", false);
+        // The second quick session has its own slow first turn. Spend it now too, alongside the check.
+        if (spare is not null && !ReferenceEquals(spare, fast)) spare.Warm();
         try
         {
             await foreach (var _ in fast.Lines("App: none\nTargets:\n(none)\nRequest: reply done")) { }
+            if (version != brainsVersion) return;
             SetClaude("Claude Code for Windows, signed in", true);
+            AppLog.Info("claude", $"ready in {(int)clock.Elapsed.TotalMilliseconds} ms");
             Usage.Setup("claude_code", "done");
-            // The second quick session has its own slow first turn. Spend it now too.
-            if (spare is not null && !ReferenceEquals(spare, fast)) spare.Warm();
         }
-        catch (BrainError e) { SetClaude(e.Message + " " + SignInText, false); Usage.Setup("claude_code", "failed", "signed_out"); }
-        catch (OperationCanceledException) { SetClaude("Claude Code for Windows is installed", false); }
+        catch (BrainError e) { if (version != brainsVersion) return; SetClaude(e.Message + " " + SignInText, false); Usage.Setup("claude_code", "failed", "signed_out"); }
+        catch (OperationCanceledException) { if (version != brainsVersion) return; SetClaude("Claude Code for Windows is installed", false); }
     }
 
     private static string Explain(BrainError e)
@@ -194,11 +238,16 @@ internal sealed class Engine
         else { Phase = Phase.Idle; Visible = false; Changed?.Invoke(); }
     }
 
-    /// <summary>Words from the microphone or the typed box.</summary>
-    public void Heard(string text)
+    /// <summary>Speech times for the request that starts next. Times only.</summary>
+    private (double Speech, double Tail)? heardTimes;
+
+    /// <summary>Words from the microphone or the typed box. <paramref name="speechMs"/>: key up to words, <paramref name="tailMs"/>: the recording after key up.</summary>
+    public void Heard(string text, double? speechMs = null, double? tailMs = null)
     {
         Listening = false;
+        heardTimes = speechMs is { } sp ? (sp, tailMs ?? 0) : null;
         Handle(text);
+        heardTimes = null;
     }
 
     /// <summary>OsmoDive's own windows, the taskbar, Start and search are never the thing to control: go back to the last app.</summary>
@@ -269,6 +318,7 @@ internal sealed class Engine
     private void Begin(string text)
     {
         var j = new Job(++count, text);
+        if (heardTimes is { } h) { j.Mark.Speech = h.Speech; j.Mark.Tail = h.Tail; }
         job = j;
         var scan = early; early = null;
         Show(j, text);
@@ -408,26 +458,57 @@ internal sealed class Engine
     /// <summary>Windows whose UI Automation tree has been woken (or waited for once). Per window, not per program.</summary>
     private readonly HashSet<nint> awakeWindows = new();
 
-    /// <summary>Longest wait for the screen to settle after an action.</summary>
-    private const int SettleMs = 1200;
-
     /// <summary>
-    /// After an action, wait until two reads agree on roles and labels (positions may still move), for at most 1.2 s.
-    /// Complete reads must match in full; a read that ran out of time is compared on its first 60 controls.
+    /// After an action, wait until the screen stops changing, for at most 1.2 s, then read it once in full.
+    /// Quick checks (<see cref="Screen.Check"/>: control types and names of the first 400 controls) run every 50 ms until
+    /// two agree; only then the full read runs. The full read costs up to 800 ms on a slow PC, and the old loop paid it at
+    /// least twice per round. When a quick check cannot read the window, the old loop runs: full reads until two agree on
+    /// roles and labels (complete reads in full, a read that ran out of time on its first 60 controls).
     /// </summary>
     private async Task<Shot> Settled(Job j)
     {
         var clock = Stopwatch.StartNew();
-        await Task.Delay(100, j.Token);
-        var last = await Look(j);
-        while (clock.ElapsedMilliseconds + 70 < SettleMs)
+        j.Mark.Settles++;
+        try
         {
-            await Task.Delay(70, j.Token);
-            var next = await Look(j);
-            if (Settling.Same(next.Front.Same(last.Front), last.Targets, last.Complete, next.Targets, next.Complete)) return next;
+            await Task.Delay(Settling.FirstMs, j.Token);
+            if (await Steady(j, clock) is { } ready) return ready;
+            var last = await Look(j);
+            while (clock.ElapsedMilliseconds + 70 < Settling.Most)
+            {
+                await Task.Delay(70, j.Token);
+                var next = await Look(j);
+                if (Settling.Same(next.Front.Same(last.Front), last.Targets, last.Complete, next.Targets, next.Complete)) return next;
+                last = next;
+            }
+            return last;
+        }
+        finally { j.Mark.Settle += clock.Elapsed.TotalMilliseconds; }
+    }
+
+    /// <summary>Quick checks until two agree or the time is up, then one full read. Null when a check could not read the window.</summary>
+    private async Task<Shot?> Steady(Job j, Stopwatch clock)
+    {
+        var token = j.Token;
+        if (Here(j) is not { } front || Blocked(front)) return null;
+        Glance? last = await Task.Run(() => screen.Check(front), token);
+        j.Mark.Checks++;
+        if (last is null) return null;
+        var agreed = 0;
+        while (clock.ElapsedMilliseconds + Settling.EveryMs < Settling.Most)
+        {
+            await Task.Delay(Settling.EveryMs, token);
+            // A new window came to the front (a dialog, a new browser window): check that one from the start.
+            if (Front.Current() is { } now && !now.Same(front)) { front = now; last = null; agreed = 0; }
+            var next = await Task.Run(() => screen.Check(front), token);
+            j.Mark.Checks++;
+            if (next is null) return null;
+            // Whole checks: two that agree. Checks that hashed only a prefix: three in a row.
+            agreed = Settling.Steady(last, next) ? agreed + 1 : 0;
+            if (last is not null && agreed >= Settling.Needed(last, next)) break;
             last = next;
         }
-        return last;
+        return await Look(j);
     }
 
     private static string NotYet(string verb) => $"{verb} is not available on Windows yet. Do it another way";
@@ -648,11 +729,36 @@ internal sealed class Engine
         if (shot is not null && !shot.Front.Same(home)) return null;
         Phase = Phase.Acting;
         if (Describe(step) is { Length: > 0 } words) Show(j, words);
+        var beforeWindow = Native.GetForegroundWindow();
+        var beforeTitle = Native.Title(beforeWindow);
         var did = await Act(j, step, shot, home);
         if (did is not null) Follow(j);
-        // The page needs a moment.
-        if (did is not null && step is Step.Web) { await Task.Delay(900, j.Token); Follow(j); }
+        // The new page must be in front before the next look.
+        if (did is not null && step is Step.Web) { await PageTitled(beforeWindow, beforeTitle, j.Token); Follow(j); }
         return did;
+    }
+
+    /// <summary>
+    /// After a web address opened. In a browser window that was read before, the next look does not wait for the page,
+    /// so the AI would read the old page if this returned early. Wait until the front window or its title differs from
+    /// before the step and the title has held still for 200 ms, never less than 400 ms in all, at most 900 ms (the old
+    /// fixed wait). A slow server that keeps the old title gets the full 900 ms, as before.
+    /// </summary>
+    private static async Task PageTitled(nint beforeWindow, string beforeTitle, CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        var window = Native.GetForegroundWindow();
+        var title = Native.Title(window);
+        long since = 0;
+        while (clock.ElapsedMilliseconds < 900)
+        {
+            await Task.Delay(50, token);
+            var now = Native.GetForegroundWindow();
+            var text = Native.Title(now);
+            if (now != window || text != title) { window = now; title = text; since = clock.ElapsedMilliseconds; continue; }
+            var moved = now != 0 && (now != beforeWindow || text != beforeTitle);
+            if (moved && clock.ElapsedMilliseconds >= 400 && clock.ElapsedMilliseconds - since >= 200) return;
+        }
     }
 
     private void Same(Front front)
@@ -754,8 +860,19 @@ internal sealed class Engine
                 // This step never reads the front window, so it works whether or not Front.Current() filters shell windows.
                 // The panel is a ShellExperienceHost CoreWindow, which Front.Current() returns as null, so the next look
                 // reads it through Front.CurrentAny() (Here keeps j.Home when Front.Current() has nothing).
+                var under = Native.GetForegroundWindow();
                 Input.Keys(Launch.NotificationKeys(Environment.OSVersion.Version.Build)); j.Acted();
-                await Task.Delay(700, token);
+                // The panel takes the front when it opens. Wait for that (at most the old fixed 700 ms); the next look
+                // settles on its content. No front window (0) during the switch does not count.
+                var opening = Stopwatch.StartNew();
+                var opened = false;
+                while (opening.ElapsedMilliseconds < 700)
+                {
+                    var fg = Native.GetForegroundWindow();
+                    if (fg != 0 && fg != under && Front.CurrentAny() is { } shown && shown.Hwnd != under) { opened = true; break; }
+                    await Task.Delay(20, token);
+                }
+                if (opened) await Task.Delay(80, token);
                 if (Front.CurrentAny() is { } panel) j.Home = panel;
                 return "opened notifications";
             case Step.Open o:
@@ -851,6 +968,8 @@ internal sealed class Engine
             ["stopped_by_owner"] = m.Stopped, ["asks_mode"] = settings.Asks, ["rounds"] = m.Rounds, ["wrong_name"] = m.Mismatched,
             ["total_ms"] = (int)j.Clock.Elapsed.TotalMilliseconds, ["ignored"] = m.Ignored, ["said"] = m.Said, ["read"] = m.Read,
             ["brain_first_ms"] = m.Brain is { } b ? (int)b : null, ["first_action_ms"] = m.First is { } f ? (int)f : null, ["platform"] = "windows",
+            ["speech_ms"] = m.Speech is { } sp ? (int)sp : null, ["mic_tail_ms"] = m.Tail is { } tl ? (int)tl : null,
+            ["settle_ms"] = (int)m.Settle, ["settles"] = m.Settles, ["checks"] = m.Checks,
         };
         try
         {

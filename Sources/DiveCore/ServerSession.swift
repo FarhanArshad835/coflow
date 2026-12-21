@@ -82,7 +82,7 @@ public final class ServerSession: Brain, @unchecked Sendable {
         reply.end().forEach(say)
     }
 
-    private static func plain(_ error: Error) -> Error {
+    static func plain(_ error: Error) -> Error {
         guard let e = error as? URLError else { return error }
         switch e.code {
         case .cancelled: return CancellationError()

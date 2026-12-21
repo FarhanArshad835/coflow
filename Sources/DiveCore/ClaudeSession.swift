@@ -18,6 +18,15 @@ public struct BrainError: LocalizedError {
     public init(_ s: String) { errorDescription = s }
 }
 
+/// The plan or server refused the chosen model. Trying again cannot help, so it is not a BrainError.
+public struct ModelRejected: LocalizedError, Equatable {
+    public let model: String?
+    public init(model: String?) { self.model = model }
+    public var errorDescription: String? {
+        "Your ChatGPT plan does not offer \(model.map { "the model \($0)" } ?? "this model"). Pick another one in AI Model."
+    }
+}
+
 /// A warm `claude` process on the owner's own Claude Code login. It gets no
 /// tools, no MCP servers and no settings: it can only return text.
 public final class ClaudeSession: Brain, @unchecked Sendable {
