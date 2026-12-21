@@ -16,7 +16,7 @@ struct Pill: View {
 extension HUDState {
     @MainActor init(_ engine: Engine) {
         self.init(status: engine.status, question: engine.question, listening: engine.listening, handsFree: engine.handsFree,
-                  running: engine.running, rows: engine.rows.map { HUDState.Line(id: $0.id, text: $0.text) })
+                  running: engine.running, rows: engine.rows.map { HUDState.Line(id: $0.id, text: $0.text) }, talkKey: engine.talkKey.shortcut.short)
     }
 }
 
@@ -31,8 +31,6 @@ extension HUDState {
     private let modes = [NSMenuItem(title: "Never ask", action: #selector(setMode), keyEquivalent: ""), NSMenuItem(title: "Ask before risky steps", action: #selector(setMode), keyEquivalent: "")]
     private var watch: [Any] = []
     private var bag = Set<AnyCancellable>()
-    private var holding = false
-    private var pressedAt = 0.0, tappedAt = 0.0
     private let hands = NSMenuItem(title: "Hands-free", action: #selector(toggleHands), keyEquivalent: "")
     private let name = NSMenuItem(title: "Only listen after \"OsmoDive\"", action: #selector(toggleName), keyEquivalent: "")
     private var home: NSWindow!
@@ -73,7 +71,13 @@ extension HUDState {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         refreshIcon()
         let menu = NSMenu()
-        menu.addItem(Self.header("Hold right Option and speak", symbol: "option"))
+        let hold = Self.header("", symbol: "option"); menu.addItem(hold)
+        engine.talkKey.$shortcut.sink { [weak self] s in
+            hold.title = "Hold \(s.name) and speak"
+            hold.image = NSImage(systemSymbolName: s == .standard ? "option" : "keyboard", accessibilityDescription: nil)
+            // The window and the overlay name the shortcut too.
+            DispatchQueue.main.async { self?.engine.objectWillChange.send() }
+        }.store(in: &bag)
         menu.addItem(Self.header("Any click or key press stops it", symbol: "stop.circle"))
         menu.addItem(.separator())
         hands.target = self; hands.image = NSImage(systemSymbolName: "mic", accessibilityDescription: nil); menu.addItem(hands)
@@ -100,6 +104,7 @@ extension HUDState {
         // Shows Apple's own prompt. Only the owner can turn the switch on.
         let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         monitor()
+        engine.talkKey.start { [weak self] in self?.talk($0) }
         if !trusted { waitForTrust() }
         if !testing { showHome() }
         if CommandLine.arguments.contains(where: { $0.hasPrefix("--inspect") }) { Task { await Inspect.run() } }
@@ -124,21 +129,7 @@ extension HUDState {
 
     private func saw(_ e: NSEvent) {
         if Input.isOurs(e) { return }
-        if e.type == .flagsChanged {
-            guard e.keyCode == 61 else { return }   // right Option
-            let down = e.modifierFlags.contains(.option)
-            let now = e.timestamp
-            if down, !holding {
-                // Two quick taps switch hands-free.
-                if now - tappedAt < 0.4 { tappedAt = 0; return toggleHands() }
-                holding = true; pressedAt = now; engine.keyDown()
-            } else if !down, holding {
-                holding = false
-                if now - pressedAt < 0.25 { tappedAt = now }
-                engine.keyUp()
-            }
-            return
-        }
+        if engine.talkKey.saw(e) { return }
         // The owner touched the Mac: they are in charge.
         if testing {
             // Which kind of event and which program sent it. Never which key.
@@ -149,6 +140,15 @@ extension HUDState {
         if e.cgEvent.map({ $0.getIntegerValueField(.eventSourceUnixProcessID) != 0 }) == true { return }
         if engine.eyes, e.type == .leftMouseDown, let place = e.cgEvent?.location { engine.gaze.clicked(place) }
         engine.touched(escape: e.type == .keyDown && e.keyCode == 53)
+    }
+
+    private func talk(_ a: TalkPress.Action) {
+        switch a {
+        case .start: engine.keyDown()
+        case .stop: engine.keyUp()
+        case .toggleHandsFree: toggleHands()
+        case .none: break
+        }
     }
 
     /// A line in the menu that explains and does nothing.
