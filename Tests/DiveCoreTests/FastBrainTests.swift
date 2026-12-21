@@ -134,16 +134,16 @@ private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [St
     #expect(try ModelChoice(.api, address: AnthropicSession.address).brains(folder: FileManager.default.temporaryDirectory, apps: [], key: "k").fast is AnthropicSession)
 }
 
-@Test func claudePlanQuickLanesDefaultToHaiku() throws {
+@Test func claudePlanQuickLanesDefaultToSonnet() throws {
     let folder = FileManager.default.temporaryDirectory
     let b = try ModelChoice(.claude).brains(folder: folder, apps: [], key: nil)
-    #expect((b.fast as? ClaudeSession)?.model == "claude-haiku-5-5"); #expect((b.spare as? ClaudeSession)?.model == "claude-haiku-5-5")
+    #expect((b.fast as? ClaudeSession)?.model == "claude-sonnet-5-5"); #expect((b.spare as? ClaudeSession)?.model == "claude-sonnet-5-5")
     #expect((b.strong as? ClaudeSession)?.model == "claude-opus-5-5")
-    let sonnet = try ModelChoice(.claude, model: "claude-sonnet-5-5").brains(folder: folder, apps: [], key: nil)
-    #expect((sonnet.fast as? ClaudeSession)?.model == "claude-sonnet-5-5"); #expect((sonnet.strong as? ClaudeSession)?.model == "claude-opus-5-5")
+    let haiku = try ModelChoice(.claude, model: "claude-haiku-5-5").brains(folder: folder, apps: [], key: nil)
+    #expect((haiku.fast as? ClaudeSession)?.model == "claude-haiku-5-5"); #expect((haiku.strong as? ClaudeSession)?.model == "claude-opus-5-5")
     // Choices saved before this change have an empty model and get the default.
     let old = try JSONDecoder().decode(ModelChoice.self, from: Data(#"{"kind":"claude","address":"","model":"","strong":""}"#.utf8))
-    #expect((try old.brains(folder: folder, apps: [], key: nil).fast as? ClaudeSession)?.model == "claude-haiku-5-5")
+    #expect((try old.brains(folder: folder, apps: [], key: nil).fast as? ClaudeSession)?.model == "claude-sonnet-5-5")
 }
 
 @Test func promptAsksForAnEndAndNoBlindTyping() {

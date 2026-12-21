@@ -57,8 +57,6 @@ struct ModelPicker<M: DiveModel>: View {
     private var conn: Connections? { get { form.conn } nonmutating set { form.conn = newValue } }
     /// False in --render-ui pictures: show the given connections and check nothing.
     private var live: Bool { form.live }
-    /// Shown once after the update that moved quick requests to Haiku, to owners on the default.
-    @AppStorage("haikuNoticeSeen") private var haikuNoticeSeen = false
 
     private var serves: Bool { (draft.kind == .local || draft.kind == .api) && !draft.isClaudeKey }
 
@@ -108,9 +106,6 @@ struct ModelPicker<M: DiveModel>: View {
                     providerRow(p)
                 }
             }
-            if !haikuNoticeSeen, engine.ai.kind == .claude, engine.ai.model.trimmingCharacters(in: .whitespaces).isEmpty {
-                Notice(text: "Quick requests now use Haiku for speed. Change it under Model below.", button: "OK") { haikuNoticeSeen = true }
-            }
             if let problem = engine.aiProblem, draft == engine.ai {
                 Notice(text: problem)
             }
@@ -152,7 +147,7 @@ struct ModelPicker<M: DiveModel>: View {
                 SettingsSection("Model") {
                     field("Quick model") {
                         Picker("Quick model", selection: $form.draft.model) {
-                            ForEach(claudeModels([("", "Haiku 5.5 (fastest)"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
+                            ForEach(claudeModels([("", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5 (less exact)")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
                         }
                         .labelsHidden()
                     }
