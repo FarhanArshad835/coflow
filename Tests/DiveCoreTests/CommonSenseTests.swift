@@ -21,7 +21,11 @@ import Testing
     let rules = Prompt.system
     #expect(rules.contains("Go the way a person would."))
     #expect(rules.contains("A listed name beats a search."))
-    #expect(rules.contains("Never say it cannot be done while such a way is left."))
-    #expect(rules.contains("Give every answer as say"))
+    #expect(rules.contains("After a few such tries, say in one short sentence what you could not find, then done."))
+    #expect(!rules.contains("Never say it cannot be done"))
+    // Only questions get a say: commands still end with done alone.
+    #expect(rules.contains("When the owner asked a question, answer as say"))
+    #expect(!rules.contains("Give every answer as say"))
+    #expect(rules.contains("after their last step write done, with no read and no say"))
     #expect(!rules.contains("\u{2014}"))
 }

@@ -336,13 +336,13 @@ actor Screen {
     }
 
     /// Inspect mode: where controls whose names hold these words sit, in the usual scan and in a walk with no limits.
-    /// Writes only those names, never the rest of the window. Reads only: it clicks and sets nothing.
+    /// Writes only those names, cut to 40 characters, never the rest of the window. Reads only: it clicks and sets nothing.
     func find(_ words: String, _ front: Front) -> [String: Any] {
         let want = words.lowercased()
-        var out: [String: Any] = ["words": words]
+        var out: [String: Any] = ["words": String(words.prefix(40))]
         if let shot = scan(front) {
             out["scan"] = ["items": shot.items.count, "complete": shot.complete, "ms": Int(shot.ms),
-                           "hits": shot.targets.enumerated().filter { $0.element.label.lowercased().contains(want) }.map { "\($0.offset + 1) \($0.element.role) \($0.element.label)" }] as [String: Any]
+                           "hits": shot.targets.enumerated().filter { $0.element.label.lowercased().contains(want) }.map { "\($0.offset + 1) \($0.element.role) \($0.element.label.prefix(40))" }] as [String: Any]
         }
         guard let window = window(front) else { out["deep"] = "no window"; return out }
         let frame = rect(read(window, [kAXPositionAttribute, kAXSizeAttribute]), 0) ?? .infinite
@@ -356,7 +356,7 @@ actor Screen {
             let own = role == kAXStaticTextRole ? copy(node, kAXValueAttribute) as? String : nil
             if let name = [own, v[2] as? String, v[3] as? String, v[9] as? String].compactMap({ $0 }).first(where: { $0.lowercased().contains(want) }) {
                 let seen = rect(v, 5).map { $0.intersects(frame) } ?? false
-                hits.append("walk \(i) depth \(depth) \(role) \(v[1] as? String ?? "") kind \(Self.kinds[role] ?? "not listed") on screen \(seen): \(name.prefix(80))")
+                hits.append("walk \(i) depth \(depth) \(role) \(v[1] as? String ?? "") kind \(Self.kinds[role] ?? "not listed") on screen \(seen): \(name.prefix(40))")
             }
             queue += (v[7] as? [AXUIElement] ?? []).map { ($0, depth + 1) }
         }

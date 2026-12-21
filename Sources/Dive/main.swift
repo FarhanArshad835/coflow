@@ -197,17 +197,33 @@ extension HUDState {
 
 /// Reads Brave's control list and clicks nothing. Saves roles and timings, and
 /// names only for text fields, so tab and page titles stay out of the file.
+/// --inspect-find also saves the names that hold the words asked for, cut to 40 characters, in a file only this user can read.
 @MainActor enum Inspect {
     static func run() async {
         let target = CommandLine.arguments.contains("--inspect-spotify") ? "com.spotify.client" : "com.brave.Browser"
         var out: [String: Any] = ["trusted": AXIsProcessTrusted()]
         // --inspect-find=words: is a named control in the list the AI gets? Never switches flags or apps, never clicks.
-        if let words = CommandLine.arguments.first(where: { $0.hasPrefix("--inspect-find=") })?.dropFirst(15), !words.isEmpty {
+        if let words = CommandLine.arguments.first(where: { $0.hasPrefix("--inspect-find=") })?.dropFirst(15) {
+            // Short words match almost every name, and the file would hold most of the window.
+            guard words.trimmingCharacters(in: .whitespaces).count >= 3 else {
+                FileHandle.standardError.write(Data("--inspect-find needs at least 3 characters.\n".utf8))
+                return NSApp.terminate(nil)
+            }
             if let app = NSRunningApplication.runningApplications(withBundleIdentifier: target).first {
                 out["find"] = await Screen().find(String(words), Front(pid: app.processIdentifier, name: "App", bundle: target))
             } else { out["app"] = "not running" }
             let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Dive/inspect-find.json")
-            try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]).write(to: file)
+            do {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let data = try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])
+                // Made private before any name is in it.
+                if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+                try data.write(to: file)
+                print("Wrote \(file.path)")
+            } catch {
+                FileHandle.standardError.write(Data("Could not write \(file.path): \(error.localizedDescription)\n".utf8))
+            }
             return NSApp.terminate(nil)
         }
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: target).first {
