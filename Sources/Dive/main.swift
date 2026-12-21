@@ -363,7 +363,22 @@ extension HUDState {
             row["unread"] = engine.unread
             row["microphone_allowed"] = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
             row["plan"] = engine.planned
+            // What got the click. A click on a row goes to the link or button in it that opens the thing.
+            row["clicked"] = engine.clicked
             row["phrase"] = phrase; row["status"] = engine.status
+            // "Done" is only what the engine says. These two requests are judged by the page that is there at the end.
+            // The page may still be loading, so it gets 5 seconds, which total_ms does not count.
+            if music, let name = phrase.contains("artist page") ? "Radiohead" : phrase.contains("Liked Songs") ? "Liked Songs" : nil {
+                let done = ContinuousClock.now
+                var there = false
+                while !there, done.duration(to: .now) < .seconds(5) {
+                    if let front = Front.current(), front.bundle == "com.spotify.client", let shot = await Screen().scan(front) { there = Proof.opened(name, in: shot.targets) }
+                    if !there { try? await sleepMS(100) }
+                }
+                row["reached"] = there
+                row["reached_ms_after_done"] = there ? Int(done.duration(to: .now).ms) : nil
+                if !there { row["failed"] = true; row["why"] = "the \(name) page did not open" }
+            }
             try? await sleepMS(250)
             row["display"] = await engine.calculatorDisplay()
             if music, let front = Front.current(), front.bundle == "com.spotify.client", let shot = await Screen().scan(front) {

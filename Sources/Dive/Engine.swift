@@ -41,6 +41,8 @@ private final class NoBrain: Brain {
         var trail: [String] = []
         /// What web steps of this request searched for, and in which app. `retyped` is true once a repeat of it was held back.
         var searched: [(words: String, app: (String) -> Bool)] = [], retyped = false
+        /// True once a last click on a row that opened nothing was sent back to the AI.
+        var doubted = false
         /// The newest picture and window list the AI got. A picture is only good for the next steps.
         var picture: Glimpse?, seen: [Place] = [], places: [Place] = [], looks = 0
         /// The app this request opened. Another app may take the front while it loads.
@@ -158,6 +160,8 @@ private final class NoBrain: Brain {
     private(set) var unread = ""
     /// Test mode only: the plan lines of the last request.
     private(set) var planned: [String] = []
+    /// Test mode only: the controls that got a click in the last request.
+    private(set) var clicked: [String] = []
     /// Test mode only: the one app a test may touch. Anything else in front ends the run.
     var fence: Set<String> = []
     /// Test mode only: the one sentence that may press Play.
@@ -744,7 +748,7 @@ private final class NoBrain: Brain {
     private func work(_ text: String, early: Task<Shot?, Never>?, ahead: Ahead, heard: ContinuousClock.Instant) async throws {
         reclaimed = 0
         var early = ahead.shot ?? early
-        lastTiming = [:]; unread = ""; planned = []
+        lastTiming = [:]; unread = ""; planned = []; clicked = []
         mark = Mark(speech: job.released.duration(to: heard).ms)
         mark.together = jobs.count
         mark.steps = ahead.did.count; mark.guesses = ahead.guesses
@@ -924,16 +928,16 @@ private final class NoBrain: Brain {
     /// `expect` says which other app the last step meant to bring to the front. Any other app in front means a new look.
     /// With two or more matches it never guesses: it returns `several` as soon as the new screen is still, with that screen, so the AI picks at once.
     private func byName(_ name: String, typing: Bool, in shot: Shot, moved: Bool, expect: (String) -> Bool) async throws -> (hit: (Shot, Int)?, several: Shot?) {
-        if !moved { return (Step.find(name, in: shot.targets, typing: typing).map { (shot, $0) }, Step.several(name, in: shot.targets, typing: typing) ? shot : nil) }
+        if !moved { return (Step.find(name, in: shot.targets, typing: typing, rows: rows(shot)).map { (shot, $0) }, Step.several(name, in: shot.targets, typing: typing, rows: rows(shot)) ? shot : nil) }
         // The old screen had a control of that name too, so until the screen changes, a match may be the old one.
-        let old = Step.find(name, in: shot.targets, typing: typing) != nil
+        let old = Step.find(name, in: shot.targets, typing: typing, rows: rows(shot)) != nil
         let began = ContinuousClock.now
         var last: Target?, before = shot.targets, first = true
         while began.duration(to: .now) < .milliseconds(900) {
             try await sleepMS(first ? 100 : 60); first = false
             let now = try await look()
             if !Step.sameApp(was: shot.pid, now: now.pid, expected: expect(now.bundle)) { return (nil, nil) }
-            if let i = Step.find(name, in: now.targets, typing: typing) {
+            if let i = Step.find(name, in: now.targets, typing: typing, rows: rows(now)) {
                 let t = now.targets[i], changed = now.pid != shot.pid || now.targets != shot.targets
                 // A keypad never changes. Its keys count after 250 ms, but never typing, and never a click that sends, pays or deletes.
                 let fresh = Step.fresh(old: old, changed: changed, typing: typing, waited: began.duration(to: .now) >= .milliseconds(250),
@@ -941,7 +945,7 @@ private final class NoBrain: Brain {
                 if last == t, fresh { return ((now, i), nil) }
                 last = t
             } else {
-                let several = Step.several(name, in: now.targets, typing: typing)
+                let several = Step.several(name, in: now.targets, typing: typing, rows: rows(now))
                 if Step.stopLooking(several: several, still: before == now.targets, changed: now.pid != shot.pid || now.targets != shot.targets,
                                     waited: began.duration(to: .now) > .milliseconds(450)) { return (nil, several ? now : nil) }
                 last = nil
@@ -950,6 +954,20 @@ private final class NoBrain: Brain {
         }
         return (nil, nil)
     }
+
+    /// Whether a click on a row did anything the owner can see. Ends at the first sign of it, and gives up after 700 ms.
+    private func reacted(_ row: Target, in before: Shot) async throws -> Bool {
+        let began = ContinuousClock.now
+        while true {
+            let now = try await look()
+            if now.pid != before.pid || Step.reacted(row, before: before.targets, now: now.targets) { return true }
+            if began.duration(to: .now) > .milliseconds(700) { return false }
+            try await sleepMS(60)
+        }
+    }
+
+    /// Which row each control sits in. Empty when the owner asked to select something: then the row itself is meant, never the link in it.
+    private func rows(_ shot: Shot) -> [Int?] { Step.selects(request) ? [] : shot.rows }
 
     /// The search words this request already sent to the app in front.
     private func searched(in bundle: String) -> [String] { job.searched.filter { $0.app(bundle) }.map(\.words) }
@@ -1003,6 +1021,8 @@ private final class NoBrain: Brain {
             // What the AI saw this turn, and whether a step may have changed the screen since the last scan.
             let given = shot.targets
             var moved = false, rescanned = false, expect: (String) -> Bool = { _ in false }
+            // The last click of this turn, when it went to a row with nothing in it that opens it.
+            var selected: Target?
             do { for try await line in lines {
                 try Task.checkCancellation()
                 // The stream must still drain after the plan ends, whatever else it says.
@@ -1070,7 +1090,13 @@ private final class NoBrain: Brain {
                     }
                 }
                 switch step {
-                case .done: ended = true
+                case .done:
+                    // Links and buttons open things. A row may only be selected by the click, so "open" is not done until the screen shows it.
+                    if let row = selected, Step.opens(request), try await !reacted(row, in: shot) {
+                        if job.doubted { throw DiveError("I clicked “\(row.label.prefix(40))”, but nothing opened.") }
+                        job.doubted = true; again = true
+                        history.append("the click on row \(Prompt.quote(row.label, 40)) changed nothing: it may only be selected. If it is open already, write done. Else open it another way, such as a link of that name or key return")
+                    } else { ended = true }
                 case .look: again = true
                 case .take(let n):
                     // Only before this request has done anything itself.
@@ -1091,6 +1117,8 @@ private final class NoBrain: Brain {
                     let free: Bool = switch step { case .open, .web, .notifications, .back, .window: true; default: false }
                     do {
                         moved = true
+                        selected = if case .click(let n) = step, shot.targets.indices.contains(n - 1), shot.targets[n - 1].role == "row",
+                                      Step.opener(n - 1, in: shot.targets, rows: rows(shot)) == nil { shot.targets[n - 1] } else { nil }
                         if let did = try await perform(step, in: free ? nil : shot) { history.append(did) } else { again = true }
                         if free { expect = expected(step) }
                         if testing, again { seenKeys.append("#\(job.id) round \(mark.rounds): moved before \(line.prefix(30))") }
@@ -1248,12 +1276,15 @@ private final class NoBrain: Brain {
 
     private func act(_ step: Step, in shot: Shot?, _ page: (url: URL, app: URL, fresh: Bool, window: Front?)?) async throws -> String? {
         guard let front = current() ?? job.home else { throw DiveError("No app in front.") }
+        // Every rule below looks at the control that gets the click, so the row is swapped for its opener first.
+        var step = step
+        if case .click(let n) = step, let shot, let i = Step.opener(n - 1, in: shot.targets, rows: rows(shot)) { step = .click(i + 1) }
         if !fence.isEmpty {
             switch step {
             case .back: break
             case .window(let n) where job.places.indices.contains(n - 1) && fence.contains(NSRunningApplication(processIdentifier: job.places[n - 1].pid)?.bundleIdentifier ?? ""): break
             case .open(let name) where apps.find(name).flatMap { Bundle(url: $0.url)?.bundleIdentifier }.map(fence.contains) == true: break
-            case .click(let n) where shot?.targets.indices.contains(n - 1) == true && shot!.targets[n - 1].label.range(of: playing ? "(?i)lost|erase|remove|notify|delete|share|save|follow" : "(?i)play|lost|erase|remove|notify|direction|delete|share", options: .regularExpression) != nil:
+            case .click(let n) where shot?.targets.indices.contains(n - 1) == true && shot!.targets[n - 1].label.range(of: playing ? "(?i)lost|erase|remove|notify|delete|share|save|follow" : "(?i)\\bplay\\b|lost|erase|remove|notify|direction|delete|share", options: .regularExpression) != nil:
                 throw DiveError("Test stopped: that button changes something.")
             default: guard fence.contains(front.bundle) else { throw DiveError("Test stopped: another app is in front.") }
             }
@@ -1275,6 +1306,7 @@ private final class NoBrain: Brain {
         case .click(let n):
             let it = try item(n)
             guard try await click(it, step, front) else { return nil }
+            if testing { clicked.append("\(n) \(it.target.role) \(it.target.label.prefix(60))") }
             return "clicked \(it.target.role) \(Prompt.quote(it.target.label, 50))"
         case .point(let x, let y, let name):
             guard let picture = job.picture, let place = picture.place(x, y) else { throw Miss("That place needs a new picture. Use see first.") }

@@ -2,7 +2,12 @@ import AppKit
 import ApplicationServices
 import DiveCore
 
-struct Item: @unchecked Sendable { let target: Target; let element: AXUIElement }
+struct Item: @unchecked Sendable {
+    let target: Target
+    let element: AXUIElement
+    /// The place in the same list of the row it sits in.
+    var row: Int?
+}
 
 struct Shot: @unchecked Sendable {
     let pid: pid_t
@@ -14,6 +19,7 @@ struct Shot: @unchecked Sendable {
     /// The window it was read from.
     var win: Win?
     var targets: [Target] { items.map(\.target) }
+    var rows: [Int?] { items.map(\.row) }
     /// False when only the menu bar and the window's own buttons answered.
     var hasPage: Bool { items.contains { $0.target.role != "menu" && $0.target.role != "window button" } }
 }
@@ -162,30 +168,32 @@ actor Screen {
         let app = AXUIElementCreateApplication(front.pid)
         guard let window = window(front) else { return nil }
         let frame = rect(read(window, [kAXPositionAttribute, kAXSizeAttribute]), 0) ?? .infinite
-        var queue: [(AXUIElement, Bool)] = [(window, true)]
+        var queue: [(AXUIElement, Bool, Int?)] = [(window, true, nil)]
         if let bar = element(app, kAXMenuBarAttribute) {
             for item in children(bar).dropFirst() {
-                queue.append((item, false))
+                queue.append((item, false, nil))
                 // An open menu hangs below its selected title.
-                if (copy(item, kAXSelectedAttribute) as? Bool) == true { queue += children(item).map { ($0, false) } }
+                if (copy(item, kAXSelectedAttribute) as? Bool) == true { queue += children(item).map { ($0, false, nil) } }
             }
         }
         var items: [Item] = [], index = 0
         while index < queue.count, index < 3000, items.count < 260, .now < deadline {
-            let (node, inWindow) = queue[index]
+            let (node, inWindow, outer) = queue[index]
+            var row = outer
             index += 1
             let v = read(node, Self.keys)
             guard let role = v[0] as? String else { continue }
             let box = rect(v, 5)
             if inWindow, index > 1, let box, box.width > 0, box.height > 0, !box.intersects(frame), role != kAXMenuRole, role != kAXSheetRole { continue }
             if let kind = Self.kinds[role] ?? ((v[1] as? String)?.hasPrefix("AXNotificationCenter") == true ? "notification" : nil), let box, box.width > 2, box.height > 2, (v[4] as? Bool) != false {
-                items.append(Item(target: target(node, role: role, kind: kind, values: v, box: box), element: node))
+                items.append(Item(target: target(node, role: role, kind: kind, values: v, box: box), element: node, row: row))
+                if kind == "row" { row = items.count - 1 }
             }
             if role == kAXMenuBarItemRole || role == kAXStaticTextRole || role == kAXTextFieldRole || role == kAXTextAreaRole { continue }
             if role == kAXTableRole || role == kAXOutlineRole, let rows = copy(node, kAXVisibleRowsAttribute) as? [AXUIElement], !rows.isEmpty {
-                queue += rows.prefix(200).map { ($0, inWindow) }
+                queue += rows.prefix(200).map { ($0, inWindow, row) }
             } else if let kids = v[7] as? [AXUIElement] {
-                queue += kids.prefix(400).map { ($0, inWindow && role != kAXMenuRole) }
+                queue += kids.prefix(400).map { ($0, inWindow && role != kAXMenuRole, row) }
             }
         }
         let took = began.duration(to: .now)

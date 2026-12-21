@@ -119,19 +119,52 @@ public enum Step: Equatable, Sendable {
 
     /// The control a name means on a new screen. Only one clear match counts: an exact name first, then the start of a label.
     /// Text goes only into fields. Anything else, or two matches, is nil and the AI looks again.
-    public static func find(_ name: String, in targets: [Target], typing: Bool) -> Int? {
-        let all = matches(name, in: targets, typing: typing)
+    /// `rows` says which row each control sits in, see `opener`.
+    public static func find(_ name: String, in targets: [Target], typing: Bool, rows: [Int?] = []) -> Int? {
+        let all = matches(name, in: targets, typing: typing, rows: rows)
         return all.count == 1 ? all[0] : nil
     }
 
     /// The name fits more than one control, such as an artist in the sidebar and in the results. Waiting will not settle that: only the AI can choose.
-    public static func several(_ name: String, in targets: [Target], typing: Bool) -> Bool { matches(name, in: targets, typing: typing).count > 1 }
+    public static func several(_ name: String, in targets: [Target], typing: Bool, rows: [Int?] = []) -> Bool { matches(name, in: targets, typing: typing, rows: rows).count > 1 }
 
     /// Whether to end the search for a name that has no single match. `still`: two reads in a row were the same. `changed`: this is a new screen.
     /// `waited`: 450 ms went by. A new, still screen that shows the name more than once ends it at once.
     public static func stopLooking(several: Bool, still: Bool, changed: Bool, waited: Bool) -> Bool { still && (waited || (several && changed)) }
 
-    private static func matches(_ name: String, in targets: [Target], typing: Bool) -> [Int] {
+    /// A click on a list row often only selects it. When the row holds a link of its own name, or one single button that starts with it and says more,
+    /// that control is what opens the thing. A row with no name of its own is called after its first button, such as Star, so the same name on a button does not count.
+    /// `rows[i]` is the index of the row that control `i` sits in, nil when it is in none.
+    /// Nil when `i` is not a row, when nothing in it has its name, or when a click there would need a question.
+    public static func opener(_ i: Int, in targets: [Target], rows: [Int?]) -> Int? {
+        guard targets.indices.contains(i), targets[i].role == "row", rows.count == targets.count else { return nil }
+        let name = Router.key(targets[i].label), inside = targets.indices.filter { rows[$0] == i }
+        guard !name.isEmpty else { return nil }
+        func fit(_ j: Int, exact: Bool = true) -> Bool {
+            let label = Router.key(targets[j].label)
+            return ((exact && label == name) || label.hasPrefix(name + " ")) && Safety.check(.click(j + 1), target: targets[j], focus: nil, bundle: "none") == .allow
+        }
+        let links = inside.filter { targets[$0].role == "link" && fit($0) }, buttons = inside.filter { targets[$0].role == "button" }
+        return links.first { Router.key(targets[$0].label) == name } ?? links.first ?? (buttons.count == 1 && fit(buttons[0], exact: false) ? buttons[0] : nil)
+    }
+
+    /// The owner wants something to open, so a last click that changed nothing has not done the job. "Select" and "click" ask for no more than the click.
+    public static func opens(_ request: String) -> Bool {
+        request.range(of: #"(?i)\b(open|show|go to|go back to|take me|bring up|pull up|switch to|play|start|launch|view)\b"#, options: .regularExpression) != nil
+    }
+
+    /// The owner wants the row itself, for a copy, a move or a delete.
+    public static func selects(_ request: String) -> Bool { request.range(of: #"(?i)\b(select|highlight)\b"#, options: .regularExpression) != nil }
+
+    /// Whether the screen answered a click on a row. A row that only became selected leaves the list as it was, apart from a button or two
+    /// that show up under the pointer. `before` and `now` are the controls of the same window.
+    public static func reacted(_ row: Target, before: [Target], now: [Target]) -> Bool {
+        func names(_ all: [Target]) -> Set<String> { Set(all.map { "\($0.role) \($0.label) \($0.checked.map { $0 ? "on" : "off" } ?? "")" }) }
+        let old = names(before), new = names(now)
+        return !now.contains { $0.role == row.role && $0.label == row.label } || old.symmetricDifference(new).count > 2
+    }
+
+    private static func matches(_ name: String, in targets: [Target], typing: Bool, rows: [Int?]) -> [Int] {
         let pool = targets.indices.filter { typing ? targets[$0].isField : targets[$0].role != "window button" }
         let wanted = Router.key(name)
         guard !wanted.isEmpty else { return [] }
@@ -139,7 +172,9 @@ public enum Step: Equatable, Sendable {
             let label = Router.key(targets[i].label), role = Router.key(targets[i].role)
             return !label.isEmpty && (label == wanted || role + " " + label == wanted)
         }
-        return exact.isEmpty ? pool.filter { !targets[$0].label.isEmpty && fits(name, targets[$0]) } : exact
+        let all = exact.isEmpty ? pool.filter { !targets[$0].label.isEmpty && fits(name, targets[$0]) } : exact
+        // A row and the control in it that opens it are one thing, not two.
+        return typing ? all : Set(all.map { opener($0, in: targets, rows: rows) ?? $0 }).sorted()
     }
 
     /// Whether a name match on a re-scan is the new control, not one the old screen had.
