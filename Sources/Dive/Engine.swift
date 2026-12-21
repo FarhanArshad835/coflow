@@ -99,6 +99,8 @@ private final class NoBrain: Brain {
     private var fast: Brain, spare: Brain, strong: Brain
     /// Which AI answers. Tests always use the Claude plan, so they never spend an API key.
     @Published private(set) var ai: ModelChoice
+    /// Why the chosen model did not work, shown in AI Model until another AI is chosen.
+    @Published private(set) var aiProblem: String?
     private static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Dive/brain")
 
     /// What already started while the owner is still talking.
@@ -661,7 +663,7 @@ private final class NoBrain: Brain {
         ahead = Ahead(id: ahead.id + 1)
         talk = []; trail = []
         (fast, spare, strong) = new
-        ai = choice
+        ai = choice; aiProblem = nil
         fast.warm()
         if spare !== fast { spare.warm() }
         if !testing { ModelChoice.saved = choice }
@@ -733,7 +735,7 @@ private final class NoBrain: Brain {
                 defer { j.deciding = nil }
                 do { try await self.work(text, early: scan, ahead: target == nil ? before : Ahead(), heard: heard); if !Task.isCancelled { self.ended(j) } }
                 catch is CancellationError { if !Task.isCancelled { self.ended(j) } }
-                catch { if !Task.isCancelled { j.failed = true; self.mark.failed = true; self.mark.why = Self.reason(error); self.mark.kind = String(describing: type(of: error)); self.log(); self.ended(j, error.localizedDescription) } }
+                catch { if !Task.isCancelled { if error is ModelRejected { self.aiProblem = error.localizedDescription }; j.failed = true; self.mark.failed = true; self.mark.why = Self.reason(error); self.mark.kind = String(describing: type(of: error)); self.log(); self.ended(j, error.localizedDescription) } }
             }
         }
         return j
@@ -1102,6 +1104,7 @@ private final class NoBrain: Brain {
         trail = did
         var shot = first, text: [String] = [], brain = guess?.brain ?? job.brain ?? fast, ready = guess, pointing = pointing, lastMiss: String?, finished = false
         var written: [String] = [], before: [String] = [], listed: [Target] = [], repeats = 0, slips = 0
+        var wordsOnly = false
         var windows = guess == nil ? places(job.earlier + " " + request) : nil
         job.places = guess?.places ?? []; job.picture = nil; job.looks = 0
         let began = ContinuousClock.now, awakeFor = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Working on a request")
@@ -1124,7 +1127,7 @@ private final class NoBrain: Brain {
             pointing = ""
             if let windows { job.places = windows }
             let sent = ContinuousClock.now
-            let lines = ready?.lines ?? brain.lines(for: turn, picture: pictures ? picture : nil)
+            let lines = Step.pieces(ready?.lines ?? brain.lines(for: turn, picture: pictures ? picture : nil))
             if ready != nil { mark.guessed = true; ready = nil }
             mark.rounds += 1
             var reading = false, seeing: Bool?, listing = false, again = false, ended = false, started = false
@@ -1174,7 +1177,7 @@ private final class NoBrain: Brain {
                     }
                     if sends { history.append("stopped before sending: the owner did not ask to send, so it stays a draft"); ended = true; continue }
                 }
-                if case .click(let n) = step, shot.targets.indices.contains(n - 1), !Step.names(line, shot.targets[n - 1]) {
+                if case .click(let n) = step, shot.targets.indices.contains(n - 1), !Step.names(line, shot.targets[n - 1], among: shot.targets) {
                     mark.mismatched += 1
                     history.append("stopped: control \(n) did not have the name you gave")
                     again = true
@@ -1224,6 +1227,12 @@ private final class NoBrain: Brain {
             }
             // A stopped run ends the stream early. That is not a bad plan.
             try Task.checkCancellation()
+            // A reply of words with no step gets one more turn. A fast model sometimes answers in a sentence.
+            if !started, !written.isEmpty, !wordsOnly {
+                wordsOnly = true
+                history.append("stopped: the reply had words but no step. Write only step lines; give an answer as say \"...\" then done")
+                continue rounds
+            }
             if !started { throw DiveError("I got a plan I could not read, so I stopped.") }
             if !again, !ended {
                 slips += 1

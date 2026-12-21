@@ -40,6 +40,7 @@ public enum SetupPrompt {
     - A server that speaks the OpenAI chat completions format (it calls <Address>/chat/completions with streaming). For example: OpenAI (https://api.openai.com/v1), OpenRouter (https://openrouter.ai/api/v1), Gemini (https://generativelanguage.googleapis.com/v1beta/openai), or a local Ollama (http://localhost:11434/v1) or LM Studio (http://localhost:1234/v1) on this Mac.
     - A fast model that follows short instructions well. A model that can read images helps when "Look at pictures" is on.
     - If I have a ChatGPT plan instead, I can pick "ChatGPT plan" and choose a model under "Model". Models under "Other models" also work but may be slower.
+    - If I have an Anthropic API key, I can pick "Claude API key (fast)" under "Provider" instead. It talks to Anthropic directly and has its own "API key" field with the same buttons.
 
     Where it goes in OsmoDive:
     1. Click the OsmoDive icon in the menu bar and choose "Show OsmoDive".

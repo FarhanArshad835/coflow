@@ -45,6 +45,8 @@ import SwiftUI
             ("window-listening-all-on", window(model { $0.handsFree = true; $0.nameOnly = true; $0.eyes = true; $0.showEyes = true; $0.instant = true }, .listening, height: 900)),
             ("window-listening-no-speech", window(model { $0.speechInstalled = false; $0.speechReady = false }, .listening)),
             ("window-ai-claude", window(model(), .ai)),
+            ("window-ai-claude-key", ai(.claudeKey(), found, height: 1000) { $0.key = "sk-ant-api03-000000000000000000"; $0.check = KeyCheck(ok: true, line: "The key works and the model is there.") }),
+            ("window-ai-chatgpt-rejected", window(model { $0.ai = ModelChoice(.chatgpt, model: "gpt-4.1-nano"); $0.aiProblem = ModelRejected(model: "gpt-4.1-nano").localizedDescription }, .ai, height: 860, connections: Connections(claude: .ready, chatgpt: .ready, local: nil))),
             ("window-ai-chatgpt-signed-out", window(model { $0.ai = ModelChoice(.chatgpt) }, .ai, height: 760)),
             ("window-ai-api-key", window(model { $0.ai = ModelChoice(.api, address: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-5.5") }, .ai, height: 840)),
             ("window-ai-local-none", window(model { $0.ai = ModelChoice(.local, address: "http://localhost:11434/v1") }, .ai, height: 840, connections: Connections(claude: .ready, chatgpt: .missing, local: nil))),

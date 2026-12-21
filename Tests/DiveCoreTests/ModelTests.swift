@@ -376,3 +376,15 @@ private func fakeConfig(_ host: String, _ status: Int, _ body: String) -> URLSes
     #expect(sent?.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01")
     #expect(sent?.value(forHTTPHeaderField: "Authorization") == nil)
 }
+
+@Test func codexModelRejectionIsPlainAndFinal() {
+    // The shape Codex 0.179 app-server sends for a model the ChatGPT plan does not offer.
+    let error: [String: Any] = ["message": "The 'gpt-4.1-nano' model is not supported when using Codex with a ChatGPT account.", "codexErrorInfo": "modelNotFound"]
+    let no = CodexSession.rejected(error, model: "gpt-4.1-nano")
+    #expect(no == ModelRejected(model: "gpt-4.1-nano"))
+    #expect(no?.localizedDescription == "Your ChatGPT plan does not offer the model gpt-4.1-nano. Pick another one in AI Model.")
+    #expect(CodexSession.rejected(["message": "The model is not supported when using Codex with a ChatGPT account."], model: "x-1")?.model == "x-1")
+    #expect(CodexSession.rejected(["message": "rate limit reached"], model: "gpt-5") == nil)
+    #expect(CodexSession.rejected(nil, model: "gpt-5") == nil)
+    #expect(!(ModelRejected(model: nil) as Error is BrainError))
+}

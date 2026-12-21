@@ -34,6 +34,12 @@ public struct ModelChoice: Codable, Equatable, Sendable {
         return url
     }
 
+    /// Claude with the owner's own Anthropic API key: Anthropic's own format, with the rules cached. Billed per token.
+    public static func claudeKey(model: String = AnthropicSession.quickModel, strong: String = AnthropicSession.strongModel) -> ModelChoice {
+        ModelChoice(.api, address: AnthropicSession.address, model: model, strong: strong)
+    }
+    public var isClaudeKey: Bool { kind == .api && (try? server()).map(AnthropicSession.serves) == true }
+
     /// Keys are saved per server, so a key never goes to another one.
     public var keyName: String? { (try? server()).flatMap { u in u.host.map { $0.lowercased() + (u.port.map { ":\($0)" } ?? "") } } }
 
@@ -41,13 +47,21 @@ public struct ModelChoice: Codable, Equatable, Sendable {
     public func brains(folder: URL, apps: [String], key: String?) throws -> (fast: Brain, spare: Brain, strong: Brain) {
         switch kind {
         case .claude:
-            return (ClaudeSession(model: "claude-sonnet-5-5", quick: true, folder: folder, apps: apps),
-                    ClaudeSession(model: "claude-sonnet-5-5", quick: true, folder: folder, apps: apps),
-                    ClaudeSession(model: "claude-opus-5-5", quick: false, folder: folder, apps: apps))
+            // Empty means the tested default. The owner can pick Sonnet for the quick lanes in the OsmoDive window.
+            let pick = model.trimmingCharacters(in: .whitespaces), hard = strong.trimmingCharacters(in: .whitespaces)
+            let quick = pick.isEmpty ? ClaudeSession.quickModel : pick
+            return (ClaudeSession(model: quick, quick: true, folder: folder, apps: apps),
+                    ClaudeSession(model: quick, quick: true, folder: folder, apps: apps),
+                    ClaudeSession(model: hard.isEmpty ? ClaudeSession.strongModel : hard, quick: false, folder: folder, apps: apps))
         case .chatgpt:
             // At low effort GPT models skipped asked-for steps in live tests. Medium matched Claude at 2 to 6 s a round.
             let quick = CodexSession(model: model, effort: "medium", folder: folder, apps: apps)
             return (quick, quick, CodexSession(model: strong.isEmpty ? model : strong, effort: "high", folder: folder, apps: apps))
+        case .api where isClaudeKey:
+            guard let key, !key.isEmpty else { throw BrainError("Paste your Anthropic API key first.") }
+            let pick = model.trimmingCharacters(in: .whitespaces), hard = strong.trimmingCharacters(in: .whitespaces)
+            let quick = AnthropicSession(model: pick.isEmpty ? AnthropicSession.quickModel : pick, key: key, strong: false, apps: apps)
+            return (quick, quick, AnthropicSession(model: hard.isEmpty ? AnthropicSession.strongModel : hard, key: key, strong: true, apps: apps))
         case .local, .api:
             let url = try server()
             if model.trimmingCharacters(in: .whitespaces).isEmpty { throw BrainError("Choose a model first.") }
