@@ -119,7 +119,9 @@ public enum Safety {
         for (i, word) in w.enumerated() where verbs.contains(word) {
             // "can" only counts as a no in "can't", which splits into "can t".
             // "No" counts only right before the verb and not as the first word: "no, send it" is a correction that wants it sent.
-            let before = w[max(0, i - 4)..<i].enumerated().contains { j, b in no.contains(b) && (b != "can" || w[max(0, i - 4) + j + 1] == "t") } || (i >= 2 && w[i - 1] == "no")
+            // Spanish and Italian put it first: "no envíes", "no inviare".
+            let noFirst = i >= 1 && w[i - 1] == "no" && (i >= 2 || !["send", "reply", "respond", "forward"].contains(word))
+            let before = w[max(0, i - 4)..<i].enumerated().contains { j, b in no.contains(b) && (b != "can" || w[max(0, i - 4) + j + 1] == "t") } || noFirst
             let after = w[(i + 1)..<min(w.count, i + 4)]
             // "Write a reply" names a thing, not the act of sending.
             let noun = i > 0 && ["a", "an", "the", "my", "your", "this", "that", "his", "her", "their"].contains(w[i - 1])

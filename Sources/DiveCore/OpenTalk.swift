@@ -4,16 +4,7 @@ import Foundation
 public enum OpenTalk: Equatable, Sendable {
     case ignore, stop, off, request
 
-    // The words in every language OsmoDive listens in are in Words.
-    private static let fillers = Words.set(Words.fillers)
-    private static let stops = Words.set(Words.stops)
-    private static let offs = Words.set(Words.offs)
-    private static let approvals = Words.set(Words.approvals)
-    private static let refusals = Words.set(Words.refusals)
-    private static let corrections = Words.set(Words.corrections)
-    private static let followers = Words.set(Words.follows)
-    /// Ending on one of these means the owner is only drawing breath.
-    private static let unfinished: Set<String> = Words.set(Words.unfinished).union(["and", "then", "the", "a", "an", "to", "for", "of", "in", "on", "with", "my", "or", "um", "uh", "so", "also", "called", "from", "at", "into", "because", "but", "that"])
+    // The words are in Words, by language. `words` is English plus the language picked under Listening.
 
     static func key(_ s: String) -> String {
         s.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : " " }.joined().split(separator: " ").joined(separator: " ")
@@ -27,11 +18,11 @@ public enum OpenTalk: Equatable, Sendable {
         phrases.contains { k == $0 || k.hasPrefix($0 + " ") }
     }
 
-    public static func kind(_ text: String) -> OpenTalk {
+    public static func kind(_ text: String, words: Spoken = .current) -> OpenTalk {
         let k = plain(text)
-        if k.isEmpty || fillers.contains(k) { return .ignore }
-        if offs.contains(k) { return .off }
-        return stops.contains(k) ? .stop : .request
+        if k.isEmpty || words.fillers.contains(k) { return .ignore }
+        if words.offs.contains(k) { return .off }
+        return words.stops.contains(k) ? .stop : .request
     }
 
     /// How speech recognition writes the name. "Osmo drive" and "Ozmo dive" are the same word misheard.
@@ -55,14 +46,14 @@ public enum OpenTalk: Equatable, Sendable {
     }
 
     /// The owner is changing the work that is running, such as "no, the other one" or "stop, use Safari instead".
-    public static func corrects(_ text: String) -> Bool {
-        if starts(plain(text), corrections) { return true }
+    public static func corrects(_ text: String, words: Spoken = .current) -> Bool {
+        if starts(plain(text), words.corrections) { return true }
         return key(text).range(of: #"^((oh|ok|okay|hey|sorry|please|and|but) )*(no|nope|not|stop|wait|hold on|actually|cancel|don t|do not|never mind|nevermind|i mean|i meant|wrong|instead|rather|leave (it|that)|forget (it|that))\b|\binstead\b|\bnot (that|this)( one)?$"#, options: .regularExpression) != nil
     }
 
     /// The words only make sense after the work that is still running, such as "then send it".
-    public static func follows(_ text: String) -> Bool {
-        if starts(plain(text), followers) { return true }
+    public static func follows(_ text: String, words: Spoken = .current) -> Bool {
+        if starts(plain(text), words.follows) { return true }
         return key(text).range(of: #"^(and then|then|after (that|this)|next|when|once)\b"#, options: .regularExpression) != nil
     }
 
@@ -83,10 +74,10 @@ public enum OpenTalk: Equatable, Sendable {
     /// Seconds of quiet that end a request: long when the sentence is plainly unfinished, short only for a bare "open <app>".
     /// Punctuation from a partial read is a guess, so it never shortens the wait.
     /// Engine treats anything under 1 as a whole request it may start planning, so keep unfinished at 1 or more.
-    public static func pause(after text: String) -> Double {
+    public static func pause(after text: String, words spoken: Spoken = .current) -> Double {
         let words = plain(text).split(separator: " ").map(String.init)
         guard let last = words.last else { return 0.8 }
-        if unfinished.contains(last) { return 2.2 }
+        if spoken.unfinished.contains(last) { return 2.2 }
         let tail = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if tail.hasSuffix(",") || tail.hasSuffix("...") || tail.hasSuffix("\u{2026}") || tail.hasSuffix("-") { return 1.6 }
         if needsObject.contains(last) { return 1.6 }
@@ -94,10 +85,10 @@ public enum OpenTalk: Equatable, Sendable {
     }
 
     /// An open microphone hears other people and videos, so it can refuse a risky step but never approve one.
-    public static func refuses(_ text: String) -> Bool {
-        refusals.contains(plain(text)) || kind(text) == .stop
+    public static func refuses(_ text: String, words: Spoken = .current) -> Bool {
+        words.refusals.contains(plain(text)) || kind(text, words: words) == .stop
     }
 
     /// A spoken yes to a question, from holding right Option only. The whole answer must be one of Words.approvals.
-    public static func approves(_ text: String) -> Bool { approvals.contains(plain(text)) }
+    public static func approves(_ text: String, words: Spoken = .current) -> Bool { words.approvals.contains(plain(text)) }
 }

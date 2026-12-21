@@ -83,13 +83,14 @@ It starts before you finish the sentence: "Open Spotify and..." opens Spotify wh
 Hands-free is off at launch. It switches off when the screen locks or sleeps, and after 30 quiet minutes. It lets go of the microphone while another app records.
 
 ## Languages
-OsmoDive listens in English unless you pick another language under Listening > Language: Czech, Danish, Dutch, Finnish, French, German, Greek, Croatian, Hungarian, Italian, Polish, Portuguese, Romanian, Russian, Slovak, Spanish, Swedish or Ukrainian. Speech stays on your Mac in every language.
+OsmoDive listens in English unless you pick another language under Listening > Language: Czech, Dutch, French, German, Italian, Polish, Portuguese, Slovak or Spanish. Speech stays on your Mac in every language.
 
-- **macOS hears it while you talk.** Only English comes installed for dictation on the Mac. Add your language under System Settings > Keyboard > Dictation once, and macOS downloads it. The Language row shows "Open Settings" until it is there.
-- **Parakeet writes the final words.** English uses Parakeet v2 as before. The other languages use Parakeet v3, which hears 25 European languages. "Set Up" installs the model for the language you picked, about 2.5 GB, pinned to one revision like v2. Hands-free needs it.
-- **Safety in every language.** Buttons that send, pay, delete, buy, install or sign out ask first in English, Czech, Slovak, German, Polish, French, Spanish, Italian, Portuguese and Dutch, whatever language you speak, because apps show buttons in the language of your Mac. The word lists are in `Sources/DiveCore/Words.swift`. Additions are welcome.
-- **Spoken "stop", yes and no** work in those languages too. A spoken yes only ever answers while you hold right Option. A single short word in another language than English is the hardest thing for Parakeet v3, so "Stop" is the surest way to stop in any language.
+- **Parakeet writes the words.** English uses Parakeet v2 as before. The other languages use Parakeet v3, about 2.5 GB, which "Set Up" installs for the language you picked, pinned to one revision like v2. Hold-to-talk and hands-free both need it.
+- **Live words while you talk come from macOS.** Only English comes installed for dictation on the Mac. Add your language under System Settings > Keyboard > Dictation and the words show while you speak. Until then, Parakeet writes the whole request when you let go of right Option.
+- **Safety in every language at once.** Buttons that send, pay, delete, buy, install or sign out ask first in English, Czech, Slovak, German, Polish, French, Spanish, Italian, Portuguese and Dutch, whatever language you speak, because apps show buttons in the language of your Mac. The lists are in `Sources/DiveCore/Words.swift`; additions are welcome.
+- **What you say counts in English and your language.** Spoken stop, stop listening, yes and no work in both. Other languages' words never count, so a Spanish "para" on TV does not stop an English speaker's work, and English behaves exactly as before. A spoken yes only ever answers while you hold right Option. Lone short words are the hardest thing for Parakeet v3, so "Stop" is the surest way to stop in any language.
 - The AI answers in the language you speak. Spoken replies in hands-free use a macOS voice for your language.
+- More languages Parakeet v3 hears (Danish, Greek, Swedish, Ukrainian and others) can join with their words in `Words.swift`.
 
 ## Two modes
 - **Ask before risky steps** (default): sending, deleting and paying wait for your Yes. In hands-free, Yes needs a click, because the microphone hears other people too.

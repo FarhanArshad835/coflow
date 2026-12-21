@@ -623,7 +623,7 @@ private final class NoBrain: Brain {
         jobs.removeAll { $0 === j }; refresh()
         if j.mark.steps > 0 { lastUse = .now }
         // The next request may depend on the one that failed, such as "send it" after a missed chat.
-        if failure != nil { waiting.removeAll(where: OpenTalk.follows) }
+        if failure != nil { waiting.removeAll { OpenTalk.follows($0) } }
         let last = j.mark.said && failure == nil
         finish(failure ?? j.line, long: last)
         next()

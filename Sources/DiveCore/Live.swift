@@ -10,10 +10,10 @@ public enum Live {
         public init(_ name: String, closed: Bool) { self.name = name; self.closed = closed }
     }
     private static let verbs: Set<String> = ["play", "search", "find", "look", "click", "type", "make", "create", "show", "tell", "write", "send", "open", "work", "go", "start", "check"]
-    private static let opens = Words.set(Words.openVerbs), joins = Words.set(Words.joins), articles = Words.set(Words.articles)
 
     /// The apps to open, in order, from the start of the sentence up to the first other kind of request.
-    public static func opens(_ text: String) -> [Lead] {
+    public static func opens(_ text: String, words spoken: Spoken = .current) -> [Lead] {
+        let opens = spoken.opens, joins = spoken.joins, articles = spoken.articles
         let joined = Router.clean(text).replacingOccurrences(of: #"[,.;!?]+(\s|$)"#, with: " and ", options: .regularExpression)
         // Punctuation at the very end of a partial sentence is a guess, not a pause.
         let words = OpenTalk.key(joined).split(separator: " ").map(String.init)

@@ -34,17 +34,17 @@ public struct SpeechLanguage: Hashable, Sendable, Identifiable {
 
     public static let key = "speechLanguage"
     public static let english = SpeechLanguage("en-US", "English (US)")
-    /// Languages that macOS can dictate on the Mac and Parakeet v3 hears.
+    /// Languages that macOS can dictate on the Mac, Parakeet v3 hears, and Words has safety and spoken words for.
+    /// Parakeet v3 hears more (Danish, Greek, Swedish, Ukrainian…): a language joins this list with its words in Words.
     public static let all: [SpeechLanguage] = [
         english, SpeechLanguage("en-GB", "English (UK)"),
-        SpeechLanguage("cs-CZ", "Čeština"), SpeechLanguage("da-DK", "Dansk"), SpeechLanguage("de-DE", "Deutsch"),
-        SpeechLanguage("el-GR", "Ελληνικά"), SpeechLanguage("es-ES", "Español"), SpeechLanguage("fi-FI", "Suomi"),
-        SpeechLanguage("fr-FR", "Français"), SpeechLanguage("hr-HR", "Hrvatski"), SpeechLanguage("hu-HU", "Magyar"),
-        SpeechLanguage("it-IT", "Italiano"), SpeechLanguage("nl-NL", "Nederlands"), SpeechLanguage("pl-PL", "Polski"),
-        SpeechLanguage("pt-BR", "Português (Brasil)"), SpeechLanguage("pt-PT", "Português (Portugal)"),
-        SpeechLanguage("ro-RO", "Română"), SpeechLanguage("ru-RU", "Русский"), SpeechLanguage("sk-SK", "Slovenčina"),
-        SpeechLanguage("sv-SE", "Svenska"), SpeechLanguage("uk-UA", "Українська"),
+        SpeechLanguage("cs-CZ", "Čeština"), SpeechLanguage("de-DE", "Deutsch"), SpeechLanguage("es-ES", "Español"),
+        SpeechLanguage("fr-FR", "Français"), SpeechLanguage("it-IT", "Italiano"), SpeechLanguage("nl-NL", "Nederlands"),
+        SpeechLanguage("pl-PL", "Polski"), SpeechLanguage("pt-BR", "Português (Brasil)"), SpeechLanguage("pt-PT", "Português (Portugal)"),
+        SpeechLanguage("sk-SK", "Slovenčina"),
     ]
+    /// The two-letter codes of `all`.
+    public static let codes = Set(all.map(\.code))
 
     /// The saved language. English until the owner picks another, so an update never changes how OsmoDive hears.
     public static func saved(_ stored: String?) -> SpeechLanguage { all.first { $0.id == stored } ?? english }
