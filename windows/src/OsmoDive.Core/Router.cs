@@ -51,6 +51,39 @@ public sealed class Router
         "keep scrolling down", "start scrolling down", "scroll through this", "scroll through the page", "scroll through this page", "continue scrolling",
     };
 
+    /// <summary>Tab and window shortcuts that also work with an app: "open a new tab in Edge" opens Edge, then presses Ctrl+T.</summary>
+    private static readonly (string Pattern, string[] Keys)[] Shortcuts =
+    {
+        (@"(open )?(a )?new tab", new[] { "ctrl", "t" }),
+        (@"(open )?(a )?new window", new[] { "ctrl", "n" }),
+        (@"close (the |this |that |my )?(current )?tab", new[] { "ctrl", "w" }),
+        (@"(reopen|re-open|bring back) (the )?(last )?closed tab|reopen (the )?last tab", new[] { "ctrl", "shift", "t" }),
+        (@"(go to |switch to )?(the )?next tab", new[] { "ctrl", "tab" }),
+        (@"(go to |switch to )?(the )?previous tab", new[] { "ctrl", "shift", "tab" }),
+    };
+
+    /// <summary>Speech can write "Control-W" for Control W.</summary>
+    private static string Unhyphen(string s) => Regex.Replace(s, "(?<=[a-z0-9])-(?=[a-z0-9])", " ", RegexOptions.CultureInvariant);
+
+    /// <summary>"Control W" or "Control-W" said alone: at least one modifier and one key.</summary>
+    private static List<string>? Chord(string low) =>
+        Hit(low, @"^(cmd|command|control|ctrl|option|alt|shift|win|windows)\b") && Keys.Parse(Unhyphen(low)) is { Count: >= 2 } keys ? keys : null;
+
+    /// <summary>A shortcut, alone or "in &lt;app&gt;". The app is opened or brought to the front first, so the keys reach it.</summary>
+    private static List<Step>? Shortcut(string text, string low)
+    {
+        foreach (var (pattern, keys) in Shortcuts)
+        {
+            if (Hit(low, "^(" + pattern + ")$")) return new List<Step> { new Step.Key(keys) };
+            var m = Regex.Match(low, "^(" + pattern + ") (in|on) ", RegexOptions.CultureInvariant);
+            if (!m.Success) continue;
+            var app = Strip(text[m.Length..], @"(?i)^(the|my) | (app|application|browser)$");
+            if (app.Length == 0 || Core.Text.Split(app, ' ').Count > 4 || Tasky(app)) return null;
+            return new List<Step> { new Step.Open(app), new Step.Key(keys) };
+        }
+        return null;
+    }
+
     public Local? Match(string raw, double now)
     {
         var text = Clean(raw); var low = text.ToLowerInvariant();
@@ -84,7 +117,9 @@ public sealed class Router
         }
         lastScroll = null;
         if (Fixed.TryGetValue(low, out var keys)) return Local.One(new Step.Key(keys));
-        if (Rest("press") is { } key && Keys.Parse(Strip(key, "(?i)^the ")) is { } pressed) return Local.One(new Step.Key(pressed));
+        if (Shortcut(text, low) is { } shortcut) return new Local.Steps(shortcut);
+        if (Chord(low) is { } chord) return Local.One(new Step.Key(chord));
+        if (Rest("press") is { } key && Keys.Parse(Unhyphen(Strip(key.ToLowerInvariant(), "^the "))) is { } pressed) return Local.One(new Step.Key(pressed));
         if (Sites.Match(text) is { } web) return Local.One(web);
         if (Rest("open") is { } name)
         {

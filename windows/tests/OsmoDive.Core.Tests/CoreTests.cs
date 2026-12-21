@@ -421,4 +421,18 @@ public class CoreTests
             Assert.True(Go("Mail", "OUTLOOK.EXE", t) is Verdict.Allow, t);
         Assert.True(Go("Terminal", "WindowsTerminal.exe", "go to the window on the left") is not Verdict.Allow && Go("Terminal", "WindowsTerminal.exe", "go to Terminal") is not Verdict.Allow);
     }
+
+    [Fact]
+    public void TabShortcutsAndSpokenChordsNeedNoAI()
+    {
+        var r = new Router();
+        foreach (var said in new[] { "Open a new tab in Edge.", "open new tab in Edge", "new tab in the Edge app" })
+            Assert.Equal(new Local.Steps(new Step[] { new Step.Open("Edge"), new Step.Key(new[] { "ctrl", "t" }) }), r.Match(said, 0));
+        Assert.Equal(new Local.Steps(new Step[] { new Step.Open("Chrome"), new Step.Key(new[] { "ctrl", "w" }) }), r.Match("close the tab in Chrome", 0));
+        Assert.Equal(Steps(new Step.Key(new[] { "ctrl", "shift", "t" })), r.Match("reopen the closed tab", 0));
+        Assert.Null(r.Match("open a new tab in Edge and search for cats", 0));
+        foreach (var said in new[] { "Control W.", "Control-W", "ctrl+w", "press Control-W", "Command W" })
+            Assert.Equal(Steps(new Step.Key(new[] { "ctrl", "w" })), r.Match(said, 0));
+        foreach (var other in new[] { "control", "control panel", "shift" }) Assert.Null(r.Match(other, 0));
+    }
 }

@@ -264,4 +264,56 @@ public class ModelTests
         var r = await Collect(s);
         Assert.Empty(r.Lines); Assert.NotNull(r.Error);
     }
+
+    /// <summary>Answers by path, like a local Ollama or LM Studio.</summary>
+    private sealed class LocalServer(Dictionary<string, (int Status, string Body)> replies) : HttpMessageHandler
+    {
+        public readonly Dictionary<string, string> Bodies = new();
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            Bodies[path] = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
+            var (status, body) = replies.TryGetValue(path, out var r) ? r : (404, "");
+            return new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, "application/x-ndjson") };
+        }
+    }
+
+    private static string Nd(params object[] rows) => string.Concat(rows.Select(r => JsonSerializer.Serialize(r) + "\n"));
+
+    [Fact]
+    public async Task OllamaGetsItsOwnChatWithThinkingOffAndRoomForTheRules()
+    {
+        var stream = Nd(
+            new { message = new { role = "assistant", content = "", thinking = "Maybe open Edge" }, done = false },
+            new { message = new { role = "assistant", content = "<think>open Edge\n</think>\nkey ctrl" }, done = false },
+            new { message = new { role = "assistant", content = "+t\nlook" }, done = false },
+            new { message = new { role = "assistant", content = "" }, done = true, done_reason = "stop" });
+        var fake = new LocalServer(new() { ["/api/version"] = (200, "{\"version\":\"0.40.11\"}"), ["/api/chat"] = (200, stream) });
+        var r = await Collect(new ServerSession(new Uri("http://localhost:11434/v1"), "qwen3:4b", null, true, handler: fake));
+        Assert.Equal(new[] { "key ctrl+t", "look" }, r.Lines); Assert.Null(r.Error);
+        var body = JsonDocument.Parse(fake.Bodies["/api/chat"]).RootElement;
+        Assert.False(body.GetProperty("think").GetBoolean()); Assert.False(body.GetProperty("shift").GetBoolean());
+        Assert.Equal(ServerSession.Context, body.GetProperty("options").GetProperty("num_ctx").GetInt32());
+        Assert.Equal("30m", body.GetProperty("keep_alive").GetString());
+        Assert.False(fake.Bodies.ContainsKey("/v1/chat/completions"));
+    }
+
+    [Fact]
+    public async Task ALocalModelThatOnlyThinksSaysSo()
+    {
+        var stream = Nd(new { message = new { role = "assistant", content = "", thinking = "Hmm" }, done = false },
+                        new { message = new { role = "assistant", content = "" }, done = true, done_reason = "length" });
+        var fake = new LocalServer(new() { ["/api/version"] = (200, "{\"version\":\"0.40.11\"}"), ["/api/chat"] = (200, stream) });
+        var r = await Collect(new ServerSession(new Uri("http://localhost:11434/v1"), "qwen3:4b", null, true, handler: fake));
+        Assert.Empty(r.Lines); Assert.Contains("thinking", r.Error);
+    }
+
+    [Fact]
+    public async Task OtherLocalServersKeepTheOpenAIFormat()
+    {
+        var fake = new LocalServer(new() { ["/v1/chat/completions"] = (200, Chunk("click 8\n") + Chunk("done", "stop") + "data: [DONE]\n\n") });
+        var r = await Collect(new ServerSession(new Uri("http://localhost:1234/v1"), "m", null, true, handler: fake));
+        Assert.Equal(new[] { "click 8", "done" }, r.Lines);
+        Assert.Equal(ServerSession.LocalAnswer, JsonDocument.Parse(fake.Bodies["/v1/chat/completions"]).RootElement.GetProperty("max_tokens").GetInt32());
+    }
 }

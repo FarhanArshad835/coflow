@@ -659,14 +659,18 @@ private final class NoBrain: Brain {
         hands = job.id
     }
     /// An app can look like the front one a moment before it gets the keys. Typing then lands in the app before it.
+    /// A busy Mac, such as one running a local model, can take over a second to hand over the keys, so it raises again before it gives up.
     private func keysGo(to f: Front) async throws {
-        for n in 0..<50 {
-            let now = await screen.typing()
+        var now: pid_t?
+        for n in 0..<100 {
+            now = await screen.typing()
             if now == f.pid { return }
-            if n == 20 { await screen.raise(f) }
+            if n % 25 == 15 { await screen.raise(f) }
             try await sleepMS(20)
         }
-        throw Miss("\(f.name) did not take the keyboard.")
+        // Never press into another app. Say which app should have had the keys, and which one has them.
+        let other = now.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }.map { " \($0) has it, so I pressed nothing." } ?? " I pressed nothing."
+        throw Miss("\(f.name) did not take the keyboard.\(other)")
     }
     private func dropHands() { if hands == job.id { hands = nil } }
 
@@ -764,7 +768,7 @@ private final class NoBrain: Brain {
         case .stop: show("Stopped"); return
         case .steps(let steps):
             if case .open(let name)? = steps.first, apps.find(name) == nil { break }
-            if case .open(let name)? = steps.first, ahead.names == [name.searchKey] {
+            if case .open(let name)? = steps.first, steps.count == 1, ahead.names == [name.searchKey] {
                 mark.lane = "live"
                 _ = await ahead.shot?.value
                 return log()
