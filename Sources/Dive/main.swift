@@ -314,6 +314,7 @@ extension HUDState {
         if CommandLine.arguments.contains("--bench-find") { rows = await find(engine); return save(rows) }
         if CommandLine.arguments.contains("--bench-together") { rows = await together(engine); return save(rows) }
         if CommandLine.arguments.contains("--bench-places") { rows = await places(engine); return save(rows) }
+        if CommandLine.arguments.contains("--bench-keys") { rows = await tabKeys(engine); return save(rows) }
         if CommandLine.arguments.contains("--bench-modes") { rows = await modes(engine); return save(rows) }
         let web = CommandLine.arguments.contains("--bench-web"), music = CommandLine.arguments.contains("--bench-spotify")
         let script = music ? ["search Coldplay on Spotify", "open Spotify and search for Daft Punk", "open Calculator", "open Spotify, search for Radiohead and open the artist page", "open Calculator", "open Spotify and show me my Liked Songs", "in Spotify type Coldplay in the search box"]
@@ -521,6 +522,42 @@ extension HUDState {
                          "answer_words": said.count, "answer_words_on_screen": said.filter { seen.contains($0) }.count, "reclaimed": engine.reclaimed, "fronts": engine.fronts, "names_it": engine.status.lowercased().contains(word), "touches": engine.touches])
             try? await sleepMS(500)
         }
+        return rows
+    }
+
+    /// Tab and window commands with one request and with two. It closes only Finder windows it opened itself.
+    /// It follows the exact window that had the focus, so other windows that were opened cannot change the answer.
+    private static func tabKeys(_ engine: Engine) async -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        let finder = "com.apple.finder", screen = Screen()
+        engine.fence = [finder, "com.apple.calculator"]; engine.asks = false
+        func pid() -> pid_t { NSRunningApplication.runningApplications(withBundleIdentifier: finder).first?.processIdentifier ?? 0 }
+        func wait() async { for _ in 0..<800 where engine.running { try? await sleepMS(25) } }
+        func say(_ t: String) async { engine.handle(t, from: .now); await wait(); try? await sleepMS(900) }
+        func has(_ list: [Win], _ w: Win) -> Bool { list.contains { $0 == w } }
+        let before = await screen.windows(pid())
+        for together in [false, true] {
+            let start = await screen.windows(pid())
+            await say("new window in Finder")
+            let now = await screen.windows(pid()), mine = await screen.focused(pid())
+            // More than one means that opening Finder made a window before the key did.
+            var row: [String: Any] = ["mode": together ? "two requests, close the tab in Finder" : "one request, Command-W", "opened": now.filter { !has(start, $0) }.count]
+            guard let mine, has(now, mine), !has(start, mine), Front.current()?.bundle == finder else {
+                row["skipped"] = "The front window is not one this test opened."; rows.append(row); continue
+            }
+            var most = 0
+            if together { engine.handle("open Calculator, clear it and work out 45 plus 6", from: .now) }
+            engine.handle(together ? "close the tab in Finder" : "Command-W", from: .now)
+            for _ in 0..<800 where engine.running { most = max(most, engine.rows.count); try? await sleepMS(25) }
+            row["status"] = engine.status; row["failed"] = engine.lastTiming["failed"]; row["total_ms"] = engine.lastTiming["total_ms"]
+            var left = await screen.windows(pid())
+            for _ in 0..<60 where has(left, mine) { try? await sleepMS(25); left = await screen.windows(pid()) }
+            row["closed_the_window_in_front"] = !has(left, mine)
+            row["others_kept"] = now.allSatisfy { $0 == mine || has(left, $0) }
+            if together { row["most_at_once"] = most; await say("open Calculator"); row["display"] = await engine.calculatorDisplay() }
+            rows.append(row)
+        }
+        for w in await screen.windows(pid()) where !has(before, w) { await screen.close(w) }
         return rows
     }
 

@@ -549,3 +549,17 @@ private func typicalMiss(_ fit: GazeFit, turn: Double, shift: Double) -> Double 
     let text = try String(contentsOf: readme, encoding: .utf8)
     #expect(text.contains(Router.builtInMarkdown), "Copy Router.builtInMarkdown into the README")
 }
+
+@Test func keysNeverGoToAnotherApp() {
+    let finder: Int32 = 10, safari: Int32 = 20
+    // The app has the keyboard: go at once, with one request or several.
+    for alone in [true, false] {
+        #expect(KeyOwner.ready(owner: finder, wanted: finder, ownerIsApp: true, alone: alone))
+        #expect(!KeyOwner.ready(owner: safari, wanted: finder, ownerIsApp: true, alone: alone))
+    }
+    // Unknown, or a system panel: fine for one request, not while another one moves the apps around.
+    #expect(KeyOwner.ready(owner: nil, wanted: finder, ownerIsApp: false, alone: true))
+    #expect(KeyOwner.ready(owner: 30, wanted: finder, ownerIsApp: false, alone: true))
+    #expect(!KeyOwner.ready(owner: nil, wanted: finder, ownerIsApp: false, alone: false))
+    #expect(!KeyOwner.ready(owner: 30, wanted: finder, ownerIsApp: false, alone: false))
+}

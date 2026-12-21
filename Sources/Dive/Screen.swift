@@ -76,6 +76,15 @@ actor Screen {
     /// The window the owner would type into.
     func focused(_ pid: pid_t) -> Win? { element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute).map(Win.init) }
 
+    /// The ordinary windows of an app, without the helper windows macOS lists beside them.
+    func windows(_ pid: pid_t) -> [Win] {
+        (copy(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement] ?? [])
+            .filter { copy($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole }.map(Win.init)
+    }
+
+    /// Test mode only: presses the close button of a window the test opened.
+    func close(_ w: Win) { if let b = element(w.element, kAXCloseButtonAttribute) { AXUIElementPerformAction(b, kAXPressAction as CFString) } }
+
     func exists(_ front: Front) -> Bool { front.window.map { copy($0.element, kAXRoleAttribute) != nil } ?? false }
 
     /// Brings one window to the front, also over another window of the same app.

@@ -660,11 +660,13 @@ private final class NoBrain: Brain {
     }
     /// An app can look like the front one a moment before it gets the keys. Typing then lands in the app before it.
     /// A busy Mac, such as one running a local model, can take over a second to hand over the keys, so it raises again before it gives up.
+    /// When the app already has them this is one quick question to macOS, with no wait.
     private func keysGo(to f: Front) async throws {
         var now: pid_t?
         for n in 0..<100 {
             now = await screen.typing()
-            if now == f.pid { return }
+            let app = now == f.pid ? nil : now.flatMap { NSRunningApplication(processIdentifier: $0) }
+            if KeyOwner.ready(owner: now, wanted: f.pid, ownerIsApp: app?.activationPolicy == .regular, alone: jobs.count < 2) { return }
             if n % 25 == 15 { await screen.raise(f) }
             try await sleepMS(20)
         }
@@ -1184,7 +1186,8 @@ private final class NoBrain: Brain {
         if !opens {
             if lastHands != job.id { try await bring(home) }
             else if panel == nil, Front.current()?.pid != home.pid, shot != nil { return nil }
-            if jobs.count > 1, panel == nil { try await keysGo(to: home) }
+            let types = switch step { case .key, .type: true; default: false }
+            if types || jobs.count > 1, panel == nil { try await keysGo(to: home) }
         } else if let w = page?.window { try await bring(w) }
         lastHands = job.id
         let old = page?.fresh == true ? await screen.focused(Front.current()?.pid ?? 0) : nil
