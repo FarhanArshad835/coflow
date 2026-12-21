@@ -460,3 +460,16 @@ private func fakeConfig(_ host: String, _ status: Int, _ body: String) -> URLSes
     #expect(sent?.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01")
     #expect(sent?.value(forHTTPHeaderField: "Authorization") == nil)
 }
+
+/// DIVE_LIVE_OLLAMA=qwen3:8b swift test --filter liveOllama. Needs a running Ollama that has the model. Nothing leaves this Mac.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE_OLLAMA"] != nil)) func liveOllama() async {
+    let model = ProcessInfo.processInfo.environment["DIVE_LIVE_OLLAMA"]!
+    let s = ServerSession(URL(string: "http://localhost:11434/v1")!, model: model, key: nil, local: true, apps: ["Mail", "Notes", "Safari"])
+    let targets = ["Get Mail", "New Message", "Reply"].map { Target(role: "button", label: $0) } + [Target(role: "row", label: "Anna Lee, Dinner Friday")]
+    for request in ["open the email from Anna", "what is the capital of France"] {
+        let start = ContinuousClock.now
+        let r = await collect(s, Prompt.turn(app: "Mail", targets: targets, request: request, history: []))
+        print("LIVE Ollama \(model): \(request) -> \(r.lines) in \(ContinuousClock.now - start) \(r.error ?? "")")
+        #expect(r.error == nil); #expect(!r.lines.isEmpty)
+    }
+}

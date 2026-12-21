@@ -13,8 +13,9 @@ public final class ServerSession: Brain, @unchecked Sendable {
     /// Ollama's default context is 4096 tokens on a Mac with less than 24 GB for the GPU. The rules and app names alone are
     /// about 2,500 tokens, so with a screen the start of the prompt was cut without a word. 16K holds the rules, a full list and some read text.
     static let context = 16_384
-    /// Steps are short lines. A plan of 30 steps is about 500 tokens.
-    static let answer = 1_024, localAnswer = 2_048
+    /// A reply cut at the limit is an error, so these only stop a runaway. A plan of 30 steps is about 500 tokens.
+    /// Other local servers may think first, and we cannot switch that off for them, so they get more.
+    static let answer = 2_048, localAnswer = 8_192
 
     public init(_ server: URL, model: String, key: String?, local: Bool, apps: [String] = [], configuration: URLSessionConfiguration = .ephemeral) {
         self.server = server
@@ -23,8 +24,8 @@ public final class ServerSession: Brain, @unchecked Sendable {
         system = Prompt.instructions(apps: apps)
         configuration.urlCache = nil; configuration.httpShouldSetCookies = false
         // Without a byte, then in total. A local model may first have to load, and some servers send empty lines while they wait.
-        configuration.timeoutIntervalForRequest = local ? 90 : 45
-        configuration.timeoutIntervalForResource = local ? 180 : 90
+        configuration.timeoutIntervalForRequest = local ? 300 : 45
+        configuration.timeoutIntervalForResource = local ? 300 : 90
         net = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }
     deinit { net.invalidateAndCancel() }

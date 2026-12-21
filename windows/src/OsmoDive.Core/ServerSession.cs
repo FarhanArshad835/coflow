@@ -25,8 +25,8 @@ public sealed class ServerSession : IBrain, IDisposable
     /// <summary>Ollama's default context is 4096 tokens on a PC with less than 24 GB of graphics memory. The rules and app names
     /// alone are about 2,500 tokens, so with a screen the start of the prompt was cut without a word.</summary>
     public const int Context = 16_384;
-    /// <summary>Steps are short lines. A plan of 30 steps is about 500 tokens.</summary>
-    public const int Answer = 1_024, LocalAnswer = 2_048;
+    /// <summary>A reply cut at the limit is an error, so these only stop a runaway. Other local servers may think first, so they get more.</summary>
+    public const int Answer = 2_048, LocalAnswer = 8_192;
     private readonly string model;
     private readonly string? key;
     private readonly bool local;
@@ -45,8 +45,8 @@ public sealed class ServerSession : IBrain, IDisposable
         this.model = model.Trim(); this.key = key; this.local = local;
         system = Prompt.Instructions(apps ?? Array.Empty<string>());
         // Without a byte, then in total. A local model may first have to load, and some servers send empty lines while they wait.
-        idle = TimeSpan.FromSeconds(local ? 90 : 45);
-        total = TimeSpan.FromSeconds(local ? 180 : 90);
+        idle = TimeSpan.FromSeconds(local ? 300 : 45);
+        total = TimeSpan.FromSeconds(local ? 300 : 90);
         net = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }, handler is null) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
