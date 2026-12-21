@@ -17,6 +17,7 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 - Any click or key press by you stops it. So does saying stop, locking the PC, or sleep.
 - A pill at the bottom of the screen shows what it does. It stays on one screen for a whole request and is left out of screenshots and screen recordings.
 - Problems are written to `%LOCALAPPDATA%\OsmoDive\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
+- Timings of each request (speech, screen reads, Claude, first action), never your words, are written to `timings.jsonl` in the same folder.
 - Anonymous usage data (timings, errors, which features are used) goes to PostHog, on by default. Never your words, speech, screen, app names or files. Turn it off in settings under "Share anonymous usage data", or set `OSMODIVE_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. The welcome window says so in one line. Every event and property is listed in the main README under [Privacy and analytics](../README.md#privacy-and-analytics). The queue and the random install ID live in `%LOCALAPPDATA%\OsmoDive\analytics`. CI runs set `OSMODIVE_NO_ANALYTICS=1`.
 
 ## What comes later

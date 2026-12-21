@@ -1,10 +1,10 @@
 import DiveCore
 import SwiftUI
 
-/// The "Voice" setting: OsmoDive's own speech (default), or a speech-to-speech model the owner connects with their own key.
-/// Self-contained, so it can move anywhere in the window.
-struct VoiceSettings: View {
-    @ObservedObject var engine: Engine
+/// The "Voice" setting on the Listening page: OsmoDive's own speech (default), or a speech-to-speech model
+/// the owner connects with their own key.
+struct VoiceSettings<M: DiveModel>: View {
+    @ObservedObject var engine: M
     @ObservedObject private var link = VoiceLink.shared
     @State private var draft = VoiceChoice.saved
     @State private var saved = VoiceChoice.saved
@@ -13,37 +13,51 @@ struct VoiceSettings: View {
 
     /// Read from the keychain only when the provider changes or a key is saved.
     @State private var hasKey = false
-    private func checkKey() { hasKey = draft.provider.host.flatMap { KeyStore.read($0) }.map { !$0.isEmpty } ?? false }
+    private func checkKey() { hasKey = engine.voiceKeySaved(draft.provider) }
+
+    private var footer: String {
+        var lines = [VoiceTools.privacyNote(draft.provider)]
+        if draft.provider != .local { lines.append("Holding right ⌥ still uses OsmoDive's own speech. Voice requests always ask before risky steps.") }
+        if draft.provider == .elevenlabs { lines.append("The agent needs OsmoDive's four client tools. See docs/VOICE.md.") }
+        return lines.joined(separator: " ")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker(selection: $draft.provider) {
-                ForEach(VoiceProvider.allCases, id: \.self) { p in Text(p == .local ? "OsmoDive (default)" : p.title).tag(p) }
-            } label: { Text("Voice").font(.headline) }
-            Text(VoiceTools.privacyNote(draft.provider))
-                .foregroundStyle(draft.provider == .local ? Color.secondary : Color.orange).font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
-            if draft.provider != .local {
-                if draft.provider == .elevenlabs {
-                    TextField("Agent ID", text: $draft.agent)
-                    Text("The agent needs OsmoDive's four client tools. See docs/VOICE.md.").foregroundStyle(.secondary).font(.subheadline)
-                } else {
-                    TextField("Model (empty: \(draft.provider.defaultModel))", text: $draft.model)
+        VStack(alignment: .leading, spacing: Space.s) {
+            SettingsSection("Voice", footer: footer) {
+                SettingRow("Voice", symbol: "person.wave.2.fill", tint: .pink,
+                           detail: draft.provider == .local ? "OsmoDive hears you and answers on this Mac." : "Talk with a voice model that uses OsmoDive for you.",
+                           badge: draft.provider == .local ? nil : "Beta") {
+                    Picker("Voice", selection: $draft.provider) {
+                        ForEach(VoiceProvider.allCases, id: \.self) { p in Text(p == .local ? "OsmoDive (default)" : p.title).tag(p) }
+                    }
+                    .labelsHidden().fixedSize()
                 }
-                SecureField(keyLabel, text: $key)
-                HStack {
-                    if draft != saved || !key.isEmpty { Button("Save") { save() }.buttonStyle(.borderedProminent) }
-                    Button(link.live ? "End conversation" : "Start talking") { link.toggle(engine) }
-                        .disabled(draft != saved || !key.isEmpty)
-                    Spacer()
+                if draft.provider != .local {
+                    RowDivider()
+                    field(draft.provider == .elevenlabs ? "Agent ID" : "Model") {
+                        if draft.provider == .elevenlabs {
+                            TextField("Agent ID", text: $draft.agent, prompt: Text("Your ElevenLabs agent"))
+                        } else {
+                            TextField("Model", text: $draft.model, prompt: Text(draft.provider.defaultModel))
+                        }
+                    }
+                    RowDivider()
+                    field("API key") { SecureField(keyLabel, text: $key, prompt: Text(keyPrompt)) }
                 }
-                Text("Double-tap right Option to start or end it. Holding right Option still uses OsmoDive's own speech.")
-                    .foregroundStyle(.secondary).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-            } else if draft != saved {
-                Button("Save") { save() }.buttonStyle(.borderedProminent)
             }
-            if !link.state.isEmpty { Text(link.state).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            if !message.isEmpty { Text(message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: Space.m) {
+                if let line = [link.state, message].first(where: { !$0.isEmpty }) {
+                    Text(line).font(.rowDetail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if draft != saved || !key.isEmpty {
+                    Button("Save") { save() }.buttonStyle(.borderedProminent).tint(.dive)
+                } else if draft.provider != .local {
+                    Button(link.live ? "End Conversation" : "Start Talking") { engine.toggleVoice() }
+                        .buttonStyle(.borderedProminent).tint(link.live ? .red : .dive)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textFieldStyle(.roundedBorder)
@@ -51,9 +65,19 @@ struct VoiceSettings: View {
         .onAppear { checkKey() }
     }
 
-    private var keyLabel: String {
-        let base = draft.provider == .elevenlabs ? "ElevenLabs API key (empty for a public agent)" : "\(draft.provider.company) API key"
-        return hasKey ? base + ", saved. Empty: keep it" : base
+    /// A labelled line inside the group.
+    private func field<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: Space.m) {
+            Text(label).font(.rowTitle).frame(width: 104, alignment: .leading)
+            content()
+        }
+        .padding(.horizontal, Space.m).padding(.vertical, 9)
+    }
+
+    private var keyLabel: String { draft.provider == .elevenlabs ? "ElevenLabs API key" : "\(draft.provider.company) API key" }
+    private var keyPrompt: String {
+        if hasKey { return "Saved. Empty keeps it" }
+        return draft.provider == .elevenlabs ? "Empty for a public agent" : "\(draft.provider.company) API key"
     }
 
     private func save() {
@@ -62,7 +86,7 @@ struct VoiceSettings: View {
             if !key.isEmpty, let host = draft.provider.host { try KeyStore.save(key.trimmed, for: host); key = ""; checkKey() }
             if link.live { link.stop("Voice conversation ended: the setting changed.") }
             VoiceChoice.saved = draft; saved = draft
-            message = draft.provider == .local ? "OsmoDive's own speech is on." : "Saved. Press Start talking or double-tap right Option."
+            message = draft.provider == .local ? "OsmoDive's own speech is on." : "Saved. Press Start Talking or double-tap right ⌥."
         } catch { message = error.localizedDescription }
     }
 }

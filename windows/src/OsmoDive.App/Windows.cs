@@ -685,7 +685,8 @@ internal sealed class Tray : IDisposable
         return Draw();
     }
 
-    /// <summary>A plain ring. The handle from GetHicon is copied into a managed icon and then freed.</summary>
+    /// <summary>The app mark (five grey bars and a white dot on a black tile, as in OsmoDive.ico), at 32 pixels.
+    /// The handle from GetHicon is copied into a managed icon and then freed.</summary>
     private static Drawing.Icon Draw()
     {
         using var bmp = new Drawing.Bitmap(32, 32);
@@ -693,10 +694,27 @@ internal sealed class Tray : IDisposable
         {
             g.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.Clear(Drawing.Color.Transparent);
-            using var pen = new Drawing.Pen(Drawing.Color.FromArgb(232, 138, 60), 5);
-            g.DrawEllipse(pen, 5, 5, 22, 22);
-            using var dot = new Drawing.SolidBrush(Drawing.Color.White);
-            g.FillEllipse(dot, 13, 13, 6, 6);
+            // The icon's own numbers, in its 1024-pixel square: tile from 100 to 924.
+            float S(float v) => (v - 100) * 32f / 824f;
+            using (var tile = new Drawing.Drawing2D.GraphicsPath())
+            {
+                const float r = 7f;
+                tile.AddArc(0, 0, r * 2, r * 2, 180, 90); tile.AddArc(32 - r * 2, 0, r * 2, r * 2, 270, 90);
+                tile.AddArc(32 - r * 2, 32 - r * 2, r * 2, r * 2, 0, 90); tile.AddArc(0, 32 - r * 2, r * 2, r * 2, 90, 90);
+                tile.CloseFigure();
+                using var black = new Drawing.SolidBrush(Drawing.Color.FromArgb(12, 12, 12));
+                g.FillPath(black, tile);
+            }
+            using var grey = new Drawing.SolidBrush(Drawing.Color.FromArgb(107, 107, 107));
+            foreach (var (x, top, bottom) in new (float, float, float)[] { (216, 447, 576), (345, 370, 653), (473, 228, 512), (603, 370, 653), (731, 447, 576) })
+            {
+                float w = 77 * 32f / 824f;
+                using var bar = new Drawing.Drawing2D.GraphicsPath();
+                bar.AddArc(S(x), S(top), w, w, 180, 180); bar.AddArc(S(x), S(bottom) - w, w, w, 0, 180); bar.CloseFigure();
+                g.FillPath(grey, bar);
+            }
+            using var dot = new Drawing.SolidBrush(Drawing.Color.FromArgb(248, 248, 246));
+            g.FillEllipse(dot, S(428), S(621), 168 * 32f / 824f, 168 * 32f / 824f);
         }
         var handle = bmp.GetHicon();
         try

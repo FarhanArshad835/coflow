@@ -18,8 +18,14 @@ internal sealed record MicDevice(string Id, string Name, bool IsDefault);
 /// </summary>
 internal sealed class Mic : IDisposable
 {
-    /// <summary>Recording goes on this long after the key comes up, so the last word is not cut.</summary>
+    /// <summary>Recording goes on at most this long after the key comes up, so the last word is not cut.</summary>
     public const int TailMs = 250;
+    /// <summary>
+    /// It always goes on this long: buffers arrive every 20 ms, so the newest sound is up to about 40 ms late. After that
+    /// the tail ends as soon as the last 150 ms are quiet (<see cref="AudioMath.TailQuiet"/>), which is the usual case when
+    /// the owner stopped talking before letting go.
+    /// </summary>
+    public const int ShortestTailMs = 100;
     /// <summary>With pre-roll on, this much sound from before the key press is kept.</summary>
     public const int PreRollMs = 300;
 
@@ -149,13 +155,34 @@ internal sealed class Mic : IDisposable
         }).GetAwaiter().GetResult();
     }
 
-    /// <summary>Ends the take after the tail and returns its audio as 16 kHz mono, the loudest sample and how long the key was held.</summary>
-    public async Task<(float[] Audio, float Loudest, TimeSpan Held)?> End()
+    /// <summary>
+    /// Ends the take after the tail and returns its audio as 16 kHz mono, the loudest sample, how long the key was held
+    /// and how long the tail ran.
+    /// </summary>
+    public async Task<(float[] Audio, float Loudest, TimeSpan Held, double TailMs)?> End()
     {
-        TimeSpan held; int id;
-        lock (gate) { if (!taking) return null; held = DateTime.UtcNow - began; id = takeId; }
-        await Task.Delay(TailMs);
-        lock (gate) if (!taking || takeId != id) return null;   // stopped, or a new take began, during the tail
+        TimeSpan held; int id; float peak;
+        lock (gate)
+        {
+            if (!taking) return null;
+            held = DateTime.UtcNow - began; id = takeId;
+            // The spoken peak without the key clicks, read once at key up.
+            peak = AudioMath.SpeechPeak(take, rate, take.Count);
+        }
+        var tail = System.Diagnostics.Stopwatch.StartNew();
+        await Task.Delay(ShortestTailMs);
+        while (true)
+        {
+            bool quiet;
+            lock (gate)
+            {
+                if (!taking || takeId != id) return null;   // stopped, or a new take began, during the tail
+                quiet = AudioMath.TailQuiet(take, rate, peak);
+            }
+            if (quiet || tail.ElapsedMilliseconds >= TailMs) break;
+            await Task.Delay(20);
+        }
+        var tailMs = tail.Elapsed.TotalMilliseconds;
         if (!preRoll) await Task.Run(StopDeviceAsync);
         List<float> audio; int from; float loud;
         lock (gate)
@@ -169,7 +196,7 @@ internal sealed class Mic : IDisposable
         if (!preRoll) await Task.Run(CloseDevice);
         else if (stale) Reopen();
         var resampled = from <= 0 ? Array.Empty<float>() : await Task.Run(() => AudioMath.Resample(audio, from));
-        return (resampled, loud, held);
+        return (resampled, loud, held, tailMs);
     }
 
     /// <summary>Drops the take. The device closes unless pre-roll keeps it open.</summary>

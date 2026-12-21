@@ -92,6 +92,71 @@ public enum Safety {
 
     private static func hit(_ pattern: String, _ text: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
 
+    /// A click that sends a message or mail.
+    public static func sends(_ target: Target) -> Bool { hit(#"(?i)^\s*send\b"#, target.label) }
+
+    /// The owner's own words ask to send: "send", "reply", "forward", or a request that starts with "text", "message" or "tell".
+    /// "Write an email to Bob saying hi" does not: that ends at the filled draft. A send verb with "don't", "not", "never" or "no"
+    /// up to four words before it, or "yet", "later", "tomorrow", "when" or "after" up to three words after it, does not count,
+    /// and neither does "send me a summary", which asks for something to come to the owner.
+    public static func askedToSend(_ words: String) -> Bool {
+        let w = Router.key(Router.clean(words)).split(separator: " ").map(String.init)
+        if let first = w.first, ["text", "message", "dm", "tell", "imessage", "whatsapp"].contains(first) { return true }
+        let verbs: Set<String> = ["send", "reply", "respond", "forward"], no: Set<String> = ["don", "dont", "not", "never", "won", "cannot", "can"]
+        let wait: Set<String> = ["yet", "later", "tomorrow", "when", "after", "tonight"]
+        for (i, word) in w.enumerated() where verbs.contains(word) {
+            // "can" only counts as a no in "can't", which splits into "can t".
+            // "No" counts only right before the verb and not as the first word: "no, send it" is a correction that wants it sent.
+            let before = w[max(0, i - 4)..<i].enumerated().contains { j, b in no.contains(b) && (b != "can" || w[max(0, i - 4) + j + 1] == "t") } || (i >= 2 && w[i - 1] == "no")
+            let after = w[(i + 1)..<min(w.count, i + 4)]
+            // "Write a reply" names a thing, not the act of sending.
+            let noun = i > 0 && ["a", "an", "the", "my", "your", "this", "that", "his", "her", "their"].contains(w[i - 1])
+            if before || noun || after.contains(where: wait.contains) { continue }
+            if word == "send", let next = w[(i + 1)...].first, next == "me" || next == "us" { continue }
+            return true
+        }
+        return false
+    }
+
+    /// In Never ask mode a Send the owner did not ask for still asks, with who and what it goes to.
+    public static func keepsQuestion(_ step: Step, target: Target?, focus: Target?, words: [String]) -> Bool {
+        let sending: Bool = switch step {
+        case .click: target.map(sends) ?? false
+        case .key(let keys): keys == ["return"] && focus.map(body) == true
+        default: false
+        }
+        return sending && !words.contains(where: askedToSend)
+    }
+
+    /// A field that can hold a message, not its address line, subject or a search. Return there can send it.
+    public static func body(_ field: Target) -> Bool {
+        let k = Router.key(field.label)
+        return field.isField && field.role != "search" && !["to", "cc", "bcc", "from", "subject"].contains { k == $0 || k.hasPrefix($0 + " ") }
+    }
+
+    /// Who a message goes to and how it starts, from the fields of the window, so a yes is never blind.
+    /// `fields` are field targets with what they hold. Nil when neither can be read.
+    public static func sendDetail(_ fields: [(Target, String)]) -> String? {
+        func plain(_ s: String, _ n: Int) -> String {
+            let one = shown(s.components(separatedBy: .newlines).joined(separator: " ")).trimmingCharacters(in: .whitespaces)
+            return one.count > n ? String(one.prefix(n)) + "…" : one
+        }
+        let to = fields.first { Router.key($0.0.label).hasPrefix("to") && !$0.1.trimmingCharacters(in: .whitespaces).isEmpty }.map { plain($0.1, 60) }
+        let text = fields.filter { body($0.0) }.map(\.1).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.max { $0.count < $1.count }.map { plain($0, 60) }
+        switch (to, text) {
+        case let (t?, b?): return "To \(t): “\(b)”"
+        case let (t?, nil): return "To \(t)"
+        case let (nil, b?): return "“\(b)”"
+        default: return nil
+        }
+    }
+
+    /// A question about sending also shows who gets it and what it says.
+    public static func detailed(_ verdict: Verdict, _ detail: String?) -> Verdict {
+        guard let detail, case .confirm(let ask) = verdict else { return verdict }
+        return .confirm(ask + " " + detail)
+    }
+
     /// `focus` is the field that has the keyboard, when known.
     public static func check(_ step: Step, target: Target?, focus: Target?, bundle: String) -> Verdict {
         switch step {

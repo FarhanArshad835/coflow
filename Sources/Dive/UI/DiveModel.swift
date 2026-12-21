@@ -1,0 +1,96 @@
+import AVFoundation
+import DiveCore
+import Speech
+import SwiftUI
+
+/// What the window and settings read and change. The Engine is the real one; `PreviewModel` feeds
+/// the --render-ui pictures, so no AI session, microphone or speech helper starts to draw them.
+@MainActor protocol DiveModel: ObservableObject {
+    var handsFree: Bool { get }
+    func switchHandsFree(_ on: Bool)
+    var nameOnly: Bool { get set }
+    var asks: Bool { get set }
+    var eyes: Bool { get }
+    func setEyes(_ on: Bool)
+    func calibrate()
+    var showEyes: Bool { get set }
+    var pictures: Bool { get }
+    func setPictures(_ on: Bool)
+    var speechSetup: SpeechSetup { get }
+    /// The Parakeet model is on disk.
+    var speechInstalled: Bool { get }
+    /// The Parakeet helper answered.
+    var speechReady: Bool { get }
+    func setUpSpeech()
+    var ai: ModelChoice { get }
+    func use(_ choice: ModelChoice) throws
+    /// What a double tap of right Option does, shown under Hands-free. A voice provider can change it
+    /// (for example to start a voice conversation) by giving Engine its own `doubleTapHint`.
+    var doubleTapHint: String { get }
+    /// A connected voice model (VoiceLink): start or end the conversation.
+    func toggleVoice()
+    /// A key for this voice provider is in the keychain.
+    func voiceKeySaved(_ provider: VoiceProvider) -> Bool
+}
+
+extension DiveModel {
+    var doubleTapHint: String { "Double-tap right ⌥ to switch hands-free on or off from anywhere." }
+}
+
+extension Engine: DiveModel {
+    func switchHandsFree(_ on: Bool) { setHandsFree(on) }
+    var speechInstalled: Bool { Parakeet.installed }
+    var speechReady: Bool { parakeet.ready }
+    /// With a voice model connected, the double tap starts a conversation with it (see toggleHands in main.swift).
+    var doubleTapHint: String {
+        let p = VoiceChoice.saved.provider
+        return p == .local ? "Double-tap right ⌥ to switch hands-free on or off from anywhere."
+            : "Double-tap right ⌥ to start or end a conversation with \(p.title). Hands-free here stays OsmoDive's own speech."
+    }
+    func toggleVoice() { VoiceLink.shared.toggle(self) }
+    func voiceKeySaved(_ provider: VoiceProvider) -> Bool { provider.host.flatMap { KeyStore.read($0) }.map { !$0.isEmpty } ?? false }
+}
+
+/// Fixed values for the pictures made by --render-ui.
+@MainActor final class PreviewModel: DiveModel {
+    @Published var handsFree = false
+    @Published var nameOnly = false
+    @Published var asks = true
+    @Published var eyes = false
+    @Published var showEyes = false
+    @Published var pictures = false
+    @Published var speechInstalled = true
+    @Published var speechReady = true
+    @Published var ai = ModelChoice(.claude)
+    let speechSetup = SpeechSetup()
+    func toggleVoice() {}
+    func voiceKeySaved(_ provider: VoiceProvider) -> Bool { false }
+    func switchHandsFree(_ on: Bool) { handsFree = on }
+    func setEyes(_ on: Bool) { eyes = on }
+    func calibrate() {}
+    func setPictures(_ on: Bool) { pictures = on }
+    func setUpSpeech() {}
+    func use(_ choice: ModelChoice) throws { ai = choice }
+}
+
+/// The macOS switches OsmoDive needs. Read every second while the window is open.
+struct Permissions {
+    var trusted: Bool
+    var sees: Bool
+    var hears: (note: String, pane: String)?
+
+    @MainActor static func now() -> Permissions { Permissions(trusted: AXIsProcessTrusted(), sees: Look.allowed, hears: hearing()) }
+
+    /// The once-a-second check. Screen Recording is asked only while "Look at pictures" is on.
+    @MainActor static func now(lookingAtPictures: Bool, before: Permissions) -> Permissions {
+        Permissions(trusted: AXIsProcessTrusted(), sees: lookingAtPictures ? Look.allowed : before.sees, hears: hearing())
+    }
+
+    /// Microphone and Speech Recognition. Nil when both are allowed or not asked yet.
+    static func hearing() -> (note: String, pane: String)? {
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio), speech = SFSpeechRecognizer.authorizationStatus()
+        if mic == .denied || mic == .restricted { return ("The microphone is off for OsmoDive.", "Privacy_Microphone") }
+        if speech == .denied || speech == .restricted { return ("Speech Recognition is off for OsmoDive.", "Privacy_SpeechRecognition") }
+        return nil
+    }
+}

@@ -265,6 +265,12 @@ actor Screen {
         return (copy(node, kAXValueAttribute) as? String)?.isEmpty == false
     }
 
+    /// The text fields of the front window with what they hold, for the question before a send.
+    func fields(_ pid: pid_t) -> [(Target, String)] {
+        guard let shot = scan(Front(pid: pid, name: "", bundle: "")) else { return [] }
+        return shot.items.filter(\.target.isField).map { ($0.target, copy($0.element, kAXValueAttribute) as? String ?? "") }
+    }
+
     /// Test mode only: what stands in the text fields of a window.
     func typed(_ pid: pid_t) -> [String] {
         guard let shot = scan(Front(pid: pid, name: "", bundle: "")) else { return [] }
