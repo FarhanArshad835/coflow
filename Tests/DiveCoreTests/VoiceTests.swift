@@ -630,3 +630,9 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
     g.heard("don't just send it", final: true, at: 0)
     #expect(refused(g.decide(doCall("send it"), question: nil, running: 0, at: 1)))
 }
+
+@Test func voiceRequestNotJustDoesNotNegate() {
+    #expect(VoiceGate.dropsNegation("not just send the email but archive it", owner: "don't send the email but archive it"))
+    #expect(VoiceGate.dropsNegation("do not only send it", owner: "don't send it"))
+    #expect(!VoiceGate.dropsNegation("do not send it", owner: "don't just send it"))
+}

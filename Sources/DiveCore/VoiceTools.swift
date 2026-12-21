@@ -241,15 +241,16 @@ public struct VoiceGate: Sendable {
 
     /// Each word of the text in order, with whether a "not" before it in the same clause covers it.
     /// The cover runs through and/or lists and adverbs, as in "don't ever send or delete it", up to the clause end.
-    static func negation(_ text: String) -> [(word: String, negated: Bool)] {
+    static func negation(_ text: String, owner: Bool = true) -> [(word: String, negated: Bool)] {
         var out: [(String, Bool)] = []
         for clause in plain(text).components(separatedBy: CharacterSet(charactersIn: ",;:.!?\n")) {
-            // `reach` counts the words a "not" has covered. A clause end right after the negation, as in
-            // "don't just send it" or "do not then delete it", keeps the cover; one after a covered word ends it.
+            // `reach` counts the words a "not" has covered. For the owner's words a clause end right after the negation,
+            // as in "don't just send it" or "do not then delete it", keeps the cover, which only adds to what is banned.
+            // For a request every clause end ends the cover, so "not just send it" never counts as negating send.
             var covered = false, reach = 0
             for w in words(clause) {
                 if w == "not" { covered = true; reach = 0; continue }
-                if clauseEnds.contains(w) { if reach > 0 { covered = false }; continue }
+                if clauseEnds.contains(w) { if reach > 0 || !owner { covered = false }; continue }
                 if stopwords.contains(w) { continue }
                 out.append((stem(w), covered))
                 if covered { reach += 1 }
@@ -265,7 +266,7 @@ public struct VoiceGate: Sendable {
     /// A "not" elsewhere in the request changes nothing.
     static func dropsNegation(_ request: String, owner: String) -> Bool {
         let banned = negated(owner)
-        return negation(request).contains { banned.contains($0.word) && !$0.negated }
+        return negation(request, owner: false).contains { banned.contains($0.word) && !$0.negated }
     }
 
     /// Cyrillic and Greek letters that look like Latin ones, read as Latin, so "sеnd" with a Cyrillic e is "send".
