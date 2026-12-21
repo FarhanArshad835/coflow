@@ -115,7 +115,7 @@ Tested with Ollama 0.40.11 on an Apple M5 with 24 GB, by checking the planned st
 
 | Model | Result |
 |---|---|
-| `qwen3:4b` | Not recommended. It always thinks, and "Open a new tab in Safari" took over 3 minutes on a busy Mac |
+| `qwen3:4b` | Not recommended. It always thinks, and "Open a new tab in Safari" took 3 to 5 minutes on a busy Mac and the steps were wrong |
 
 <!-- TODO(Shrey): run the recommended model on screen, and on a 16 GB Mac, before calling it fully tested. -->
 
