@@ -922,8 +922,9 @@ private final class NoBrain: Brain {
     /// A control named ahead of a screen change, on the screen as it is now. It must show in two reads in a row at the same place,
     /// so a window that is still opening is not clicked half way. A screen that stopped changing without it ends the search.
     /// `expect` says which other app the last step meant to bring to the front. Any other app in front means a new look.
-    private func byName(_ name: String, typing: Bool, in shot: Shot, moved: Bool, expect: (String) -> Bool) async throws -> (Shot, Int)? {
-        if !moved { return Step.find(name, in: shot.targets, typing: typing).map { (shot, $0) } }
+    /// With two or more matches it never guesses: it returns `several` as soon as the new screen is still, with that screen, so the AI picks at once.
+    private func byName(_ name: String, typing: Bool, in shot: Shot, moved: Bool, expect: (String) -> Bool) async throws -> (hit: (Shot, Int)?, several: Shot?) {
+        if !moved { return (Step.find(name, in: shot.targets, typing: typing).map { (shot, $0) }, Step.several(name, in: shot.targets, typing: typing) ? shot : nil) }
         // The old screen had a control of that name too, so until the screen changes, a match may be the old one.
         let old = Step.find(name, in: shot.targets, typing: typing) != nil
         let began = ContinuousClock.now
@@ -931,21 +932,23 @@ private final class NoBrain: Brain {
         while began.duration(to: .now) < .milliseconds(900) {
             try await sleepMS(first ? 100 : 60); first = false
             let now = try await look()
-            if !Step.sameApp(was: shot.pid, now: now.pid, expected: expect(now.bundle)) { return nil }
+            if !Step.sameApp(was: shot.pid, now: now.pid, expected: expect(now.bundle)) { return (nil, nil) }
             if let i = Step.find(name, in: now.targets, typing: typing) {
                 let t = now.targets[i], changed = now.pid != shot.pid || now.targets != shot.targets
                 // A keypad never changes. Its keys count after 250 ms, but never typing, and never a click that sends, pays or deletes.
                 let fresh = Step.fresh(old: old, changed: changed, typing: typing, waited: began.duration(to: .now) >= .milliseconds(250),
                                        harmless: Safety.check(.click(i + 1), target: t, focus: nil, bundle: now.bundle) == .allow)
-                if last == t, fresh { return (now, i) }
+                if last == t, fresh { return ((now, i), nil) }
                 last = t
             } else {
-                if before == now.targets, began.duration(to: .now) > .milliseconds(450) { return nil }
+                let several = Step.several(name, in: now.targets, typing: typing)
+                if Step.stopLooking(several: several, still: before == now.targets, changed: now.pid != shot.pid || now.targets != shot.targets,
+                                    waited: began.duration(to: .now) > .milliseconds(450)) { return (nil, several ? now : nil) }
                 last = nil
             }
             before = now.targets
         }
-        return nil
+        return (nil, nil)
     }
 
     /// The search words this request already sent to the app in front.
@@ -1020,7 +1023,14 @@ private final class NoBrain: Brain {
                 // A control the plan expects after the screen changes is found by its name. If it is not there, the AI looks again.
                 if let name = Step.later(line) {
                     let typing: Bool = if case .type = step { true } else { false }
-                    guard let (now, i) = try await byName(name, typing: typing, in: shot, moved: moved, expect: expect) else {
+                    let search = try await byName(name, typing: typing, in: shot, moved: moved, expect: expect)
+                    if let now = search.several {
+                        // This screen is new and still, so the next turn needs no second wait.
+                        shot = now; moved = false; again = true
+                        history.append("more than one control is named \(Prompt.quote(name, 40)), so click the right one by its number")
+                        continue
+                    }
+                    guard let (now, i) = search.hit else {
                         history.append("failed: nothing named \(Prompt.quote(name, 40)) is on screen now, so look again"); again = true
                         continue
                     }

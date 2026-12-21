@@ -54,5 +54,23 @@ import Testing
 
 @Test func promptOpensResultsInsteadOfSearchingAgain() {
     #expect(Prompt.system.contains("the words are already in its search field: never type them again."))
-    #expect(Prompt.system.contains(#"web spotify "Radiohead", click 0 "Radiohead", done."#))
+    #expect(Prompt.system.contains("To open one of the results, write look next and click it by its number"))
+}
+
+/// The real Spotify results of the bench (2026-12-21): the artist sits in the sidebar library and in the results.
+@Test func aNameShownTwiceGoesToTheAIAtOnce() {
+    let results = [Target(role: "row", label: "Radiohead"), Target(role: "row", label: "This Is Radiohead"), Target(role: "link", label: "Radiohead"),
+                   Target(role: "popup", label: "More options for Radiohead"), Target(role: "button", label: "Follow Radiohead")]
+    #expect(Step.find("Radiohead", in: results, typing: false) == nil && Step.several("Radiohead", in: results, typing: false))
+    // One match is clicked, and none is not "several".
+    #expect(Step.find("Follow Radiohead", in: results, typing: false) == 4 && !Step.several("Follow Radiohead", in: results, typing: false))
+    #expect(!Step.several("Coldplay", in: results, typing: false) && !Step.several("", in: results, typing: false))
+    // Two labels that only start with the name count too.
+    #expect(Step.several("Anna Lee", in: [Target(role: "row", label: "Anna Lee, Lunch"), Target(role: "row", label: "Anna Lee, Dinner")], typing: false))
+    // Two matches end the wait on a new, still screen. The old screen, or one still loading, gets its time.
+    #expect(Step.stopLooking(several: true, still: true, changed: true, waited: false))
+    #expect(!Step.stopLooking(several: true, still: false, changed: true, waited: false))
+    #expect(!Step.stopLooking(several: true, still: true, changed: false, waited: false))
+    #expect(!Step.stopLooking(several: false, still: true, changed: true, waited: false))
+    #expect(Step.stopLooking(several: false, still: true, changed: false, waited: true))
 }

@@ -120,17 +120,26 @@ public enum Step: Equatable, Sendable {
     /// The control a name means on a new screen. Only one clear match counts: an exact name first, then the start of a label.
     /// Text goes only into fields. Anything else, or two matches, is nil and the AI looks again.
     public static func find(_ name: String, in targets: [Target], typing: Bool) -> Int? {
+        let all = matches(name, in: targets, typing: typing)
+        return all.count == 1 ? all[0] : nil
+    }
+
+    /// The name fits more than one control, such as an artist in the sidebar and in the results. Waiting will not settle that: only the AI can choose.
+    public static func several(_ name: String, in targets: [Target], typing: Bool) -> Bool { matches(name, in: targets, typing: typing).count > 1 }
+
+    /// Whether to end the search for a name that has no single match. `still`: two reads in a row were the same. `changed`: this is a new screen.
+    /// `waited`: 450 ms went by. A new, still screen that shows the name more than once ends it at once.
+    public static func stopLooking(several: Bool, still: Bool, changed: Bool, waited: Bool) -> Bool { still && (waited || (several && changed)) }
+
+    private static func matches(_ name: String, in targets: [Target], typing: Bool) -> [Int] {
         let pool = targets.indices.filter { typing ? targets[$0].isField : targets[$0].role != "window button" }
         let wanted = Router.key(name)
-        guard !wanted.isEmpty else { return nil }
+        guard !wanted.isEmpty else { return [] }
         let exact = pool.filter { i in
             let label = Router.key(targets[i].label), role = Router.key(targets[i].role)
             return !label.isEmpty && (label == wanted || role + " " + label == wanted)
         }
-        if exact.count == 1 { return exact[0] }
-        if exact.count > 1 { return nil }
-        let loose = pool.filter { !targets[$0].label.isEmpty && fits(name, targets[$0]) }
-        return loose.count == 1 ? loose[0] : nil
+        return exact.isEmpty ? pool.filter { !targets[$0].label.isEmpty && fits(name, targets[$0]) } : exact
     }
 
     /// Whether a name match on a re-scan is the new control, not one the old screen had.
@@ -225,7 +234,7 @@ public enum Prompt {
     - Work like a person at the Mac: do a step, look at the result, and go on until the whole request is finished. If one way fails, try another way.
     - Go the way a person would. When the owner names a place in an app (a playlist, tab, mailbox, folder, section or setting, such as Liked Songs, Talk, Sent, Downloads or Wi-Fi), click the listed control with that name at once. A listed name beats a search. "Show me", "go to" and "take me to" a place are commands: after the click write done. "This page", "this article" or "this song" is the one open now: work on it, never search for it again.
     - When the named place is not listed, go where a person would find it: the sidebar, a tab row or a menu in the menu bar. Use a shortcut only when you know it for that app (Spotify Liked Songs: key option+shift+s). Open or scroll there, then look. After a few such tries, say in one short sentence what you could not find, then done.
-    - After web with search words, the results or the page of that name are open and the words are already in its search field: never type them again. When the request only asked to find, look up or open it, write done. To open one result, go on with click 0 and its name: web spotify "Radiohead", click 0 "Radiohead", done. If the result is not listed yet, write look.
+    - After web with search words, the results or the page of that name are open and the words are already in its search field: never type them again. When the request only asked to find, look up or open it, write done. To open one of the results, write look next and click it by its number from the new list: its name often shows more than once.
     - When the owner asked a question, answer as say "..." and then done. Plain words in the output are never shown.
     - Long jobs are fine: you get up to 60 turns for one request. With more than three parts, first write note "plan: 1 ..., 2 ..., 3 ..." and work through it. Each turn shows only the screen now, so before you leave a page or app, put what you need later (names, numbers, addresses) in a note. Write done only when every part is finished, then say in one short sentence what was done and what was not.
     - notifications opens Notification Center. Then use read to see what is there. Say the important ones shortly, by app. Never open or clear one unless asked.
