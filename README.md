@@ -111,13 +111,14 @@ These run at once, with no AI call. Risky keys still wait for your Yes in "Ask b
 - A model that can see pictures is only needed with "Look at pictures" on.
 
 ### Tested local models
-Tested with Ollama 0.40.11 on an Apple M5 with 24 GB, by checking the planned steps, not by running them on screen.
+We have not found a local model we can recommend yet. Tested with Ollama 0.40.11 on an Apple M5 with 24 GB that was busy with other work, by checking the planned steps, not by running them on screen.
 
 | Model | Result |
 |---|---|
-| `qwen3:4b` | Not recommended. It always thinks, and "Open a new tab in Safari" took 3 to 5 minutes on a busy Mac and the steps were wrong |
+| `qwen3:8b` | Not recommended yet. Fast once loaded: about 3 seconds for a typical plan and under 9 at worst. Too often wrong: 7 of 22 requests were right in each of two rounds. Asked to archive one email, it pressed Archive before selecting it |
+| `qwen3:4b` | Not recommended. It always thinks, so "Open a new tab in Safari" took minutes, and the steps were wrong |
 
-<!-- TODO(Shrey): run the recommended model on screen, and on a 16 GB Mac, before calling it fully tested. -->
+The [built-in voice commands](#built-in-voice-commands) need no model.
 
 ## Two modes
 - **Ask before risky steps** (default): sending, deleting and paying wait for your Yes. In hands-free, Yes needs a click, because the microphone hears other people too.
