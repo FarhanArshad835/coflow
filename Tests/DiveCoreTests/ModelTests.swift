@@ -104,7 +104,8 @@ private func ndjson(_ rows: [[String: Any]]) -> String {
         ["message": ["role": "assistant", "content": "ok"], "done": false],
         ["message": ["role": "assistant", "content": ""], "done": true, "done_reason": "stop"],
     ])
-    let s = FakeServer.local("ollama.test", ["/api/version": (200, #"{"version":"0.40.25"}"#), "/api/chat": (200, stream)])
+    let s = FakeServer.local("ollama.test", ["/api/version": (200, #"{"version":"0.40.25"}"#),
+                                               "/api/show": (200, #"{"thinking":{"values":[true,false],"default":true}}"#), "/api/chat": (200, stream)])
     let r = await collect(s)
     #expect(r.lines == ["key cmd+t", "look"]); #expect(r.error == nil)
     #expect(FakeServer.request("ollama.test/api/chat") != nil)
@@ -129,9 +130,30 @@ private func ndjson(_ rows: [[String: Any]]) -> String {
 @Test func aLocalModelThatOnlyThinksSaysSo() async {
     let stream = ndjson([["message": ["role": "assistant", "content": "", "thinking": "Hmm, let me think"], "done": false],
                          ["message": ["role": "assistant", "content": ""], "done": true, "done_reason": "length"]])
-    let s = FakeServer.local("thinker.test", ["/api/version": (200, #"{"version":"0.40.25"}"#), "/api/chat": (200, stream)])
+    let s = FakeServer.local("thinker.test", ["/api/version": (200, #"{"version":"0.40.25"}"#),
+                                                 "/api/show": (200, #"{"thinking":{"values":[true],"default":true}}"#), "/api/chat": (200, stream)])
     let r = await collect(s)
     #expect(r.lines.isEmpty); #expect(r.error?.contains("thinking") == true)
+    // Told not to think, qwen3:4b writes its thoughts into the answer, where a line could run as a step.
+    #expect(FakeServer.body("thinker.test/api/chat")?["think"] as? Bool == true)
+}
+
+@Test func ollamaSaysHowAModelThinks() {
+    func kind(_ json: String) -> ServerSession.Ollama { .from(try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]) }
+    #expect(kind(#"{"thinking":{"values":[true]}}"#) == .always(nil))
+    #expect(kind(#"{"thinking":{"values":["high","low","medium"]}}"#) == .always("low"))
+    #expect(kind(#"{"thinking":{"values":[false,true]}}"#) == .quiet)
+    #expect(kind(#"{"thinking":{"values":[false]}}"#) == .quiet)
+    #expect(kind("{}") == .quiet)
+}
+
+@Test func warmingUpTakesOneToken() async throws {
+    let s = FakeServer.local("warm.test", ["/api/version": (200, #"{"version":"0.40.25"}"#), "/api/show": (200, "{}"),
+                                           "/api/chat": (200, ndjson([["message": ["content": "d"], "done": true, "done_reason": "length"]]))])
+    s.warm()
+    for _ in 0..<100 where FakeServer.body("warm.test/api/chat") == nil { try await Task.sleep(for: .milliseconds(20)) }
+    let options = FakeServer.body("warm.test/api/chat")?["options"] as? [String: Any]
+    #expect(options?["num_predict"] as? Int == 1); #expect(options?["num_ctx"] as? Int == ServerSession.context)
 }
 
 @Test func otherLocalServersKeepTheOpenAIFormatAndDropReasoning() async {

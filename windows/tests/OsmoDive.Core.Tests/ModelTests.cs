@@ -288,7 +288,7 @@ public class ModelTests
             new { message = new { role = "assistant", content = "<think>open Edge\n</think>\nkey ctrl" }, done = false },
             new { message = new { role = "assistant", content = "+t\nlook" }, done = false },
             new { message = new { role = "assistant", content = "" }, done = true, done_reason = "stop" });
-        var fake = new LocalServer(new() { ["/api/version"] = (200, "{\"version\":\"0.40.11\"}"), ["/api/chat"] = (200, stream) });
+        var fake = new LocalServer(new() { ["/api/version"] = (200, "{\"version\":\"0.40.11\"}"), ["/api/show"] = (200, "{\"thinking\":{\"values\":[true,false]}}"), ["/api/chat"] = (200, stream) });
         var r = await Collect(new ServerSession(new Uri("http://localhost:11434/v1"), "qwen3:4b", null, true, handler: fake));
         Assert.Equal(new[] { "key ctrl+t", "look" }, r.Lines); Assert.Null(r.Error);
         var body = JsonDocument.Parse(fake.Bodies["/api/chat"]).RootElement;
@@ -303,9 +303,10 @@ public class ModelTests
     {
         var stream = Nd(new { message = new { role = "assistant", content = "", thinking = "Hmm" }, done = false },
                         new { message = new { role = "assistant", content = "" }, done = true, done_reason = "length" });
-        var fake = new LocalServer(new() { ["/api/version"] = (200, "{\"version\":\"0.40.11\"}"), ["/api/chat"] = (200, stream) });
+        var fake = new LocalServer(new() { ["/api/version"] = (200, "{\"version\":\"0.40.11\"}"), ["/api/show"] = (200, "{\"thinking\":{\"values\":[true]}}"), ["/api/chat"] = (200, stream) });
         var r = await Collect(new ServerSession(new Uri("http://localhost:11434/v1"), "qwen3:4b", null, true, handler: fake));
         Assert.Empty(r.Lines); Assert.Contains("thinking", r.Error);
+        Assert.True(JsonDocument.Parse(fake.Bodies["/api/chat"]).RootElement.GetProperty("think").GetBoolean());
     }
 
     [Fact]

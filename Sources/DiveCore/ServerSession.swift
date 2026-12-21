@@ -8,10 +8,28 @@ public final class ServerSession: Brain, @unchecked Sendable {
     private let lock = NSLock()
     private var work: [UUID: Task<Void, Never>] = [:]
     /// Found on the first request to a local server.
-    private var ollama: Bool?
+    private var ollama: Ollama?
 
-    /// Ollama's default context is 4096 tokens on a Mac with less than 24 GB for the GPU. The rules and app names alone are
-    /// about 2,500 tokens, so with a screen the start of the prompt was cut without a word. 16K holds the rules, a full list and some read text.
+    /// What a local server is, and how its model can think.
+    enum Ollama: Equatable {
+        case not
+        /// Thinking can be off, or the model has none.
+        case quiet
+        /// It always thinks, such as Ollama's qwen3:4b. A named level is the lightest one it has.
+        case always(String?)
+
+        /// From /api/show. Without the thinking part, as in older versions, off is worth asking for.
+        static func from(_ show: [String: Any]) -> Ollama {
+            guard let values = (show["thinking"] as? [String: Any])?["values"] as? [Any], !values.isEmpty,
+                  !values.contains(where: { ($0 as? Bool) == false }) else { return .quiet }
+            let names = values.compactMap { $0 as? String }
+            return .always(["minimal", "low"].first(where: names.contains) ?? names.first)
+        }
+        var think: Any { switch self { case .always(let level): level ?? true; default: false } }
+    }
+
+    /// Ollama's default context is 4096 tokens with less than 23 GB for the GPU. Measured with Qwen3: the rules, 116 app names and
+    /// a short list are 2,460 tokens, so thinking ran past the end and Ollama dropped the rules. 16K also holds a long list and read text.
     static let context = 16_384
     /// A reply cut at the limit is an error, so these only stop a runaway. A plan of 30 steps is about 500 tokens.
     /// Other local servers may think first, and we cannot switch that off for them, so they get more.
@@ -33,8 +51,14 @@ public final class ServerSession: Brain, @unchecked Sendable {
     /// Loads a local model into memory. Never spends money on a paid server.
     public func warm() {
         guard local else { return }
-        let stream = lines(for: "App: none\nTargets:\n(none)\nRequest: reply done")
-        Task { do { for try await _ in stream {} } catch {} }
+        // One token is enough to read the rules in. Ollama answers one request at a time, so a longer reply would hold up the first real one.
+        let id = UUID()
+        lock.withLock {
+            work[id] = Task { [weak self] in
+                try? await self?.ask("App: none\nTargets:\n(none)\nRequest: reply done", nil, warm: true) { _ in }
+                self?.forget(id)
+            }
+        }
     }
 
     public func stop() { lock.lock(); let all = work.values; work = [:]; lock.unlock(); all.forEach { $0.cancel() } }
@@ -55,28 +79,41 @@ public final class ServerSession: Brain, @unchecked Sendable {
 
     private func forget(_ id: UUID) { lock.lock(); work[id] = nil; lock.unlock() }
 
-    /// Ollama answers /api/version. Its own chat can set the context, keep the model loaded and turn thinking off, which /v1 cannot.
-    private func isOllama() async -> Bool {
+    private var root: URL { server.lastPathComponent == "v1" ? server.deletingLastPathComponent() : server }
+
+    /// Ollama answers /api/version. Its own chat can set the context and says how the model thinks, which /v1 cannot.
+    private func kind() async -> Ollama {
         if let known = lock.withLock({ ollama }) { return known }
-        let base = server.lastPathComponent == "v1" ? server.deletingLastPathComponent() : server
-        var r = URLRequest(url: base.appendingPathComponent("api/version"))
-        r.timeoutInterval = 3
-        guard let (data, answer) = try? await net.data(for: r) else { return false }
-        let found = (answer as? HTTPURLResponse)?.statusCode == 200
-            && (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["version"] is String
+        func read(_ path: String, _ body: [String: Any]?) async -> (code: Int, row: [String: Any])? {
+            var r = URLRequest(url: root.appendingPathComponent(path))
+            r.timeoutInterval = 5
+            if let body {
+                r.httpMethod = "POST"; r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                r.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            }
+            guard let (data, answer) = try? await net.data(for: r), let code = (answer as? HTTPURLResponse)?.statusCode else { return nil }
+            return (code, (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:])
+        }
+        guard let version = await read("api/version", nil) else { return .not }
+        var found = Ollama.not
+        if version.code == 200, version.row["version"] is String {
+            // A model that is missing or a server that is busy now can answer later, so that is not kept.
+            guard let show = await read("api/show", ["model": model]), show.code == 200 else { return .quiet }
+            found = .from(show.row)
+        }
         lock.withLock { ollama = found }
         return found
     }
 
-    /// The request body. A local Ollama gets its own chat, with thinking off: a thinking model such as Qwen3 otherwise
-    /// writes thousands of hidden tokens before the first step.
-    func body(_ turn: String, _ picture: Glimpse?, ollama native: Bool) -> [String: Any] {
-        if native {
+    /// The request body. Ollama gets its own chat, with thinking off where the model allows it. A model that always thinks must be
+    /// asked to think: told not to, it writes its thoughts into the answer, where a line such as "open Safari" would run.
+    func body(_ turn: String, _ picture: Glimpse?, _ kind: Ollama, warm: Bool = false) -> [String: Any] {
+        if kind != .not {
             var user: [String: Any] = ["role": "user", "content": turn]
             if let picture { user["images"] = [picture.base64] }
             // shift and truncate off: a prompt that does not fit fails with a clear error instead of losing its rules.
-            return ["model": model, "stream": true, "think": false, "keep_alive": "30m", "shift": false, "truncate": false,
-                    "options": ["num_ctx": Self.context, "num_predict": Self.answer],
+            return ["model": model, "stream": true, "think": kind.think, "keep_alive": "30m", "shift": false, "truncate": false,
+                    "options": ["num_ctx": Self.context, "num_predict": warm ? 1 : kind == .quiet ? Self.answer : Self.localAnswer],
                     "messages": [["role": "system", "content": system], user]]
         }
         let content: Any = picture.map { [["type": "text", "text": turn], ["type": "image_url", "image_url": ["url": $0.link]]] as [[String: Any]] } ?? turn
@@ -85,14 +122,13 @@ public final class ServerSession: Brain, @unchecked Sendable {
         return body
     }
 
-    private func ask(_ turn: String, _ picture: Glimpse?, _ say: (String) -> Void) async throws {
-        let native = local ? await isOllama() : false
-        let base = server.lastPathComponent == "v1" ? server.deletingLastPathComponent() : server
-        var r = URLRequest(url: native ? base.appendingPathComponent("api/chat") : url)
+    private func ask(_ turn: String, _ picture: Glimpse?, warm: Bool = false, _ say: (String) -> Void) async throws {
+        let kind = local ? await kind() : .not, native = kind != .not
+        var r = URLRequest(url: native ? root.appendingPathComponent("api/chat") : url)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let key, !key.isEmpty { r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        r.httpBody = try JSONSerialization.data(withJSONObject: body(turn, picture, ollama: native))
+        r.httpBody = try JSONSerialization.data(withJSONObject: body(turn, picture, kind, warm: warm))
         let (bytes, answer) = try await net.bytes(for: r)
         // The server's own words are not shown: they can repeat part of a key.
         switch (answer as? HTTPURLResponse)?.statusCode ?? 0 {
@@ -106,7 +142,7 @@ public final class ServerSession: Brain, @unchecked Sendable {
         }
         var reply = Reply(), ended = false, thought = false, wrote = false
         func cut() -> BrainError {
-            thought && !wrote ? BrainError("The AI model spent its whole answer thinking. Turn its thinking off, or pick a model without it.")
+            thought && !wrote ? BrainError("The AI model spent its whole answer thinking. Pick a model that can skip thinking.")
                 : BrainError("The AI model's answer was cut off.")
         }
         for try await line in bytes.lines {

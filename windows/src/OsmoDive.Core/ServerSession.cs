@@ -20,10 +20,25 @@ public sealed class ServerSession : IBrain, IDisposable
 
     private readonly Uri url, root;
     /// <summary>Found on the first request to a local server.</summary>
-    private bool? ollama;
+    private Ollama? ollama;
 
-    /// <summary>Ollama's default context is 4096 tokens on a PC with less than 24 GB of graphics memory. The rules and app names
-    /// alone are about 2,500 tokens, so with a screen the start of the prompt was cut without a word.</summary>
+    /// <summary>What a local server is, and how its model can think. Always means it cannot be switched off, such as Ollama's qwen3:4b,
+    /// and Level is the lightest named level it has, if any.</summary>
+    internal sealed record Ollama(bool Found, bool Always = false, string? Level = null)
+    {
+        /// <summary>From /api/show. Without the thinking part, as in older versions, off is worth asking for.</summary>
+        internal static Ollama From(JsonObject? show)
+        {
+            if ((show?["thinking"] as JsonObject)?["values"] is not JsonArray { Count: > 0 } values
+                || values.Any(v => v is JsonValue b && b.TryGetValue<bool>(out var on) && !on)) return new(true);
+            var names = values.Select(v => v is JsonValue n && n.TryGetValue<string>(out var name) ? name : null).Where(n => n is not null).ToList();
+            return new(true, true, new[] { "minimal", "low" }.FirstOrDefault(names.Contains) ?? names.FirstOrDefault());
+        }
+        internal JsonNode Think => Always ? Level is { } l ? JsonValue.Create(l)! : JsonValue.Create(true) : JsonValue.Create(false);
+    }
+
+    /// <summary>Ollama's default context is 4096 tokens with less than 23 GB of graphics memory. The rules, app names and a short list
+    /// are about 2,500, so thinking ran past the end and Ollama dropped the rules.</summary>
     public const int Context = 16_384;
     /// <summary>A reply cut at the limit is an error, so these only stop a runaway. Other local servers may think first, so they get more.</summary>
     public const int Answer = 2_048, LocalAnswer = 8_192;
@@ -56,10 +71,14 @@ public sealed class ServerSession : IBrain, IDisposable
     public void Warm()
     {
         if (!local) return;
+        // One token is enough to read the rules in. Ollama answers one request at a time, so a longer reply would hold up the first real one.
+        var cts = new CancellationTokenSource();
+        lock (gate) work.Add(cts);
         _ = Task.Run(async () =>
         {
-            try { await foreach (var _ in Lines("App: none\nTargets:\n(none)\nRequest: reply done")) { } }
+            try { await Ask("App: none\nTargets:\n(none)\nRequest: reply done", null, _ => { }, cts.Token, warm: true); }
             catch { }
+            finally { lock (gate) work.Remove(cts); }
         });
     }
 
@@ -96,36 +115,52 @@ public sealed class ServerSession : IBrain, IDisposable
         }
     }
 
-    /// <summary>Ollama answers /api/version. Its own chat can set the context, keep the model loaded and turn thinking off, which /v1 cannot.</summary>
-    private async Task<bool> IsOllama(CancellationToken ct)
+    /// <summary>Ollama answers /api/version. Its own chat can set the context and says how the model thinks, which /v1 cannot.</summary>
+    private async Task<Ollama> Kind(CancellationToken ct)
     {
         if (ollama is { } known) return known;
-        try
+        async Task<(HttpStatusCode Code, JsonObject? Row)?> Read(HttpRequestMessage request)
         {
-            using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            wait.CancelAfter(TimeSpan.FromSeconds(3));
-            using var response = await net.GetAsync(new Uri(root, "api/version"), wait.Token).ConfigureAwait(false);
-            var found = response.StatusCode == HttpStatusCode.OK
-                && (JsonNode.Parse(await response.Content.ReadAsStringAsync(wait.Token).ConfigureAwait(false)) as JsonObject)?["version"] is JsonValue;
-            ollama = found;
-            return found;
+            using (request)
+            try
+            {
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                wait.CancelAfter(TimeSpan.FromSeconds(5));
+                using var response = await net.SendAsync(request, wait.Token).ConfigureAwait(false);
+                var text = await response.Content.ReadAsStringAsync(wait.Token).ConfigureAwait(false);
+                JsonObject? row = null;
+                try { row = JsonNode.Parse(text) as JsonObject; } catch (JsonException) { }
+                return (response.StatusCode, row);
+            }
+            catch (Exception e) when (e is HttpRequestException || e is OperationCanceledException && !ct.IsCancellationRequested) { return null; }
         }
-        catch (Exception e) when (e is HttpRequestException or JsonException || e is OperationCanceledException && !ct.IsCancellationRequested) { return false; }
+        if (await Read(new HttpRequestMessage(HttpMethod.Get, new Uri(root, "api/version"))).ConfigureAwait(false) is not { } version) return new Ollama(false);
+        var found = new Ollama(false);
+        if (version.Code == HttpStatusCode.OK && version.Row?["version"] is JsonValue)
+        {
+            var ask = new HttpRequestMessage(HttpMethod.Post, new Uri(root, "api/show"))
+                { Content = new StringContent(new JsonObject { ["model"] = model }.ToJsonString(Json), new UTF8Encoding(false), "application/json") };
+            // A model that is missing or a server that is busy now can answer later, so that is not kept.
+            if (await Read(ask).ConfigureAwait(false) is not { Code: HttpStatusCode.OK } show) return new Ollama(true);
+            found = Ollama.From(show.Row);
+        }
+        ollama = found;
+        return found;
     }
 
-    /// <summary>The request body. A local Ollama gets its own chat, with thinking off: a thinking model such as Qwen3 otherwise
-    /// writes thousands of hidden tokens before the first step.</summary>
-    internal JsonObject Body(string turn, Glimpse? picture, bool native)
+    /// <summary>The request body. Ollama gets its own chat, with thinking off where the model allows it. A model that always thinks must be
+    /// asked to think: told not to, it writes its thoughts into the answer, where a line such as "open Edge" would run.</summary>
+    private JsonObject Body(string turn, Glimpse? picture, Ollama kind, bool warm)
     {
-        if (native)
+        if (kind.Found)
         {
             var user = new JsonObject { ["role"] = "user", ["content"] = turn };
             if (picture is { } p) user["images"] = new JsonArray(p.Base64);
             // shift and truncate off: a prompt that does not fit fails with a clear error instead of losing its rules.
             return new JsonObject
             {
-                ["model"] = model, ["stream"] = true, ["think"] = false, ["keep_alive"] = "30m", ["shift"] = false, ["truncate"] = false,
-                ["options"] = new JsonObject { ["num_ctx"] = Context, ["num_predict"] = Answer },
+                ["model"] = model, ["stream"] = true, ["think"] = kind.Think, ["keep_alive"] = "30m", ["shift"] = false, ["truncate"] = false,
+                ["options"] = new JsonObject { ["num_ctx"] = Context, ["num_predict"] = warm ? 1 : kind.Always ? LocalAnswer : Answer },
                 ["messages"] = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = system }, user),
             };
         }
@@ -145,12 +180,13 @@ public sealed class ServerSession : IBrain, IDisposable
         return body;
     }
 
-    private async Task Ask(string turn, Glimpse? picture, Action<string> say, CancellationToken ct)
+    private async Task Ask(string turn, Glimpse? picture, Action<string> say, CancellationToken ct, bool warm = false)
     {
         using var all = CancellationTokenSource.CreateLinkedTokenSource(ct);
         all.CancelAfter(total);
-        var native = local && await IsOllama(all.Token).ConfigureAwait(false);
-        var body = Body(turn, picture, native);
+        var kind = local ? await Kind(all.Token).ConfigureAwait(false) : new Ollama(false);
+        var native = kind.Found;
+        var body = Body(turn, picture, kind, warm);
         using var request = new HttpRequestMessage(HttpMethod.Post, native ? new Uri(root, "api/chat") : url) { Content = new StringContent(body.ToJsonString(Json), new UTF8Encoding(false), "application/json") };
         if (!string.IsNullOrEmpty(key)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         using var first = CancellationTokenSource.CreateLinkedTokenSource(all.Token);
@@ -170,7 +206,7 @@ public sealed class ServerSession : IBrain, IDisposable
         var reply = new Reply();
         bool ended = false, thought = false, wrote = false;
         BrainError Cut() => thought && !wrote
-            ? new BrainError("The AI model spent its whole answer thinking. Turn its thinking off, or pick a model without it.")
+            ? new BrainError("The AI model spent its whole answer thinking. Pick a model that can skip thinking.")
             : new BrainError("The AI model's answer was cut off.");
         using var stream = await response.Content.ReadAsStreamAsync(all.Token).ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8);
