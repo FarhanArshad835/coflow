@@ -54,7 +54,7 @@ Pick it in the OsmoDive window under "AI Model". On first start OsmoDive checks 
 |---|---|---|---|
 | Claude plan | [Claude Code](https://code.claude.com), signed in | Counts toward your plan | Tested |
 | ChatGPT plan | [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT (`codex login`) | Counts toward your plan | Beta. Pick a recommended model, or one under "Other models" (they work but may be slower). Tested on a ChatGPT Go plan with Codex 0.179 |
-| Local model | [Ollama](https://ollama.com) or LM Studio, running on this Mac | Free | Beta, not tested with a real model. See [Local models](#local-models) |
+| Local model | [Ollama](https://ollama.com) or LM Studio, running on this Mac | Free | Beta. See [Local models](#local-models) |
 | API key | Any server with the OpenAI chat format: OpenAI, OpenRouter, Gemini and others | You pay per request | Beta, not tested with a real account |
 
 - OsmoDive never reads your Claude or ChatGPT sign-in. It starts the official command line program, which handles that itself. To see if you are signed in it runs `claude auth status` and `codex login status`.
@@ -103,12 +103,21 @@ These run at once, with no AI call. Risky keys still wait for your Yes in "Ask b
 - "Click Save", "press Send", "choose Settings": clicks the control with that name, when only one has it. Otherwise the AI picks.
 
 ## Local models
-- With Ollama, OsmoDive uses Ollama's own chat: it turns thinking off, gives the model a 16K context and keeps it loaded for 30 minutes. Ollama's default context is 4K on most Macs, which cuts off OsmoDive's rules.
-- With LM Studio or another local server, set the context to 16K or more when you load the model, and turn thinking off if the model has it.
-- Not tested with a real model yet. Good starting points by memory: `qwen3.5:9b` or `gemma4:12b` with 16 GB, `qwen3.8:27b` or `gemma4:26b` with 32 GB, `qwen4:35b-a3b` with 48 GB or more.
-- Models of 4B and smaller often miss the step format. A model with vision is only needed with "Look at pictures" on.
-- Ollama answers one request at a time unless `OLLAMA_NUM_PARALLEL` is set, so two requests to a local model take turns.
-<!-- TODO(Shrey): run a real test with Ollama on a 16 GB and a 32 GB Mac, then mark the models that passed as tested here and in the table above. -->
+**Pick a model that can skip thinking.** Some models always think first, which can take minutes for each step. Ollama's `qwen3:4b` is one of them. To check yours, run `curl -s localhost:11434/api/show -d '{"model":"NAME"}'` and look at `thinking` near the end: `false` in its `values` means it can be switched off. OsmoDive then does that for you.
+
+- **Ollama:** OsmoDive asks for a 16K context by itself and keeps the model loaded for 30 minutes. That needs more memory than the size of the download: `qwen3:4b` (2.5 GB) used 5.1 GB.
+- **LM Studio and others:** set the context to 16K when you load the model, and switch thinking off there.
+- **Two requests at once** wait for each other, because Ollama answers one at a time unless you set `OLLAMA_NUM_PARALLEL`.
+- A model that can see pictures is only needed with "Look at pictures" on.
+
+### Tested local models
+Tested with Ollama 0.40.11 on an Apple M5 with 24 GB, by checking the planned steps, not by running them on screen.
+
+| Model | Result |
+|---|---|
+| `qwen3:4b` | Not recommended. It always thinks, and "Open a new tab in Safari" took over 3 minutes on a busy Mac |
+
+<!-- TODO(Shrey): run the recommended model on screen, and on a 16 GB Mac, before calling it fully tested. -->
 
 ## Two modes
 - **Ask before risky steps** (default): sending, deleting and paying wait for your Yes. In hands-free, Yes needs a click, because the microphone hears other people too.
