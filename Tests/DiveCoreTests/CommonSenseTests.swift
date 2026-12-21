@@ -29,3 +29,30 @@ import Testing
     #expect(rules.contains("after their last step write done, with no read and no say"))
     #expect(!rules.contains("\u{2014}"))
 }
+
+/// Real round 2 of "open Spotify, search for Radiohead and open the artist page" from the on-screen bench (2026-12-21).
+/// Round 1 had already searched, so typing again made "RadioheadRadiohead" and Return stopped at a question.
+@Test func neverTypesASearchTwice() {
+    let searched = ["open Spotify", #"web spotify "Radiohead""#, "look"].compactMap(Step.parse).compactMap { step -> String? in
+        if case .web(_, let words) = step { words } else { nil }
+    }
+    #expect(searched == ["Radiohead"])
+    let reply = ["The search field is listed, so I'll type there and go on from the results.", #"type 30 "Radiohead""#, "key return"].map(Step.parse)
+    let box = Target(role: "field", label: "What do you want to play?")
+    #expect(reply[0] == nil)
+    #expect(reply.map { $0.map { Step.retypes($0, into: box, searched: searched) } ?? false } == [false, true, false])
+    // Case, spaces and signs do not make it new. A native search field counts too.
+    #expect(Step.retypes(.type(nil, " radiohead. "), into: Target(role: "search", label: "Search"), searched: searched))
+    // Other words, a message, a page, a password and an unknown place are typed as always.
+    #expect(!Step.retypes(.type(30, "Radiohead live"), into: box, searched: searched))
+    #expect(!Step.retypes(.type(4, "Radiohead"), into: Target(role: "textarea", label: "Message"), searched: searched))
+    #expect(!Step.retypes(.type(4, "Radiohead"), into: Target(role: "password", label: "Password"), searched: searched))
+    #expect(!Step.retypes(.type(nil, "Radiohead"), into: nil, searched: searched))
+    #expect(!Step.retypes(.type(30, "Radiohead"), into: box, searched: []))
+    #expect(!Step.retypes(.type(30, ""), into: box, searched: [""]))
+}
+
+@Test func promptOpensResultsInsteadOfSearchingAgain() {
+    #expect(Prompt.system.contains("the words are already in its search field: never type them again."))
+    #expect(Prompt.system.contains(#"web spotify "Radiohead", click 0 "Radiohead", done."#))
+}

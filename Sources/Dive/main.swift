@@ -347,8 +347,16 @@ extension HUDState {
                       "clear it then work out 12 times 3", "clear it then work out 45 plus 6", "clear it then work out 100 divided by 4"]
         for phrase in script {
             engine.handle(phrase, from: .now)
-            for _ in 0..<600 where engine.running { try? await sleepMS(25) }
+            // No one answers in a bench. A question left open would hold up every phrase after it, so it gets a no after 2 seconds.
+            var open = 0, declined: String?
+            for _ in 0..<600 where engine.running {
+                open = engine.question == nil ? 0 : open + 1
+                if open >= 80 { declined = engine.question; open = 0; engine.reply(false) }
+                try? await sleepMS(25)
+            }
+            if let q = engine.question { declined = q; engine.reply(false); for _ in 0..<200 where engine.running { try? await sleepMS(25) } }
             var row = engine.lastTiming
+            row["declined"] = declined
             row["title"] = web ? await engine.testPageTitle() : nil
             row["front"] = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
             row["owner_idle_s"] = Int(idle())

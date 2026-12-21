@@ -39,6 +39,8 @@ private final class NoBrain: Brain {
         /// Points per second while scrolling for reading.
         var pace: Double?
         var trail: [String] = []
+        /// What web steps of this request searched for, and in which app. `retyped` is true once a repeat of it was held back.
+        var searched: [(words: String, app: (String) -> Bool)] = [], retyped = false
         /// The newest picture and window list the AI got. A picture is only good for the next steps.
         var picture: Glimpse?, seen: [Place] = [], places: [Place] = [], looks = 0
         /// The app this request opened. Another app may take the front while it loads.
@@ -946,6 +948,9 @@ private final class NoBrain: Brain {
         return nil
     }
 
+    /// The search words this request already sent to the app in front.
+    private func searched(in bundle: String) -> [String] { job.searched.filter { $0.app(bundle) }.map(\.words) }
+
     /// The app a step that opens something is meant to bring to the front.
     private func expected(_ step: Step) -> (String) -> Bool {
         switch step {
@@ -1043,6 +1048,16 @@ private final class NoBrain: Brain {
                     history.append("stopped: control \(n) did not have the name you gave")
                     again = true
                     continue
+                }
+                // The words are already searched, and the results may still be loading: look first. A second try replaces the words, see act().
+                if case .type(let n, let words) = step, !job.retyped, !job.searched.isEmpty {
+                    let field: Target? = if let n { shot.targets.indices.contains(n - 1) ? shot.targets[n - 1] : nil } else { await screen.focus(shot.pid) }
+                    if Step.retypes(step, into: field, searched: searched(in: shot.bundle)) {
+                        job.retyped = true
+                        history.append("skipped typing \(Prompt.quote(words, 40)): it is already searched and in the search field. The results may still be loading, so click the result by its name")
+                        again = true
+                        continue
+                    }
                 }
                 switch step {
                 case .done: ended = true
@@ -1293,7 +1308,9 @@ private final class NoBrain: Brain {
             mark.acted(since: job.released)
             if testing { seenKeys.append("#\(job.id) types \(text.prefix(20)) to \(front.bundle), keys go to \(await screen.typing() ?? 0), want \(front.pid)") }
             // A new search replaces the old one. Adding to it finds nothing.
-            if trail.last?.hasPrefix("typed") != true, await screen.oldSearch(front.pid) { try same(front); try Input.key(["cmd", "a"]); try await sleepMS(30) }
+            let repeated = Step.retypes(step, into: focus, searched: searched(in: front.bundle))
+            if repeated { try same(front); try Input.key(["cmd", "a"]); try await sleepMS(30) }
+            else if trail.last?.hasPrefix("typed") != true, await screen.oldSearch(front.pid) { try same(front); try Input.key(["cmd", "a"]); try await sleepMS(30) }
             try await Input.type(text, to: jobs.count > 1 ? front.pid : nil) { try Task.checkCancellation(); try self.same(front) }
             return "typed \(text.count) characters"
         case .key(let keys):
@@ -1365,6 +1382,7 @@ private final class NoBrain: Brain {
             opened = nil; panel = nil
             mark.acted(since: job.released)
             try await apps.open(page.url, with: page.app, fresh: page.fresh)
+            if !query.isEmpty { job.searched.append((query, expected(step))) }
             return query.isEmpty ? "opened \(site)" : "searched \(site)"
         case .look, .read, .see, .windows, .note, .hard, .say, .done, .take: return nil
         }
