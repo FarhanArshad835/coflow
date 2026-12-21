@@ -244,12 +244,15 @@ public struct VoiceGate: Sendable {
     static func negation(_ text: String) -> [(word: String, negated: Bool)] {
         var out: [(String, Bool)] = []
         for clause in plain(text).components(separatedBy: CharacterSet(charactersIn: ",;:.!?\n")) {
-            var covered = false
+            // `reach` counts the words a "not" has covered. A clause end right after the negation, as in
+            // "don't just send it" or "do not then delete it", keeps the cover; one after a covered word ends it.
+            var covered = false, reach = 0
             for w in words(clause) {
-                if w == "not" { covered = true; continue }
-                if clauseEnds.contains(w) { covered = false; continue }
+                if w == "not" { covered = true; reach = 0; continue }
+                if clauseEnds.contains(w) { if reach > 0 { covered = false }; continue }
                 if stopwords.contains(w) { continue }
                 out.append((stem(w), covered))
+                if covered { reach += 1 }
             }
         }
         return out

@@ -618,3 +618,15 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
     // Plain words with an emoji joiner and no address are fine.
     #expect(VoiceGate.unsaid("thanks \u{1F44D}\u{200D}", owner: owner) == nil)
 }
+
+@Test func voiceNegationSurvivesSmallWordsAfterIt() {
+    #expect(VoiceGate.negated("don't just send it") == [VoiceGate.stem("send")])
+    #expect(VoiceGate.dropsNegation("send it", owner: "don't just send it"))
+    #expect(VoiceGate.dropsNegation("delete it", owner: "do not then delete it"))
+    #expect(VoiceGate.dropsNegation("send it", owner: "do not also send it"))
+    #expect(VoiceGate.dropsNegation("send it", owner: "don't send it but save it"))
+    #expect(!VoiceGate.dropsNegation("save it", owner: "don't send it but save it"))
+    var g = VoiceGate()
+    g.heard("don't just send it", final: true, at: 0)
+    #expect(refused(g.decide(doCall("send it"), question: nil, running: 0, at: 1)))
+}
