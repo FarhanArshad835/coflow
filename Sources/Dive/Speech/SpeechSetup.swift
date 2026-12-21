@@ -1,3 +1,4 @@
+import DiveCore
 import Foundation
 
 /// Installs the Parakeet speech model from inside the app by running Support/setup-speech.
@@ -17,16 +18,16 @@ import Foundation
         #endif
     }
     /// Show the offer: Apple silicon, nothing installed yet.
-    var needed: Bool { Self.supported && !Parakeet.installed }
+    var needed: Bool { Self.supported && SpeechLanguage.current.model != nil && !Parakeet.installed }
     static let intel = "This Mac has an Intel chip, so OsmoDive uses Apple's speech recognition. The better speech model needs Apple silicon."
 
     /// `done` runs on the main actor after a good install.
-    func start(script: String? = Bundle.main.path(forResource: "setup-speech", ofType: nil), done: @escaping () -> Void) {
+    func start(model: SpeechLanguage.Model, script: String? = Bundle.main.path(forResource: "setup-speech", ofType: nil), done: @escaping () -> Void) {
         guard Self.supported, process == nil else { return }
         guard let script else { Usage.setup("speech", "failed", kind: "installer_missing"); return state = .failed("The installer is missing from this copy of OsmoDive. Reinstall the app.") }
         let p = Process(), out = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = [script]
+        p.arguments = [script, model.rawValue]
         p.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path, "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"]
         p.standardOutput = out; p.standardError = out; p.standardInput = FileHandle.nullDevice
         let tail = Tail()
@@ -44,7 +45,7 @@ import Foundation
                 guard let self else { return }
                 self.process = nil
                 let seconds = Date().timeIntervalSince(self.began)
-                if code == 0, Parakeet.installed { self.state = .done; Usage.setup("speech", "done", seconds: seconds); Usage.speech("parakeet", installSeconds: seconds); done() }
+                if code == 0, Parakeet.installed(model) { self.state = .done; Usage.setup("speech", "done", seconds: seconds); Usage.speech("parakeet", installSeconds: seconds); done() }
                 else { Usage.setup("speech", "failed", kind: "install_exit_\(code)", seconds: seconds); self.state = .failed(tail.last.isEmpty ? "The install stopped. Check your internet connection and try again." : tail.last) }
             } }
         }

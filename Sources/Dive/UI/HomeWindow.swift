@@ -315,6 +315,7 @@ private struct ListeningPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     var body: some View {
         PageHeader(title: "Listening", line: "How OsmoDive hears you.")
+        SettingsSection("Language") { LanguageRow(engine: engine) }
         SettingsSection("Speech") { SpeechRow(engine: engine, setup: engine.speechSetup) }
         SettingsSection("Hands-free", footer: engine.doubleTapHint) {
             ToggleRow(title: "Hands-free", symbol: "mic.fill", tint: .red,

@@ -22,6 +22,9 @@ import SwiftUI
     /// The Parakeet helper answered.
     var speechReady: Bool { get }
     func setUpSpeech()
+    /// The language OsmoDive listens in.
+    var language: SpeechLanguage { get }
+    func setLanguage(_ language: SpeechLanguage)
     var ai: ModelChoice { get }
     func use(_ choice: ModelChoice) throws
     /// What a double tap of right Option does, shown under Hands-free. A voice provider can change it
@@ -50,7 +53,9 @@ extension Engine: DiveModel {
     @Published var speechInstalled = true
     @Published var speechReady = true
     @Published var ai = ModelChoice(.claude)
+    @Published var language = SpeechLanguage.english
     let speechSetup = SpeechSetup()
+    func setLanguage(_ language: SpeechLanguage) { self.language = language }
     func switchHandsFree(_ on: Bool) { handsFree = on }
     func setEyes(_ on: Bool) { eyes = on }
     func calibrate() {}

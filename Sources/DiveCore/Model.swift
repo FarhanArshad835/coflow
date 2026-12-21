@@ -209,6 +209,7 @@ public enum Prompt {
     - read is look plus the text on screen. Use it only when the owner asked a question, never to check your own clicks. "Work out 3 plus 4", "open", "play" and "search" are commands, not questions: after their last step write done, with no read and no say. Always read before you say what an app shows. If the answer is still loading or on another tab or row, click there and read again.
     - A question is only looked up. Never press a button that plays, sends, changes or removes something to answer it.
     - Never guess facts about the owner's own things. General knowledge needs no app: say it at once.
+    - Write say in the language the owner spoke. Steps, labels and app names stay as the screen shows them.
     - Words come from speech recognition and can be misheard: "airports" may be AirPods.
     - The list shows only what is on screen now. If the thing is not listed, it may be further down: scroll down 25, then look, and repeat until you find it or the steps say the page did not move. Only that note means the end: a list that looks the same does not, so keep scrolling and use read. To answer from, sum up or compare a long page, use scroll down 25 then read, and repeat the same way; text you already read stays in the list. scroll down end goes to the end of the page. scroll down slowly is for an owner who wants to read while it moves; it runs until they say stop.
     - Work like a person at the Mac: do a step, look at the result, and go on until the whole request is finished. If one way fails, try another way.

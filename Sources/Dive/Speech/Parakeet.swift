@@ -1,19 +1,27 @@
 import AVFoundation
+import DiveCore
 import Foundation
 
-/// NVIDIA Parakeet v2, kept warm in a local helper process. It decides the final
+/// NVIDIA Parakeet, kept warm in a local helper process. It decides the final
 /// text of a request. Any failure returns nil and Apple's result is used instead.
+/// v2 hears English, v3 the other languages in SpeechLanguage. The model follows the chosen language.
 @MainActor final class Parakeet {
     private static let home = FileManager.default.homeDirectoryForCurrentUser.path
     /// Made by Support/setup-speech, which the app runs from its window.
     private static let python = home + "/Library/Application Support/Dive/speech/bin/python"
-    private static let snapshots = home + "/.cache/huggingface/hub/models--mlx-community--parakeet-tdt-0.6b-v2/snapshots"
+    private static func snapshots(_ model: SpeechLanguage.Model) -> String { home + "/.cache/huggingface/hub/\(model.cacheFolder)/snapshots" }
     static let longest = 45.0   // seconds of audio
-    private static var model: String? {
-        let found = (try? FileManager.default.contentsOfDirectory(atPath: snapshots)) ?? []
-        return found.first { $0 == "8ae155301e23d820d82aa60d24817c900e69e487" } ?? found.first { !$0.hasPrefix(".") }
+    /// The model's folder on disk: the pinned revision, else any other one.
+    private static func folder(_ model: SpeechLanguage.Model?) -> String? {
+        guard let model else { return nil }
+        let found = (try? FileManager.default.contentsOfDirectory(atPath: snapshots(model))) ?? []
+        return (found.first { $0 == model.revision } ?? found.first { !$0.hasPrefix(".") }).map { snapshots(model) + "/" + $0 }
     }
-    static var installed: Bool { FileManager.default.isExecutableFile(atPath: python) && model != nil }
+    static func installed(_ model: SpeechLanguage.Model?) -> Bool { FileManager.default.isExecutableFile(atPath: python) && folder(model) != nil }
+    /// Installed for the language OsmoDive listens in.
+    static var installed: Bool { installed(SpeechLanguage.current.model) }
+    /// The model this helper runs.
+    private(set) var model = SpeechLanguage.current.model
 
     private(set) var ready = false
     private let script: String?
@@ -32,11 +40,11 @@ import Foundation
 
     private func launch() {
         guard process == nil, starts < 3, let script, FileManager.default.isExecutableFile(atPath: Self.python),
-              let model = Self.model else { return }
+              let folder = Self.folder(model) else { return }
         starts += 1
         let p = Process(), stdin = Pipe(), stdout = Pipe()
         p.executableURL = URL(fileURLWithPath: Self.python)
-        p.arguments = ["-I", script, Self.snapshots + "/" + model]
+        p.arguments = ["-I", script, folder]
         p.environment = ["HOME": Self.home, "PATH": "/opt/homebrew/bin:/usr/bin:/bin", "HF_HUB_OFFLINE": "1"]
         p.standardInput = stdin; p.standardOutput = stdout; p.standardError = FileHandle.nullDevice
         _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -59,6 +67,18 @@ import Foundation
 
     /// After a fresh install: start the helper without reopening the app.
     func restart() { guard process == nil else { return }; starts = 0; launch() }
+
+    /// Another language: the helper starts again with that language's model, or stays off when it has none.
+    func use(_ model: SpeechLanguage.Model?) {
+        guard model != self.model else { return }
+        giveUp()
+        let old = process
+        process = nil; pipe = nil; ready = false
+        if old?.isRunning == true { old?.terminate() }
+        self.model = model
+        starts = 0
+        launch()
+    }
 
     private func read(_ row: [String: Any]) {
         if row["ready"] != nil { ready = true; Usage.speech("parakeet", loadMs: Date().timeIntervalSince(launched) * 1000); return }

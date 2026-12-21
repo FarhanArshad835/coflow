@@ -2,7 +2,13 @@
 # Installs the speech model that runs on this Mac. Downloads about 2.5 GB from Hugging Face, plus Python packages.
 # OsmoDive runs this itself from its window. You can also run it by hand.
 # Without the model, holding right Option still works with Apple's speech recognition.
+# Usage: setup-speech [v2|v3]. v2 is English only. v3 hears 25 European languages, Czech, German, Polish and Slovak among them.
 set -e
+case "${1:-v2}" in
+  v2) model="mlx-community/parakeet-tdt-0.6b-v2"; revision="8ae155301e23d820d82aa60d24817c900e69e487" ;;
+  v3) model="mlx-community/parakeet-tdt-0.6b-v3"; revision="ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15" ;;
+  *) echo "Unknown model: $1. Use v2 or v3."; exit 1 ;;
+esac
 unset HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE   # OsmoDive looks in the standard folder
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 [ "$(uname -m)" = arm64 ] || { echo "The speech model needs a Mac with Apple silicon."; exit 1; }
@@ -33,5 +39,5 @@ echo "Step 2 of 3: installing Python packages"
 [ -x "$folder/bin/python" ] || "$uv" venv --python 3.12 "$folder"
 "$uv" pip install --python "$folder/bin/python" "parakeet-mlx==0.7.0" "mlx==0.32.5" "numpy==2.5.5" "huggingface-hub==2.5.0"
 echo "Step 3 of 3: downloading the speech model (about 2.5 GB)"
-"$folder/bin/python" -I -c 'from huggingface_hub import snapshot_download; snapshot_download("mlx-community/parakeet-tdt-0.6b-v2", revision="8ae155301e23d820d82aa60d24817c900e69e487")'
+"$folder/bin/python" -I -c 'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], revision=sys.argv[2])' "$model" "$revision"
 echo "The speech model is ready."

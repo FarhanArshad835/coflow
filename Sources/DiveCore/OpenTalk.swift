@@ -4,26 +4,39 @@ import Foundation
 public enum OpenTalk: Equatable, Sendable {
     case ignore, stop, off, request
 
-    private static let fillers: Set<String> = ["yeah", "yes", "yep", "no", "nope", "ok", "okay", "um", "uh", "hmm", "mm", "mhm", "mm hmm", "uh huh", "oh", "ah",
-                                               "so", "and", "well", "right", "alright", "all right", "cool", "nice", "wow", "hello", "hi", "hey", "bye", "thanks", "thank you", "i", "you", "the"]
-    private static let stops: Set<String> = ["stop", "stop it", "stop now", "stop that", "cancel", "cancel that", "wait", "wait stop", "never mind", "nevermind", "please stop"]
-    private static let offs: Set<String> = ["stop listening", "go to sleep", "hands free off", "turn off hands free", "turn hands free off", "dive stop listening", "osmo dive stop listening", "stop hands free"]
+    // The words in every language OsmoDive listens in are in Words.
+    private static let fillers = Words.set(Words.fillers)
+    private static let stops = Words.set(Words.stops)
+    private static let offs = Words.set(Words.offs)
+    private static let approvals = Words.set(Words.approvals)
+    private static let refusals = Words.set(Words.refusals)
+    private static let corrections = Words.set(Words.corrections)
+    private static let followers = Words.set(Words.follows)
     /// Ending on one of these means the owner is only drawing breath.
-    private static let unfinished: Set<String> = ["and", "then", "the", "a", "an", "to", "for", "of", "in", "on", "with", "my", "or", "um", "uh", "so", "also", "called", "from", "at", "into", "because", "but", "that"]
+    private static let unfinished: Set<String> = Words.set(Words.unfinished).union(["and", "then", "the", "a", "an", "to", "for", "of", "in", "on", "with", "my", "or", "um", "uh", "so", "also", "called", "from", "at", "into", "because", "but", "that"])
 
     static func key(_ s: String) -> String {
         s.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : " " }.joined().split(separator: " ").joined(separator: " ")
     }
 
+    /// `key` without accents, the form every word list is matched in: "Stůj!" is "stuj".
+    public static func plain(_ s: String) -> String { key(Words.fold(s)) }
+
+    /// The text starts with one of `phrases`, as whole words.
+    private static func starts(_ k: String, _ phrases: Set<String>) -> Bool {
+        phrases.contains { k == $0 || k.hasPrefix($0 + " ") }
+    }
+
     public static func kind(_ text: String) -> OpenTalk {
-        let k = key(text)
+        let k = plain(text)
         if k.isEmpty || fillers.contains(k) { return .ignore }
         if offs.contains(k) { return .off }
         return stops.contains(k) ? .stop : .request
     }
 
     /// How speech recognition writes the name. "Osmo drive" and "Ozmo dive" are the same word misheard.
-    private static let name = #"(?i)^\s*(?:(?:hey|hi|okay|ok)[, ]+)?(?:(?:osmo|ozmo|asmo|osmos)[ -]?(?:dive|drive|dyve|dives|died)|dive)"#
+    /// Czech and Slovak speech can write it as it sounds: "Osmo dajv".
+    private static let name = #"(?i)^\s*(?:(?:hey|hi|okay|ok|ahoj|hallo|hej)[, ]+)?(?:(?:osmo|ozmo|asmo|osmos)[\s.,-]*(?:dive|divé|drive|dyve|dives|died|dajv|dajf|dejv)|dive)"#
 
     /// Only the name, so the request comes next.
     public static func calls(_ text: String) -> Bool { text.range(of: name + #"[\s,.!?:]*$"#, options: .regularExpression) != nil }
@@ -43,12 +56,14 @@ public enum OpenTalk: Equatable, Sendable {
 
     /// The owner is changing the work that is running, such as "no, the other one" or "stop, use Safari instead".
     public static func corrects(_ text: String) -> Bool {
-        key(text).range(of: #"^((oh|ok|okay|hey|sorry|please|and|but) )*(no|nope|not|stop|wait|hold on|actually|cancel|don t|do not|never mind|nevermind|i mean|i meant|wrong|instead|rather|leave (it|that)|forget (it|that))\b|\binstead\b|\bnot (that|this)( one)?$"#, options: .regularExpression) != nil
+        if starts(plain(text), corrections) { return true }
+        return key(text).range(of: #"^((oh|ok|okay|hey|sorry|please|and|but) )*(no|nope|not|stop|wait|hold on|actually|cancel|don t|do not|never mind|nevermind|i mean|i meant|wrong|instead|rather|leave (it|that)|forget (it|that))\b|\binstead\b|\bnot (that|this)( one)?$"#, options: .regularExpression) != nil
     }
 
     /// The words only make sense after the work that is still running, such as "then send it".
     public static func follows(_ text: String) -> Bool {
-        key(text).range(of: #"^(and then|then|after (that|this)|next|when|once)\b"#, options: .regularExpression) != nil
+        if starts(plain(text), followers) { return true }
+        return key(text).range(of: #"^(and then|then|after (that|this)|next|when|once)\b"#, options: .regularExpression) != nil
     }
 
     /// A bare command word such as "open" still needs its object.
@@ -69,7 +84,7 @@ public enum OpenTalk: Equatable, Sendable {
     /// Punctuation from a partial read is a guess, so it never shortens the wait.
     /// Engine treats anything under 1 as a whole request it may start planning, so keep unfinished at 1 or more.
     public static func pause(after text: String) -> Double {
-        let words = key(text).split(separator: " ").map(String.init)
+        let words = plain(text).split(separator: " ").map(String.init)
         guard let last = words.last else { return 0.8 }
         if unfinished.contains(last) { return 2.2 }
         let tail = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -80,6 +95,9 @@ public enum OpenTalk: Equatable, Sendable {
 
     /// An open microphone hears other people and videos, so it can refuse a risky step but never approve one.
     public static func refuses(_ text: String) -> Bool {
-        ["no", "nope", "no thanks", "don t", "cancel"].contains(key(text)) || kind(text) == .stop
+        refusals.contains(plain(text)) || kind(text) == .stop
     }
+
+    /// A spoken yes to a question, from holding right Option only. The whole answer must be one of Words.approvals.
+    public static func approves(_ text: String) -> Bool { approvals.contains(plain(text)) }
 }
