@@ -51,10 +51,31 @@ public enum OpenTalk: Equatable, Sendable {
         key(text).range(of: #"^(and then|then|after (that|this)|next|when|once)\b"#, options: .regularExpression) != nil
     }
 
-    /// Seconds of quiet that end a request.
+    /// A bare command word such as "open" still needs its object.
+    private static let needsObject: Set<String> = ["open", "close", "search", "play", "type", "write", "click", "send", "find", "show", "make", "create", "set", "go", "switch", "scroll", "select",
+                                                   "launch", "start", "quit", "delete", "add", "put", "take", "copy", "paste", "read", "turn", "press", "use", "move", "drag", "tell", "ask",
+                                                   "email", "remind", "schedule", "summarize", "please", "could", "would", "where", "how", "why", "who"]
+    /// A command that ends on one of these, straight after open, launch, switch to or go to, is whole.
+    private static let appNames: Set<String> = ["notes", "safari", "chrome", "spotify", "mail", "slack", "finder", "terminal", "messages", "calendar", "music", "photos", "settings", "maps", "xcode",
+                                                "zoom", "discord", "notion", "figma", "preview", "reminders", "whatsapp", "brave", "firefox", "arc", "telegram", "youtube", "gmail"]
+
+    private static func opensApp(_ words: [String]) -> Bool {
+        let n = words.count
+        guard n >= 2, appNames.contains(words[n - 1]) else { return false }
+        return ["open", "launch"].contains(words[n - 2]) || (n >= 3 && words[n - 2] == "to" && ["go", "switch"].contains(words[n - 3]))
+    }
+
+    /// Seconds of quiet that end a request: long when the sentence is plainly unfinished, short only for a bare "open <app>".
+    /// Punctuation from a partial read is a guess, so it never shortens the wait.
+    /// Engine treats anything under 1 as a whole request it may start planning, so keep unfinished at 1 or more.
     public static func pause(after text: String) -> Double {
-        guard let last = key(text).split(separator: " ").last else { return 0.8 }
-        return unfinished.contains(String(last)) ? 2.2 : 0.8
+        let words = key(text).split(separator: " ").map(String.init)
+        guard let last = words.last else { return 0.8 }
+        if unfinished.contains(last) { return 2.2 }
+        let tail = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if tail.hasSuffix(",") || tail.hasSuffix("...") || tail.hasSuffix("\u{2026}") || tail.hasSuffix("-") { return 1.6 }
+        if needsObject.contains(last) { return 1.6 }
+        return opensApp(words) ? 0.6 : 0.8
     }
 
     /// An open microphone hears other people and videos, so it can refuse a risky step but never approve one.
