@@ -5,127 +5,18 @@ import Speech
 import DiveCore
 import SwiftUI
 
+/// The floating overlay, fed by the Engine.
 struct Pill: View {
     @ObservedObject var engine: Engine
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: engine.question != nil ? "hand.raised.fill" : engine.listening || engine.handsFree ? "mic.fill" : "cursorarrow.rays")
-                .foregroundStyle(engine.question != nil ? .orange : engine.handsFree ? .red : .primary)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(engine.status).lineLimit(engine.question == nil ? 2 : nil).fixedSize(horizontal: false, vertical: true)
-                ForEach(engine.rows) { row in
-                    Text(row.text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }.frame(maxWidth: 420, alignment: .leading)
-            if engine.question != nil {
-                Button("No") { engine.reply(false) }
-                Button("Yes") { engine.reply(true) }.buttonStyle(.borderedProminent)
-            }
-        }
-        .font(.system(size: 14, weight: .medium))
-        .padding(.horizontal, 18).padding(.vertical, 12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .fixedSize()
+        Overlay(state: HUDState(engine), meter: engine.voice.meter, reply: engine.reply)
     }
 }
 
-/// Offers Parakeet speech on Apple silicon until it is installed. Apple's speech recognition keeps working meanwhile.
-struct SpeechSetupView: View {
-    @ObservedObject var engine: Engine
-    @ObservedObject var setup: SpeechSetup
-    var body: some View {
-        if !SpeechSetup.supported {
-            Text(SpeechSetup.intel).foregroundStyle(.secondary).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-        } else if setup.state == .done {
-            Label(engine.parakeet.ready ? "Parakeet speech is on." : "Parakeet speech is installed. If it does not start, reopen OsmoDive.", systemImage: "checkmark.circle").foregroundStyle(.secondary)
-        } else if setup.needed {
-            VStack(alignment: .leading, spacing: 8) {
-                switch setup.state {
-                case .running(let step):
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(step).font(.subheadline) }
-                    Text("Keep OsmoDive open. Holding right Option still works with Apple speech meanwhile.").foregroundStyle(.secondary).font(.subheadline)
-                case .failed(let why):
-                    Text("Speech setup failed: \(why)").foregroundStyle(.orange).font(.subheadline)
-                    Button("Try again") { engine.setUpSpeech() }
-                default:
-                    Text("Parakeet understands you far better than Apple's speech recognition. It runs on this Mac.").foregroundStyle(.secondary).font(.subheadline)
-                    Button("Set up Parakeet speech (recommended, about 2.5 GB)") { engine.setUpSpeech() }.buttonStyle(.borderedProminent)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-struct Home: View {
-    @ObservedObject var engine: Engine
-    @State private var trusted = AXIsProcessTrusted()
-    @State private var sees = Look.allowed
-    @State private var hears = Home.hearing()
-    private let newEnough: Bool = { if #available(macOS 14, *) { true } else { false } }()
-    /// Microphone and Speech Recognition. Nil when both are allowed or not asked yet.
-    static func hearing() -> (note: String, pane: String)? {
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio), speech = SFSpeechRecognizer.authorizationStatus()
-        if mic == .denied || mic == .restricted { return ("The microphone is off for OsmoDive.", "Privacy_Microphone") }
-        if speech == .denied || speech == .restricted { return ("Speech Recognition is off for OsmoDive.", "Privacy_SpeechRecognition") }
-        return nil
-    }
-    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    private let tips = [("Open", "“open Notes”, “go to youtube”"), ("Search", "“search Wikipedia for Saturn”"), ("Click", "“click Save”"), ("Move", "“scroll down”, “next tab”"), ("Together", "Keep talking: up to three requests run at once")]
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            UpdateBanner()
-            Text("Hold right Option and speak").font(.title2.bold())
-            UsageNotice()
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                ForEach(tips, id: \.0) { tip in GridRow { Text(tip.0).foregroundStyle(.secondary); Text(tip.1) } }
-            }
-            SpeechSetupView(engine: engine, setup: engine.speechSetup)
-            if let hears {
-                HStack {
-                    Text(hears.note).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(hears.pane)")!) }
-                }
-            }
-            Toggle(isOn: Binding(get: { engine.handsFree }, set: { engine.setHandsFree($0) })) {
-                VStack(alignment: .leading, spacing: 2) { Text("Hands-free").font(.headline); Text(Parakeet.installed ? "Just talk. Double-tap right Option to switch. Say “stop listening” to end." : "Needs the speech model first. Set it up above.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
-            }.toggleStyle(.switch).disabled(!Parakeet.installed && !engine.handsFree)
-            Toggle(isOn: $engine.nameOnly) {
-                VStack(alignment: .leading, spacing: 2) { Text("Only listen after “OsmoDive”").font(.headline); Text("Hands-free ignores all talk that does not start with its name. “Stop” always works.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
-            }.toggleStyle(.switch)
-            HStack {
-                Toggle(isOn: Binding(get: { engine.eyes }, set: { engine.setEyes($0) })) {
-                    VStack(alignment: .leading, spacing: 2) { Text("Eye tracking (experimental)").font(.headline); Text("Say “open this” and look at it. Uses the camera while OsmoDive listens. Camera pictures stay on this Mac.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
-                }.toggleStyle(.switch)
-                if engine.eyes { Button("Set up again") { engine.calibrate() } }
-            }
-            if engine.eyes { Toggle("Show a ring where I look", isOn: $engine.showEyes) }
-            Toggle(isOn: Binding(get: { engine.pictures }, set: { engine.setPictures($0) })) {
-                VStack(alignment: .leading, spacing: 2) { Text("Look at pictures").font(.headline); Text(newEnough ? "Only when a request needs it, your AI gets one picture of the window or screen." : "Needs macOS 14 or later.").foregroundStyle(.secondary).font(.subheadline) }.frame(maxWidth: .infinity, alignment: .leading)
-            }.toggleStyle(.switch).disabled(!newEnough && !engine.pictures)
-            if engine.pictures, !sees {
-                HStack {
-                    Text("Allow OsmoDive in System Settings, then reopen it.").foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!) }
-                }
-            }
-            ModelPicker(engine: engine)
-            UpdateToggle()
-            Picker("Mode", selection: $engine.asks) {
-                Text("Never ask").tag(false)
-                Text("Ask before risky steps").tag(true)
-            }.pickerStyle(.segmented).labelsHidden()
-            Text("Click or press any key to stop it.").foregroundStyle(.secondary)
-            UsageToggle()
-            HStack {
-                if trusted { Label("Ready", systemImage: "checkmark.circle") } else {
-                    Button("Turn on Accessibility") { openAccessibilitySettings() }.buttonStyle(.borderedProminent)
-                }
-                Spacer()
-                Button("Quit OsmoDive") { NSApp.terminate(nil) }
-            }
-        }
-        .padding(24).frame(width: 400)
-        .onReceive(tick) { _ in trusted = AXIsProcessTrusted(); hears = Home.hearing(); if engine.pictures { sees = Look.allowed } }
+extension HUDState {
+    @MainActor init(_ engine: Engine) {
+        self.init(status: engine.status, question: engine.question, listening: engine.listening, handsFree: engine.handsFree,
+                  running: engine.running, rows: engine.rows.map { HUDState.Line(id: $0.id, text: $0.text) })
     }
 }
 
@@ -160,12 +51,12 @@ struct Home: View {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         engine.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.place() }.store(in: &bag)
 
-        home = NSWindow(contentViewController: NSHostingController(rootView: Home(engine: engine)))
-        home.title = "OsmoDive"
-        home.styleMask = [.titled, .closable, .miniaturizable]
-        home.isReleasedWhenClosed = false
-        home.center()
+        home = makeHomeWindow(HomeWindow(engine: engine))
+        if !home.setFrameUsingName("OsmoDive") { home.center() }
+        home.setFrameAutosaveName("OsmoDive")
         let bar = NSMenu(), appItem = NSMenuItem(), appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Settings…", action: #selector(showHome), keyEquivalent: ",").target = self
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         appMenu.addItem(withTitle: "Quit OsmoDive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -180,24 +71,28 @@ struct Home: View {
         NSApp.mainMenu = bar
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: "OsmoDive")
+        refreshIcon()
         let menu = NSMenu()
-        menu.addItem(withTitle: "Hold right Option and speak", action: nil, keyEquivalent: "")
-        menu.addItem(withTitle: "Any click or key press stops it", action: nil, keyEquivalent: "")
+        menu.addItem(Self.header("Hold right Option and speak", symbol: "option"))
+        menu.addItem(Self.header("Any click or key press stops it", symbol: "stop.circle"))
         menu.addItem(.separator())
-        hands.target = self; menu.addItem(hands)
-        name.target = self; menu.addItem(name)
+        hands.target = self; hands.image = NSImage(systemSymbolName: "mic", accessibilityDescription: nil); menu.addItem(hands)
+        name.target = self; name.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: nil); menu.addItem(name)
         engine.$nameOnly.sink { [name] on in name.state = on ? .on : .off }.store(in: &bag)
         engine.$handsFree.sink { [weak self] on in
             self?.hands.state = on ? .on : .off
-            self?.item.button?.image = NSImage(systemSymbolName: on ? "mic.fill" : "cursorarrow.rays", accessibilityDescription: "OsmoDive")
+            DispatchQueue.main.async { self?.refreshIcon() }
         }.store(in: &bag)
         menu.addItem(.separator())
+        if #available(macOS 14, *) { menu.addItem(.sectionHeader(title: "Risky steps")) }
         for (n, m) in modes.enumerated() { m.target = self; m.tag = n; menu.addItem(m) }
         engine.$asks.sink { [modes] on in modes[0].state = on ? .off : .on; modes[1].state = on ? .on : .off }.store(in: &bag)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Show OsmoDive", action: #selector(showHome), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Accessibility Settings…", action: #selector(settings), keyEquivalent: "").target = self
+        let show = NSMenuItem(title: "Show OsmoDive", action: #selector(showHome), keyEquivalent: ",")
+        show.target = self; show.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil); menu.addItem(show)
+        let access = NSMenuItem(title: "Accessibility Settings…", action: #selector(settings), keyEquivalent: "")
+        access.target = self; access.image = NSImage(systemSymbolName: "accessibility", accessibilityDescription: nil); menu.addItem(access)
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Quit OsmoDive", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         if !testing { Updater.shared.attach(menu); Updater.shared.start() }
@@ -256,7 +151,32 @@ struct Home: View {
         engine.touched(escape: e.type == .keyDown && e.keyCode == 53)
     }
 
+    /// A line in the menu that explains and does nothing.
+    private static func header(_ title: String, symbol: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.isEnabled = false
+        return item
+    }
+
+    /// The menu bar mark, the app icon's bars and dot: bars light up while you hold the key, the dot opens to a ring
+    /// in hands-free, and three dots show while it works.
+    private func refreshIcon() {
+        let (lit, dot, label): (Bool, Mark.Dot, String) = engine.listening ? (true, .solid, "OsmoDive, listening") : engine.running ? (false, .three, "OsmoDive, working")
+            : engine.handsFree ? (true, .ring, "OsmoDive, hands-free") : (false, .solid, "OsmoDive")
+        guard item.button?.image?.accessibilityDescription != label else { return }
+        item.button?.image = Mark.menuBar(bars: lit, dot: dot, label: label)
+    }
+
+    private var asked: String?
+
     private func place() {
+        refreshIcon()
+        // VoiceOver reads a new question out loud, since the overlay never takes focus.
+        if let q = engine.question, q != asked {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: "OsmoDive asks: \(q)", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
+        asked = engine.question
         panel.ignoresMouseEvents = engine.question == nil
         guard engine.visible else { return panel.orderOut(nil) }
         panel.layoutIfNeeded()
@@ -334,10 +254,10 @@ struct Home: View {
         if !CommandLine.arguments.contains("--bench-window") { for _ in 0..<600 where !AXIsProcessTrusted() { try? await sleepMS(500) } }
         if CommandLine.arguments.contains("--bench-window") {
             // Draws the window to a file without showing it.
-            let v = NSHostingView(rootView: Home(engine: engine).background(Color(nsColor: .windowBackgroundColor)))
-            v.frame.size = v.fittingSize; v.layoutSubtreeIfNeeded()
+            let v = NSHostingView(rootView: HomeWindow(engine: engine, page: .ai))
+            v.frame.size = NSSize(width: 780, height: 620); v.layoutSubtreeIfNeeded()
             // Give the AI check a moment, so the picture shows what it found.
-            try? await sleepMS(3000); v.frame.size = v.fittingSize; v.layoutSubtreeIfNeeded()
+            try? await sleepMS(3000); v.layoutSubtreeIfNeeded()
             if let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) { v.cacheDisplay(in: v.bounds, to: r); try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/osmodive-window.png")) }
             return save([["mode": "window"]])
         }
@@ -452,7 +372,7 @@ struct Home: View {
     /// Opens the real microphone while this Mac speaks, to see if it hears itself.
     private static func ears(_ engine: Engine) async -> [[String: Any]] {
         var rows: [[String: Any]] = []
-        for _ in 0..<200 where !engine.parakeet.ready { try? await sleepMS(100) }
+        for _ in 0..<200 where !engine.speechReady { try? await sleepMS(100) }
         for echo in [false, true] {
             let mic = OpenMic(engine.parakeet)
             var missed = 0, heard = false, count = 0, problem = ""
@@ -722,6 +642,11 @@ struct Home: View {
 
 let testing = CommandLine.arguments.contains { $0.hasPrefix("--bench") || $0.hasPrefix("--inspect") }
 let app = NSApplication.shared
+if CommandLine.arguments.contains(where: { $0.hasPrefix("--render-ui") }) {
+    app.setActivationPolicy(.prohibited)
+    DispatchQueue.main.async { MainActor.assumeIsolated { UIRender.run() } }
+    app.run()
+}
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.setActivationPolicy(testing ? .accessory : .regular)

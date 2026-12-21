@@ -366,7 +366,8 @@ private func typicalMiss(_ fit: GazeFit, turn: Double, shift: Double) -> Double 
 }
 
 @Test func picturesStaySmallAndMapBack() {
-    #expect(Glimpse.size(CGRect(x: 0, y: 0, width: 1728, height: 1117)) == (1280, 827))
+    #expect(Glimpse.size(CGRect(x: 0, y: 0, width: 1728, height: 1117)) == (1200, 776))
+    #expect(Glimpse.size(CGRect(x: 0, y: 0, width: 900, height: 1400)) == (771, 1200))
     #expect(Glimpse.size(CGRect(x: 0, y: 0, width: 300, height: 200)) == (600, 400))
     let g = Glimpse(jpeg: Data([1]), width: 1280, height: 800, area: CGRect(x: -1000, y: 50, width: 640, height: 400), whole: false)
     #expect(g.place(0, 0) == CGPoint(x: -999.75, y: 50.25) && g.place(1279, 799) == CGPoint(x: -360.25, y: 449.75))
@@ -402,4 +403,109 @@ private func typicalMiss(_ fit: GazeFit, turn: Double, shift: Double) -> Double 
     for t in ["summarise this page", "what apps are open", "read what is on my screen", "tidy my desktop", "scroll to the top", "what does the text on the left say", "what is at the bottom of this page", "read what's under the cursor", "click the other one", "open the top one"] { #expect(go("Mail", "com.apple.mail", t) != .allow, "\(t)") }
     for t in ["go to the window on the left", "switch to the other window", "go to the window below Dictionary", "close the app that is behind this one"] { #expect(go("Mail", "com.apple.mail", t) == .allow, "\(t)") }
     #expect(go("Terminal", "com.apple.Terminal", "go to the window on the left") != .allow && go("Terminal", "com.apple.Terminal", "go to Terminal") != .allow)
+}
+
+@Test func stepsCanNameAControlOnTheNextScreen() {
+    #expect(Step.parse("click 0 \"Send\"") == .click(0) && Step.parse("click 0") == nil)
+    #expect(Step.parse("type 0 \"To:\" \"anna@example.com\"") == .type(0, "anna@example.com"))
+    #expect(Step.parse("type 0 \"Message Body\" \"she said \\\"hi\\\" to me\"") == .type(0, "she said \"hi\" to me"))
+    #expect(Step.parse("type 0 \"Message Body\"") == nil && Step.parse("type 0 \"a\" \"b\" \"c\"") == nil && Step.parse("type 0 \"a\" x \"b\"") == nil)
+    #expect(Step.parse("type 3 \"hello\"") == .type(3, "hello") && Step.parse("type \"hello\"") == .type(nil, "hello"))
+    #expect(Step.later("click 0 \"Send\"") == "Send" && Step.later("type 0 \"To:\" \"a@b.c\"") == "To:")
+    #expect(Step.later("click 3 \"Send\"") == nil && Step.later("click 0 \"  \"") == nil && Step.later("key cmd+0") == nil && Step.later("type 0 \"To\"") == nil)
+}
+
+@Test func controlsOnTheNextScreenAreFoundOnlyByOneClearName() {
+    let compose = [Target(role: "button", label: "Send"), Target(role: "button", label: "Send Later"), Target(role: "field", label: "To:"), Target(role: "field", label: "Cc:"),
+                   Target(role: "textarea", label: "Message Body"), Target(role: "password", label: "Password"), Target(role: "window button", label: "close button")]
+    #expect(Step.find("Send", in: compose, typing: false) == 0)
+    #expect(Step.find("button Send", in: compose, typing: false) == 0)
+    #expect(Step.find("send later", in: compose, typing: false) == 1)
+    #expect(Step.find("To", in: compose, typing: true) == 2)
+    #expect(Step.find("message body", in: compose, typing: true) == 4)
+    #expect(Step.find("Message", in: compose, typing: true) == 4)
+    // Text goes only into fields, never a password box by name, and nothing goes to a window button.
+    #expect(Step.find("Send", in: compose, typing: true) == nil && Step.find("Password", in: compose, typing: true) == nil && Step.find("close button", in: compose, typing: false) == nil)
+    #expect(Step.find("Subject", in: compose, typing: true) == nil && Step.find("", in: compose, typing: false) == nil)
+    // Two controls that both start with the name: the AI looks again.
+    let rows = [Target(role: "row", label: "Anna Lee, Dinner"), Target(role: "row", label: "Anna Lee, Lunch"), Target(role: "field", label: "")]
+    #expect(Step.find("Anna Lee", in: rows, typing: false) == nil && Step.find("Anna Lee, Lunch", in: rows, typing: false) == 1)
+    #expect(Step.find("Message", in: [Target(role: "field", label: "iMessage")], typing: true) == nil)
+}
+
+@Test func clickNamesMayStartWithTheRole() {
+    let anna = Target(role: "row", label: "Anna Lee, Dinner Friday, 10:42")
+    #expect(Step.names("click 9 \"row Anna Lee\"", anna) && Step.names("click 9 \"Anna Lee\"", anna))
+    #expect(!Step.names("click 9 \"button Anna Lee\"", anna) && !Step.names("click 9 \"row\"", anna))
+    #expect(Step.names("click 5 \"row 5\"", Target(role: "row", label: "Row 5")) && Step.names("click 5 \"button 7\"", Target(role: "button", label: "7")))
+    #expect(!Step.names("click 5 \"button 7\"", Target(role: "button", label: "75")))
+}
+
+@Test func plannedSendsNeedTheOwnersWords() {
+    for t in ["reply to Anna and say I will be there at 7", "send Bob an email saying hi", "email Bob saying the files are ready and send it", "forward the bill to anna@example.com", "text Mom I'm on my way", "Message John that the meeting moved", "please reply saying thanks"] {
+        #expect(Safety.askedToSend(t), "\(t)")
+    }
+    for t in ["write an email to bob@example.com saying the files are ready", "start a new message to John saying hi", "open my sent mail", "draft an email to Bob"] {
+        #expect(!Safety.askedToSend(t), "\(t)")
+    }
+    #expect(Safety.sends(Target(role: "button", label: "Send")) && Safety.sends(Target(role: "button", label: "Send Message")))
+    #expect(!Safety.sends(Target(role: "button", label: "Resend code")) && !Safety.sends(Target(role: "row", label: "Sent")))
+}
+
+@Test func sendQuestionsShowWhoAndWhat() {
+    let fields = [(Target(role: "field", label: "To:"), "Anna Lee"), (Target(role: "field", label: "Subject:"), "Re: Dinner Friday"),
+                  (Target(role: "textarea", label: "Message Body"), "I will be there at 7.\nSee you then, and thanks again for organising the whole evening")]
+    #expect(Safety.sendDetail(fields) == "To Anna Lee: “I will be there at 7. See you then, and thanks again for org…”")
+    #expect(Safety.sendDetail([(Target(role: "field", label: "iMessage"), "on my way")]) == "“on my way”")
+    #expect(Safety.sendDetail([(Target(role: "field", label: "To:"), "bob@example.com"), (Target(role: "textarea", label: "Message Body"), " ")]) == "To bob@example.com")
+    #expect(Safety.sendDetail([(Target(role: "search", label: "Search"), "dinner")]) == nil && Safety.sendDetail([]) == nil)
+    // Hidden characters cannot disguise what is sent.
+    #expect(Safety.sendDetail([(Target(role: "textarea", label: "Body"), "pay\u{202E}now")]) == "“pay·now”")
+    let ask = Safety.check(.click(1), target: Target(role: "button", label: "Send"), focus: nil, bundle: "com.apple.mail")
+    #expect(Safety.detailed(ask, "To Anna Lee: “hi”") == .confirm("Click “Send”? To Anna Lee: “hi”"))
+    #expect(Safety.detailed(.allow, "x") == .allow && Safety.detailed(.deny("no"), "x") == .deny("no") && Safety.detailed(ask, nil) == ask)
+}
+
+@Test func reScansNeverUseTheOldScreen() {
+    // "click New Note" then "type 0 Note Body": the old note body never gets the text until the screen changed.
+    #expect(!Step.fresh(old: true, changed: false, typing: true, waited: true, harmless: true))
+    #expect(Step.fresh(old: true, changed: true, typing: true, waited: false, harmless: true))
+    // A Send the old screen already had is never clicked on an unchanged screen.
+    let send = Safety.check(.click(1), target: Target(role: "button", label: "Send"), focus: nil, bundle: "com.apple.mail") == .allow
+    #expect(!send && !Step.fresh(old: true, changed: false, typing: false, waited: true, harmless: send))
+    // Keypad keys: after 250 ms on a screen that does not change, not before.
+    #expect(Step.fresh(old: true, changed: false, typing: false, waited: true, harmless: true) && !Step.fresh(old: true, changed: false, typing: false, waited: false, harmless: true))
+    #expect(Step.fresh(old: false, changed: false, typing: true, waited: false, harmless: false))
+    #expect(Step.sameApp(was: 5, now: 5, expected: false) && Step.sameApp(was: 5, now: 9, expected: true) && !Step.sameApp(was: 5, now: 9, expected: false))
+}
+
+@Test func typeWithAFieldNameAndANumber() {
+    #expect(Step.parse("type 7 \"Search\" \"dinner\"") == .type(7, "dinner"))
+    #expect(Step.parse("type 7 \"x\\\" \\\"y\"") == .type(7, "x\" \"y"))
+    #expect(Safety.body(Target(role: "textarea", label: "Message Body")) && Safety.body(Target(role: "field", label: "iMessage")) && Safety.body(Target(role: "field", label: "")))
+    #expect(!Safety.body(Target(role: "field", label: "To:")) && !Safety.body(Target(role: "field", label: "Subject:")) && !Safety.body(Target(role: "search", label: "Search")) && !Safety.body(Target(role: "button", label: "Send")))
+    #expect(Safety.body(Target(role: "field", label: "Today's notes")))
+}
+
+@Test func sendWordsThatSayNotNowOrNotThis() {
+    for t in ["don't send it yet", "I'll send it later", "do not send", "never send that", "send me a summary", "send us the report", "reply after lunch",
+              "write a reply but don't send it", "you can't send it", "I won't forward it", "send it tomorrow", "please write it, I will send it when I'm back", "type it but no send"] {
+        #expect(!Safety.askedToSend(t), "\(t)")
+    }
+    for t in ["shoot Anna a message and send it", "I want to text Mom that I'm late and send it", "message John that the meeting moved", "email Bob saying hi and send",
+              "no, send it", "send it now", "reply to Anna", "send Anna the file", "forward this to Bob"] {
+        #expect(Safety.askedToSend(t), "\(t)")
+    }
+}
+
+@Test func neverAskModeStillAsksBeforeAnUnaskedSend() {
+    let send = Target(role: "button", label: "Send"), body = Target(role: "textarea", label: "Message Body")
+    #expect(Safety.keepsQuestion(.click(1), target: send, focus: nil, words: ["write an email to Bob saying hi", ""]))
+    #expect(Safety.keepsQuestion(.key(["return"]), target: nil, focus: body, words: ["don't send it yet", ""]))
+    #expect(!Safety.keepsQuestion(.click(1), target: send, focus: nil, words: ["reply to Anna", ""]))
+    #expect(!Safety.keepsQuestion(.click(1), target: Target(role: "button", label: "Archive"), focus: nil, words: ["archive it", ""]))
+    #expect(!Safety.keepsQuestion(.key(["return"]), target: nil, focus: Target(role: "field", label: "To:"), words: ["write to Bob", ""]))
+    // The question that stays shows the recipient and the start of the message.
+    let ask = Safety.detailed(Safety.check(.click(1), target: send, focus: nil, bundle: "com.apple.mail"), Safety.sendDetail([(Target(role: "field", label: "To:"), "Bob"), (body, "hi")]))
+    #expect(ask.inMode(asks: true) == .confirm("Click “Send”? To Bob: “hi”") && ask.inMode(asks: false) == .allow)
 }

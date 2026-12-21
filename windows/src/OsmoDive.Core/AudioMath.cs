@@ -98,4 +98,41 @@ public static class AudioMath
 
     /// <summary>Speech thread count: all cores but one, at least 2 and at most 8.</summary>
     public static int Threads(int processors) => Math.Clamp(processors - 1, 2, 8);
+
+    /// <summary>The newest audio that <see cref="TailQuiet"/> looks at.</summary>
+    public const int QuietWindowMs = 150;
+    /// <summary>Share of the spoken peak below which the end counts as quiet.</summary>
+    public const float QuietShare = 0.03f;
+    /// <summary>Left out of the spoken peak at the start and just before key up: the key's own click lands there.</summary>
+    public const int ClickMs = 100, ReleaseClickMs = 50;
+
+    /// <summary>
+    /// The loudest sample of the speech in a take, without the first 100 ms (the key press click) and the last 50 ms
+    /// before key up (the release click). Falls back to the whole take when it is too short to cut.
+    /// </summary>
+    public static float SpeechPeak(IReadOnlyList<float> mono, int rate, int keyUp)
+    {
+        keyUp = Math.Clamp(keyUp, 0, mono.Count);
+        int from = rate * ClickMs / 1000, to = keyUp - rate * ReleaseClickMs / 1000;
+        if (rate <= 0 || to <= from) { from = 0; to = keyUp; }
+        float peak = 0;
+        for (int i = from; i < to; i++) peak = Math.Max(peak, Math.Abs(mono[i]));
+        return peak;
+    }
+
+    /// <summary>
+    /// After the talk key comes up: the last 150 ms are quiet next to the spoken peak (<see cref="SpeechPeak"/>), so the
+    /// last word is over and the tail may end early. Soft endings such as "s" or "f" stay above 3 % of a spoken peak, so
+    /// they keep the tail going. A take that was never loud counts as quiet: it is dropped as silence anyway.
+    /// </summary>
+    public static bool TailQuiet(IReadOnlyList<float> mono, int rate, float peak)
+    {
+        if (peak < 0.01f) return true;
+        var window = rate * QuietWindowMs / 1000;
+        if (rate <= 0 || mono.Count < window) return false;
+        var limit = Math.Max(0.003f, peak * QuietShare);
+        for (int i = mono.Count - window; i < mono.Count; i++)
+            if (Math.Abs(mono[i]) > limit) return false;
+        return true;
+    }
 }
