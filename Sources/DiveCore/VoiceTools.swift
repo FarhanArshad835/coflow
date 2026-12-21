@@ -193,8 +193,13 @@ public struct VoiceGate: Sendable {
         // Every verb that is not on the safe list, such as send, forward or email, must be the owner's.
         // And two thirds of what the request asks for must come from the owner's words.
         if !Self.verbs(request).subtracting(Self.safeVerbs).isSubset(of: said) { return .refuse(Self.yourself) }
+        // Every other word must be the owner's too, so "open amazon cart" never backs "open amazon cart checkout",
+        // and "delete this draft" never backs "delete all drafts".
+        if !asked.subtracting(Self.safeVerbs).isSubset(of: said) { return .refuse(Self.yourself) }
         let shared = asked.intersection(said).count
         if shared == 0 || shared * 3 < asked.count * 2 { return .refuse(Self.yourself) }
+        // "Don't send it" never backs "send it".
+        if !asked.contains("not"), !Self.negated(u.words).isDisjoint(with: asked) { return .refuse(Self.yourself) }
         u.dos += 1; current = u
         return .start(request: request, owner: u.words)
     }
@@ -215,9 +220,37 @@ public struct VoiceGate: Sendable {
 
     private static let stopwords: Set<String> = ["the", "a", "an", "to", "for", "of", "in", "on", "at", "by", "from", "with", "and", "or", "then", "it", "its", "this", "that",
                                                  "these", "those", "my", "me", "i", "you", "your", "we", "our", "please", "can", "could", "would", "will", "just", "some", "now",
-                                                 "up", "is", "are", "be", "do", "dive", "osmodive", "osmo", "hey", "ok", "okay", "so", "um", "uh", "there", "here", "all", "s"]
+                                                 "up", "is", "are", "be", "do", "dive", "osmodive", "osmo", "hey", "ok", "okay", "so", "um", "uh", "there", "here", "s"]
     /// Words without small words, in one form: "emails", "emailed" and "emailing" are all "email".
-    static func tokens(_ s: String) -> Set<String> { Set(OpenTalk.key(s).split(separator: " ").map(String.init).filter { !stopwords.contains($0) }.map(stem)) }
+    /// Scope words (all, every, everything) and negation stay: "don't", "dont", "do not" and "never" are all "not".
+    static func tokens(_ s: String) -> Set<String> { Set(words(s).filter { !stopwords.contains($0) }.map(stem)) }
+
+    /// The plain words of a request, with look-alike letters from other scripts read as Latin and every negation as "not".
+    static func words(_ s: String) -> [String] {
+        var k = " " + OpenTalk.key(fold(plain(s))) + " "
+        k = k.replacingOccurrences(of: #" (?:don|doesn|didn|won|isn|aren|wasn|weren|shouldn|wouldn|couldn) t "#, with: " not ", options: .regularExpression)
+        k = k.replacingOccurrences(of: #" do not | dont | never | cannot "#, with: " not ", options: .regularExpression)
+        // A second pass, as a replaced word may share its space with the next one.
+        k = k.replacingOccurrences(of: #" do not | dont | never | cannot "#, with: " not ", options: .regularExpression)
+        return k.split(separator: " ").map(String.init)
+    }
+
+    /// The words right after a "not" in the owner's speech: "don't send it" negates send.
+    static func negated(_ owner: String) -> Set<String> {
+        let w = words(owner)
+        var out = Set<String>()
+        for (i, word) in w.enumerated() where word == "not" {
+            if let next = w[(i + 1)...].first(where: { !stopwords.contains($0) && $0 != "not" }) { out.insert(stem(next)) }
+        }
+        return out
+    }
+
+    /// Cyrillic and Greek letters that look like Latin ones, read as Latin, so "sеnd" with a Cyrillic e is "send".
+    private static let lookalikes: [Character: Character] = [
+        "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j", "ѕ": "s", "к": "k", "м": "m", "н": "h", "т": "t", "в": "b", "ԁ": "d", "һ": "h", "ӏ": "l",
+        "α": "a", "ε": "e", "ο": "o", "ρ": "p", "ι": "i", "κ": "k", "ν": "v", "τ": "t", "υ": "u", "χ": "x",
+    ]
+    static func fold(_ s: String) -> String { String(s.lowercased().map { lookalikes[$0] ?? $0 }) }
 
     /// A plain stem: drops -s, -es, -ed, -ing and a final e, so a word and its forms match.
     static func stem(_ word: String) -> String {
@@ -251,7 +284,7 @@ public struct VoiceGate: Sendable {
     /// The verb-like words of a request: known verbs anywhere, and the first word of each part, which is where an unknown verb would be.
     static func verbs(_ request: String) -> Set<String> {
         var out = Set<String>()
-        let parts = request.lowercased().components(separatedBy: CharacterSet(charactersIn: ",;:.!?\n"))
+        let parts = fold(plain(request)).components(separatedBy: CharacterSet(charactersIn: ",;:.!?\n"))
         for part in parts {
             let words = OpenTalk.key(part).split(separator: " ").map(String.init)
             var first = true
@@ -290,8 +323,12 @@ public struct VoiceGate: Sendable {
         return about && words.isDisjoint(with: actions)
     }
 
-    private static let emailPattern = #"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"#
-    private static let webPattern = #"(?i)(?:https?://|www\.)[^\s"'<>]+|\b[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.(?:com|net|org|io|co|ai|app|dev|me|xyz|info|biz|us|uk|in|de|ru|cn|ly|gg|to|sh|tv|so|link|site|online|store|shop)\b(?:[/?#][^\s"'<>]*)?"#
+    /// Any word with an @ is an email address, whatever its letters, so "bob@ехample.com" with Cyrillic letters counts.
+    private static let emailPattern = #"[^\s@"'<>()\[\]]+@[^\s@"'<>()\[\]]+"#
+    /// The plain form inside a longer word, such as f@g.co in e.com?x=f@g.co.
+    private static let asciiEmailPattern = #"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"#
+    /// A scheme, www, any dotted name that ends in letters (.club, .zip and .cloud as much as .com), or a dotted word with letters from outside ASCII (.рф).
+    private static let webPattern = #"(?i)(?:https?://|www\.)[^\s"'<>]+|\b[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,24}\b(?:[/?#][^\s"'<>]*)?|[^\s"'<>@]*[^\x00-\x7F\s][^\s"'<>@]*\.[^\s"'<>@]+|[^\s"'<>@]+\.[^\s"'<>@]*[^\x00-\x7F\s][^\s"'<>@]*"#
     private static let numberPattern = #"\+?\d[\d\s().\-/_,]*\d"#
     private static let digitWords = ["zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9"]
 
@@ -310,19 +347,45 @@ public struct VoiceGate: Sendable {
         return a
     }
 
-    /// Compatibility forms folded (fullwidth digits and letters become ASCII), and every kind of space becomes a plain one.
+    /// Compatibility forms folded (fullwidth digits and letters become ASCII), every kind of space becomes a plain one,
+    /// and invisible marks (zero-width spaces and joiners, soft hyphens, lone combining marks) are taken out, so "bob@evil\u{200B}.com" is bob@evil.com.
     static func plain(_ text: String) -> String {
-        String(String.UnicodeScalarView(text.precomposedStringWithCompatibilityMapping.unicodeScalars.map { u -> Unicode.Scalar in
-            u.properties.isWhitespace || u.properties.generalCategory == .spaceSeparator ? " " : u
-        }))
+        let scalars = text.precomposedStringWithCompatibilityMapping.unicodeScalars
+            .filter { ![.format, .nonspacingMark].contains($0.properties.generalCategory) }
+            .map { u -> Unicode.Scalar in u.properties.isWhitespace || u.properties.generalCategory == .spaceSeparator ? " " : u }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
+    /// Letters from more than one script, such as Latin with Cyrillic: a typed address like that is never one the owner said.
+    static func mixedScripts(_ s: String) -> Bool {
+        var seen = Set<Int>()
+        for u in s.unicodeScalars where u.properties.isAlphabetic {
+            switch u.value {
+            case 0x41...0x5A, 0x61...0x7A, 0xC0...0x24F: seen.insert(0)
+            case 0x370...0x3FF: seen.insert(1)
+            case 0x400...0x52F: seen.insert(2)
+            default: seen.insert(3)
+            }
+        }
+        return seen.count > 1
+    }
+
+    /// An address without punctuation around it.
+    private static func trimmed(_ s: String) -> String {
+        var a = Substring(s)
+        while let f = a.first, "([{<\"'".contains(f) { a.removeFirst() }
+        while let l = a.last, ".,;:!?)]}>\"'".contains(l) { a.removeLast() }
+        return String(a)
     }
 
     /// Every email address, web address and phone number (seven digits or more) in the text, in order.
     public static func addresses(in text: String) -> [String] {
         let text = plain(text)
-        let emails = matches(emailPattern, in: text)
+        var emails: [String] = []
+        for e in matches(emailPattern, in: text).map(trimmed) + matches(asciiEmailPattern, in: text) where !e.isEmpty && !emails.contains(e) { emails.append(e) }
         // An address inside a web address is listed on its own too.
-        let webs = matches(webPattern, in: text).filter { w in !emails.contains { $0.hasSuffix(w) || $0 == w } }
+        var webs: [String] = []
+        for w in matches(webPattern, in: text).map(trimmed) where !w.isEmpty && !webs.contains(w) && !emails.contains(where: { $0.contains(w) }) { webs.append(w) }
         let numbers = matches(numberPattern, in: text).filter { $0.filter(\.isNumber).count >= 7 }
         return emails + webs + numbers
     }
@@ -334,7 +397,9 @@ public struct VoiceGate: Sendable {
         for (word, sign) in [("dot", "."), ("slash", "/"), ("underscore", "_"), ("dash", "-"), ("hyphen", "-")] {
             t = t.replacingOccurrences(of: #"\s+"# + word + #"\s+"#, with: sign, options: .regularExpression)
         }
-        t = t.replacingOccurrences(of: #"([a-z0-9._%+\-]+)\s+at\s+([a-z0-9\-]+(?:\.[a-z0-9\-]+)+)"#, with: "$1@$2", options: .regularExpression)
+        // "Email sam at acme dot com": one spelled word before "at", right after "email" (and "it", "him", "to" and the like).
+        // "Look at example.com" stays a web address, never look@example.com.
+        t = t.replacingOccurrences(of: #"(\bemail(?:\s+(?:it|this|that|him|her|them|me|us))?(?:\s+to)?\s+)([a-z0-9._%+\-]+)\s+at\s+([a-z0-9\-]+(?:\.[a-z0-9\-]+)+)"#, with: "$1$2@$3", options: .regularExpression)
         var addresses = Set<String>()
         for text in [owner.lowercased(), t] {
             for a in matches(emailPattern, in: text) + matches(webPattern, in: text) { addresses.insert(address(a)) }
@@ -349,6 +414,7 @@ public struct VoiceGate: Sendable {
     public static func unsaid(_ typed: String, owner: String) -> String? {
         let said = spoken(owner)
         for item in addresses(in: typed) {
+            if mixedScripts(item) { return item }
             let digits = item.filter(\.isNumber)
             let isNumber = item.range(of: #"^\+?[\d\s().\-/_,]+$"#, options: .regularExpression) != nil
             if isNumber ? !said.numbers.contains(digits) : !said.addresses.contains(address(item)) { return item }
