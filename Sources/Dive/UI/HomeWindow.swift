@@ -207,6 +207,7 @@ private struct HomePage<M: DiveModel>: View {
                 Text("Let go to send. Click anything or press a key to stop.").font(.system(size: 13)).foregroundStyle(.secondary)
             }
         }
+        PrivacyQuestion()
         UsageNotice()
         if !ready {
             SettingsSection("Finish setup") {
@@ -396,7 +397,7 @@ private struct GeneralPage: View {
     var body: some View {
         PageHeader(title: "General", line: "Updates, privacy and permissions.")
         SettingsSection("Updates") { UpdateToggle() }
-        SettingsSection("Privacy") { UsageToggle() }
+        SettingsSection("Privacy") { PrivacyToggle(); UsageToggle() }
         SettingsSection("Permissions") {
             SettingRow("Accessibility", symbol: "accessibility", tint: .blue, detail: trusted ? "On. OsmoDive can click and type." : "Off. OsmoDive cannot click or type yet.") {
                 Button("Open Settings") { openAccessibilitySettings() }

@@ -54,9 +54,12 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
 
     /// The owner's plan login only. API keys and other Claude settings stay out, so no request is billed to a key.
     /// A login kept in another folder, or a long-lived plan token, still works. An npm install finds its node.
-    static func environment(_ path: String) -> [String: String] {
-        let keep: Set<String> = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]
-        var env = ProcessInfo.processInfo.environment.filter { keep.contains($0.key) || (!$0.key.hasPrefix("CLAUDE") && !$0.key.hasPrefix("ANTHROPIC")) }
+    /// The owner's own opt-out of Claude Code's non-essential traffic is kept, and private mode turns it on.
+    static func environment(_ path: String, privacy: Privacy.Choice = Privacy.current,
+                            from base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        let keep: Set<String> = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
+        var env = base.filter { keep.contains($0.key) || (!$0.key.hasPrefix("CLAUDE") && !$0.key.hasPrefix("ANTHROPIC")) }
+        if !Privacy.allowsSharing(privacy) { env.merge(Privacy.quietClaude) { _, quiet in quiet } }
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().deletingLastPathComponent().path
         env["PATH"] = "\((path as NSString).deletingLastPathComponent):\(real):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         return env
