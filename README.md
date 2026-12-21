@@ -53,7 +53,7 @@ Pick it in the OsmoDive window under "AI Model". On first start OsmoDive checks 
 | Choice | What you need | Cost | State |
 |---|---|---|---|
 | Claude plan | [Claude Code](https://code.claude.com), signed in | Counts toward your plan | Tested. Quick requests use Sonnet 5.5, hard ones Opus 5.5. You can pick Haiku 5.5 for quick requests, but it is less exact |
-| Claude API key (fast) | An Anthropic API key | Billed per token to your Anthropic account, not your plan | Beta, not tested with a real key. Talks to Anthropic directly and keeps OsmoDive's rules in Anthropic's prompt cache |
+| Claude API key (fast) | An Anthropic API key | Billed per token to your Anthropic account, not your plan | Beta, not tested with a real key. Quick requests use Sonnet 5.5, hard ones Opus 5.5. Haiku 5.5 is a choice, but it is less exact. Talks to Anthropic directly and keeps OsmoDive's rules in Anthropic's prompt cache |
 | ChatGPT plan | [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT (`codex login`) | Counts toward your plan | Beta. Pick a recommended model, or one under "Other models" (they work but may be slower). Tested on a ChatGPT Go plan with Codex 0.179 |
 | Local model | [Ollama](https://ollama.com) or LM Studio, running on this Mac | Free | Beta, not tested with a real model |
 | API key | Any server with the OpenAI chat format: OpenAI, OpenRouter, Gemini and others | You pay per request | Beta, not tested with a real account |

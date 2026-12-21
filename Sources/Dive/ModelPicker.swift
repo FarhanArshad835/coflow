@@ -157,7 +157,7 @@ struct ModelPicker<M: DiveModel>: View {
                 SettingsSection("Model", footer: "Talks to Anthropic directly and is billed per token to your Anthropic account, not your Claude plan. Keeps a cache warm: one small cache write when OsmoDive starts or you switch to it. After that only your requests cost. The key is kept in your login keychain.") {
                     field("Model") {
                         Picker("Model", selection: $form.draft.model) {
-                            ForEach(claudeModels([("claude-haiku-5-5", "Haiku 5.5 (fastest)"), ("claude-sonnet-5-5", "Sonnet 5.5")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
+                            ForEach(claudeModels([("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5 (less exact)")], draft.model), id: \.0) { Text($0.1).tag($0.0) }
                         }
                         .labelsHidden()
                     }

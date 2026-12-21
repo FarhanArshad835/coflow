@@ -6,8 +6,9 @@ import Foundation
 /// Each request stands alone, so one object can answer several at once.
 public final class AnthropicSession: Brain, @unchecked Sendable {
     public static let address = "https://api.anthropic.com/v1"
-    public static let quickModels = ["claude-haiku-5-5", "claude-sonnet-5-5"]
-    public static let quickModel = "claude-haiku-5-5", strongModel = "claude-opus-5-5"
+    public static let quickModels = ["claude-sonnet-5-5", "claude-haiku-5-5"]
+    /// The same quick model as the Claude plan. In offline replays (2026-12-21) Haiku 5.5 got 11 of 30 sums wrong and Sonnet none.
+    public static let quickModel = "claude-sonnet-5-5", strongModel = "claude-opus-5-5"
     /// A busy Anthropic gets one more try after this many seconds, plus up to half a second.
     nonisolated(unsafe) static var retryAfter = 1.0
     /// One line for the local log when the warm request fails. It holds no key and none of the server's words.

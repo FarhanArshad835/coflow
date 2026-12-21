@@ -125,6 +125,9 @@ private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [St
 @Test func claudeKeyChoiceUsesAnthropicsOwnFormat() throws {
     let choice = ModelChoice.claudeKey()
     #expect(choice.isClaudeKey); #expect(choice.keyName == "api.anthropic.com")
+    // Sonnet first, as on the Claude plan. Haiku stays a choice.
+    #expect(choice.model == "claude-sonnet-5-5"); #expect(AnthropicSession.quickModels == ["claude-sonnet-5-5", "claude-haiku-5-5"])
+    #expect(ModelChoice.claudeKey(model: "claude-haiku-5-5").model == "claude-haiku-5-5")
     #expect(!ModelChoice(.api, address: "https://api.openai.com/v1", model: "m").isClaudeKey)
     #expect(!ModelChoice(.claude).isClaudeKey)
     let b = try choice.brains(folder: FileManager.default.temporaryDirectory, apps: [], key: "k")
