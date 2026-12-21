@@ -183,3 +183,34 @@ extension View {
         }
     }
 }
+
+/// Lays out small items left to right and wraps them onto new lines, like words.
+struct Flow: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let rows = arrange(proposal.width ?? .infinity, subviews)
+        return CGSize(width: rows.map(\.width).max() ?? 0, height: rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0)))
+    }
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        var y = bounds.minY
+        for row in arrange(bounds.width, subviews) {
+            var x = bounds.minX
+            for n in row.items {
+                let size = subviews[n].sizeThatFits(.unspecified)
+                subviews[n].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> [(items: [Int], width: CGFloat, height: CGFloat)] {
+        var rows: [(items: [Int], width: CGFloat, height: CGFloat)] = []
+        for (n, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            if let last = rows.indices.last, rows[last].width + spacing + size.width <= width {
+                rows[last].items.append(n); rows[last].width += spacing + size.width; rows[last].height = max(rows[last].height, size.height)
+            } else { rows.append(([n], size.width, size.height)) }
+        }
+        return rows
+    }
+}
