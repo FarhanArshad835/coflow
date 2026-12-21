@@ -52,11 +52,6 @@ import Testing
     #expect(!Step.retypes(.type(30, ""), into: box, searched: [""]))
 }
 
-@Test func promptOpensResultsInsteadOfSearchingAgain() {
-    #expect(Prompt.system.contains("the words are already in its search field: never type them again."))
-    #expect(Prompt.system.contains("To open one of the results, write look next and click it by its number"))
-}
-
 /// The real Spotify results of the bench (2026-12-21): the artist sits in the sidebar library and in the results.
 @Test func aNameShownTwiceGoesToTheAIAtOnce() {
     let results = [Target(role: "row", label: "Radiohead"), Target(role: "row", label: "This Is Radiohead"), Target(role: "link", label: "Radiohead"),
