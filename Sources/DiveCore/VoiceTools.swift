@@ -199,7 +199,8 @@ public struct VoiceGate: Sendable {
         let shared = asked.intersection(said).count
         if shared == 0 || shared * 3 < asked.count * 2 { return .refuse(Self.yourself) }
         // "Don't send it" never backs "send it".
-        if !asked.contains("not"), !Self.negated(u.words).isDisjoint(with: asked) { return .refuse(Self.yourself) }
+        // "Don't send it" never backs "send it": a word the owner negated counts only where the request negates it too.
+        if Self.dropsNegation(request, owner: u.words) { return .refuse(Self.yourself) }
         u.dos += 1; current = u
         return .start(request: request, owner: u.words)
     }
@@ -235,14 +236,33 @@ public struct VoiceGate: Sendable {
         return k.split(separator: " ").map(String.init)
     }
 
-    /// The words right after a "not" in the owner's speech: "don't send it" negates send.
-    static func negated(_ owner: String) -> Set<String> {
-        let w = words(owner)
-        var out = Set<String>()
-        for (i, word) in w.enumerated() where word == "not" {
-            if let next = w[(i + 1)...].first(where: { !stopwords.contains($0) && $0 != "not" }) { out.insert(stem(next)) }
+    /// Words that end what a "not" covers, as a comma does: "don't send it, just save it", "not now but later".
+    private static let clauseEnds: Set<String> = ["but", "just", "instead", "rather", "only", "except", "then", "so", "also", "however"]
+
+    /// Each word of the text in order, with whether a "not" before it in the same clause covers it.
+    /// The cover runs through and/or lists and adverbs, as in "don't ever send or delete it", up to the clause end.
+    static func negation(_ text: String) -> [(word: String, negated: Bool)] {
+        var out: [(String, Bool)] = []
+        for clause in plain(text).components(separatedBy: CharacterSet(charactersIn: ",;:.!?\n")) {
+            var covered = false
+            for w in words(clause) {
+                if w == "not" { covered = true; continue }
+                if clauseEnds.contains(w) { covered = false; continue }
+                if stopwords.contains(w) { continue }
+                out.append((stem(w), covered))
+            }
         }
         return out
+    }
+
+    /// Every word the owner negated, anywhere in what they said.
+    static func negated(_ owner: String) -> Set<String> { Set(negation(owner).filter(\.negated).map(\.word)) }
+
+    /// True when the request uses a word the owner negated without negating it there too.
+    /// A "not" elsewhere in the request changes nothing.
+    static func dropsNegation(_ request: String, owner: String) -> Bool {
+        let banned = negated(owner)
+        return negation(request).contains { banned.contains($0.word) && !$0.negated }
     }
 
     /// Cyrillic and Greek letters that look like Latin ones, read as Latin, so "sеnd" with a Cyrillic e is "send".
@@ -332,10 +352,20 @@ public struct VoiceGate: Sendable {
     private static let numberPattern = #"\+?\d[\d\s().\-/_,]*\d"#
     private static let digitWords = ["zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9"]
 
-    private static func matches(_ pattern: String, in text: String) -> [String] {
-        var out: [String] = [], start = text.startIndex
-        while let r = text.range(of: pattern, options: .regularExpression, range: start..<text.endIndex) { out.append(String(text[r])); start = r.upperBound }
+    private static func matches(_ pattern: String, in text: String) -> [String] { ranges(pattern, in: text).map { String(text[$0]) } }
+
+    private static func ranges(_ pattern: String, in text: String) -> [Range<String.Index>] {
+        var out: [Range<String.Index>] = [], start = text.startIndex
+        while let r = text.range(of: pattern, options: .regularExpression, range: start..<text.endIndex) { out.append(r); start = r.upperBound }
         return out
+    }
+
+    /// The same range without punctuation around it.
+    private static func trimmed(_ r: Range<String.Index>, in text: String) -> Range<String.Index> {
+        var lo = r.lowerBound, hi = r.upperBound
+        while lo < hi, "([{<\"'".contains(text[lo]) { lo = text.index(after: lo) }
+        while lo < hi, ".,;:!?)]}>\"'".contains(text[text.index(before: hi)]) { hi = text.index(before: hi) }
+        return lo..<hi
     }
 
     /// One form for an address: lower case, without the scheme, "www." or closing punctuation.
@@ -370,22 +400,22 @@ public struct VoiceGate: Sendable {
         return seen.count > 1
     }
 
-    /// An address without punctuation around it.
-    private static func trimmed(_ s: String) -> String {
-        var a = Substring(s)
-        while let f = a.first, "([{<\"'".contains(f) { a.removeFirst() }
-        while let l = a.last, ".,;:!?)]}>\"'".contains(l) { a.removeLast() }
-        return String(a)
-    }
-
     /// Every email address, web address and phone number (seven digits or more) in the text, in order.
     public static func addresses(in text: String) -> [String] {
         let text = plain(text)
+        let found = ranges(emailPattern, in: text).map { trimmed($0, in: text) } + ranges(asciiEmailPattern, in: text)
         var emails: [String] = []
-        for e in matches(emailPattern, in: text).map(trimmed) + matches(asciiEmailPattern, in: text) where !e.isEmpty && !emails.contains(e) { emails.append(e) }
+        for r in found where !r.isEmpty && !emails.contains(String(text[r])) { emails.append(String(text[r])) }
+        // Where each email address and its domain sit. A web match is skipped only when it is exactly one of those,
+        // so a web address elsewhere, even one inside an email-like word, is listed and checked on its own.
+        var taken = Set(found.map { [$0.lowerBound, $0.upperBound] })
+        for r in found { if let at = text[r].lastIndex(of: "@") { taken.insert([text.index(after: at), r.upperBound]) } }
         // An address inside a web address is listed on its own too.
         var webs: [String] = []
-        for w in matches(webPattern, in: text).map(trimmed) where !w.isEmpty && !webs.contains(w) && !emails.contains(where: { $0.contains(w) }) { webs.append(w) }
+        for r in ranges(webPattern, in: text).map({ trimmed($0, in: text) }) where !r.isEmpty && !taken.contains([r.lowerBound, r.upperBound]) {
+            let w = String(text[r])
+            if !webs.contains(w) { webs.append(w) }
+        }
         let numbers = matches(numberPattern, in: text).filter { $0.filter(\.isNumber).count >= 7 }
         return emails + webs + numbers
     }
@@ -413,6 +443,12 @@ public struct VoiceGate: Sendable {
     /// An email address, phone number or web address in the text that the owner did not say, whole and exactly. Nil when all were said.
     public static func unsaid(_ typed: String, owner: String) -> String? {
         let said = spoken(owner)
+        // Invisible marks are taken out before the check, but the original text is what gets typed.
+        // An address-like word that holds one is never counted as said.
+        for word in typed.split(whereSeparator: \.isWhitespace) where word.unicodeScalars.contains(where: { [.format, .nonspacingMark].contains($0.properties.generalCategory) }) {
+            let seen = plain(String(word))
+            if seen.contains("@") || seen.contains(".") || seen.contains(where: \.isNumber) { return String(word) }
+        }
         for item in addresses(in: typed) {
             if mixedScripts(item) { return item }
             let digits = item.filter(\.isNumber)

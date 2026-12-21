@@ -579,3 +579,42 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
     #expect(VoiceGate.unsaid("example.com", owner: "look at example dot com") == nil)
     #expect(VoiceGate.unsaid("sam@acme.com", owner: "email it to sam at acme dot com") == nil)
 }
+
+// MARK: security review: negation scope, web matches beside email, invisible marks in typed text
+
+@Test func voiceNegationScopeHolds() {
+    // A bare "not" elsewhere in the request does not switch the check off.
+    var a = VoiceGate()
+    a.heard("don't send it now", final: true, at: 0)
+    #expect(refused(a.decide(doCall("send it, not now"), question: nil, running: 0, at: 1)))
+    // The cover runs through or-lists and adverbs.
+    var b = VoiceGate()
+    b.heard("don't ever send or delete the draft", final: true, at: 0)
+    #expect(refused(b.decide(doCall("delete the draft"), question: nil, running: 0, at: 1)))
+    #expect(refused(b.decide(doCall("send the draft"), question: nil, running: 0, at: 1)))
+    #expect(VoiceGate.negated("don't ever send or delete the draft").isSuperset(of: [VoiceGate.stem("send"), VoiceGate.stem("delete")]))
+    // The request may carry the same negation.
+    #expect(!VoiceGate.dropsNegation("do not send the draft", owner: "don't send the draft"))
+    // A clause end closes the cover.
+    #expect(VoiceGate.negated("don't send it, just save it") == [VoiceGate.stem("send")])
+    #expect(!VoiceGate.dropsNegation("save it", owner: "don't send it but save it"))
+}
+
+@Test func voiceWebBesideEmailIsChecked() {
+    // The domain of an email address is not listed twice.
+    #expect(VoiceGate.addresses(in: "mail sam@acme.com") == ["sam@acme.com"])
+    // A web address that is a substring of an email-like word elsewhere is still checked on its own.
+    let owner = "email sam at evil dot io dot acme dot com"
+    #expect(VoiceGate.unsaid("go to evil.io and mail sam@evil.io.acme.com", owner: owner) == "evil.io")
+    #expect(VoiceGate.addresses(in: "evil.io sam@evil.io.acme.com").contains("evil.io"))
+}
+
+@Test func voiceTypedInvisibleMarksAreRefused() {
+    let owner = "email bob at evil dot com and call 555 123 4567"
+    #expect(VoiceGate.unsaid("bob@evil.com", owner: owner) == nil)
+    #expect(VoiceGate.unsaid("bob@evil\u{200B}.com", owner: owner) == "bob@evil\u{200B}.com")
+    #expect(VoiceGate.unsaid("call 555\u{200B}123\u{200B}4567", owner: owner) == "555\u{200B}123\u{200B}4567")
+    #expect(VoiceGate.unsaid("e\u{0301}vil.com", owner: owner) != nil)
+    // Plain words with an emoji joiner and no address are fine.
+    #expect(VoiceGate.unsaid("thanks \u{1F44D}\u{200D}", owner: owner) == nil)
+}
