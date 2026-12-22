@@ -24,6 +24,8 @@ jobs:
         run: swift build
       - name: Test
         run: swift test
+      - name: Updates keep the macOS permissions
+        run: Support/test-signing
 
   windows:
     name: Windows (early, .NET build and tests)

@@ -8,7 +8,22 @@ case "${${OSMODIVE_PRIVATE-}:l}" in
   1|true|yes|on) defaults write local.skydive-lab.dive privateMode -bool YES ;;
   0|false|no|off) defaults write local.skydive-lab.dive privateMode -bool NO ;;
 esac
-export DIVE_SIGN_IDENTITY="${DIVE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')}"
+# macOS keeps the permissions only while the same certificate signs each build: first the one that signed the installed
+# copy, then any Apple Development certificate, then one made for this Mac.
+if [ -z "$DIVE_SIGN_IDENTITY" ]; then
+  installed=""
+  apple="$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2}')"
+  certs="$(mktemp -d)"
+  codesign -d --extract-certificates="$certs/c" "/Applications/OsmoDive.app" 2>/dev/null || true
+  if [ -f "$certs/c0" ]; then installed="$(shasum "$certs/c0" | awk '{print toupper($1)}')"; fi
+  rm -rf "$certs"
+  mine="$(cat ~/Library/Application\ Support/OsmoDive/signing/sha1 2>/dev/null || true)"
+  if [ -n "$installed" ] && [[ "$apple" == *"$installed"* ]]; then DIVE_SIGN_IDENTITY="$installed"
+  elif [ -n "$apple" ] && [ -z "$installed" -o "$installed" != "$mine" ]; then DIVE_SIGN_IDENTITY="${apple%%$'\n'*}"
+  elif signer=("${(@f)$(Support/local-signing)}") && [ "${#signer}" = 2 ]; then DIVE_SIGN_IDENTITY="$signer[1]"; export DIVE_SIGN_KEYCHAIN="$signer[2]"
+  fi
+fi
+export DIVE_SIGN_IDENTITY
 Support/build-app
 pkill -f '^/Applications/(Osmo ?)?Dive\.app/Contents/MacOS/Dive' || true
 sleep 1
@@ -20,7 +35,7 @@ for old in "/Applications/Dive.app" "/Applications/Osmo Dive.app"; do
     mv "$old" ~/.Trash/"${old:t:r} old $(date +%s).app" && echo "Moved the old ${old:t} to the Trash"
   fi
 done
-[ -n "$DIVE_SIGN_IDENTITY" ] || echo "Signed without a developer certificate: macOS may ask for the permissions again after each update."
+[ -n "$DIVE_SIGN_IDENTITY" ] || echo "Signed without a certificate: macOS will ask for the permissions again after each update."
 # The app updates itself from this clone: "Update" runs git pull --ff-only and this script again.
 mkdir -p ~/Library/Application\ Support/OsmoDive
 print -r -- "$PWD" > ~/Library/Application\ Support/OsmoDive/source

@@ -1,0 +1,31 @@
+#!/bin/zsh
+# Checks that two different builds signed on one Mac count as the same app for macOS permissions.
+# CI runs it. It uses a temporary folder and keychain and removes both.
+set -e
+cd "${0:A:h}/.."
+work="$(mktemp -d)"
+trap 'security delete-keychain "$work/signing/osmodive.keychain-db" 2>/dev/null || true; rm -rf "$work"' EXIT
+export OSMODIVE_SIGNING_DIR="$work/signing"
+before="$(security list-keychains -d user)"
+make() {   # make <name> <program to copy>: a small app with OsmoDive's bundle id
+  mkdir -p "$work/$1.app/Contents/MacOS"
+  cp "$2" "$work/$1.app/Contents/MacOS/Dive"; cp Support/Info.plist "$work/$1.app/Contents/Info.plist"
+}
+requirement() { codesign -d -r- "$1" 2>/dev/null | sed -n 's/^\(# \)\{0,1\}designated => //p'; }
+make old /bin/ls; make new /bin/cat; make plain-old /bin/ls; make plain-new /bin/cat
+for app in old new; do
+  signer=("${(@f)$(Support/local-signing)}")
+  codesign --force --sign "$signer[1]" --keychain "$signer[2]" "$work/$app.app"
+  codesign --verify --strict "$work/$app.app"
+done
+for app in plain-old plain-new; do codesign --force --sign - "$work/$app.app"; done
+kept="$(requirement "$work/old.app")"
+echo "Signed on this Mac: $kept"
+[[ "$kept" == *'certificate'* ]] || { echo "FAIL: the signature does not name a certificate"; exit 1; }
+codesign --verify -R="$kept" "$work/new.app" || { echo "FAIL: the new build would lose its permissions"; exit 1; }
+if codesign --verify -R="$kept" "$work/plain-new.app" 2>/dev/null; then echo "FAIL: an app without the certificate passes as OsmoDive"; exit 1; fi
+if codesign --verify -R="$(requirement "$work/plain-old.app")" "$work/plain-new.app" 2>/dev/null; then echo "FAIL: this check cannot see a lost permission"; exit 1; fi
+[ "$(security list-keychains -d user)" = "$before" ] || { echo "FAIL: the keychain list changed"; exit 1; }
+[ "$(stat -f %Lp "$work/signing/password")" = 600 ] || { echo "FAIL: the password file can be read by others"; exit 1; }
+[ -z "$(ls "$work/signing" | grep '^new')" ] || { echo "FAIL: key files were left behind"; exit 1; }
+echo "OK: a new build keeps the permissions of the old one"
