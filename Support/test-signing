@@ -15,8 +15,7 @@ requirement() { codesign -d -r- "$1" 2>/dev/null | sed -n 's/^\(# \)\{0,1\}desig
 make old /bin/ls; make new /bin/cat; make plain-old /bin/ls; make plain-new /bin/cat
 for app in old new; do
   signer=("${(@f)$(Support/local-signing)}")
-  codesign --force --sign "$signer[1]" --keychain "$signer[2]" "$work/$app.app"
-  security lock-keychain "$signer[2]"   # as Support/build-app does: the next build must open it again
+  Support/sign-app "$work/$app.app" "$signer[1]" "$signer[2]"   # it locks the keychain, so the next build must open it again
   codesign --verify --strict "$work/$app.app"
 done
 for app in plain-old plain-new; do codesign --force --sign - "$work/$app.app"; done
