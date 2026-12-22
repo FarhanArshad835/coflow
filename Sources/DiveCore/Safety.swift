@@ -17,6 +17,13 @@ public enum Safety {
     private static let runs = #"(?i)\b(run|execute|debug|paste|play|start|launch|continue)\b"#
     /// Apps where typed or pasted text can run as code. Matched broadly: a wrong match only costs a question.
     private static let codeApps = #"(?i)(term|shell|console|iterm|warp|kitty|ghostty|alacritty|wezterm|hyper|tabby|script|automator|vscode|vscodium|todesktop|cursor|windsurf|exafunction|jetbrains|com\.apple\.dt\.|xcode|zed|sublime|nova|textmate|bbedit|emacs|vim|android\.studio|anthropic|openai|raycast|alfred|shortcuts|workflow|keyboardmaestro|hammerspoon|bettertouchtool|jupyter|rstudio|docker)"#
+    /// The same in the other languages, matched on folded text (Words.fold).
+    private static let riskyAbroad = Words.pattern(Words.risky)
+    private static let runsAbroad = Words.pattern(Words.runs)
+    private static let sendsAbroad = #"^\s*"# + Words.pattern(Words.sendButtons)
+    private static let sendVerbs = Set(Words.sendVerbs.map(Words.fold)), sendNo = Set(Words.sendNo.map(Words.fold))
+    private static let sendLater = Set(Words.sendLater.map(Words.fold)), sendToMe = Set(Words.sendToMe.map(Words.fold))
+    private static let sendNoAfter = Set(Words.sendNoAfter.map(Words.fold))
     private static let guardedApps = #"(?i)\b(terminal|iterm|warp|kitty|ghostty|alacritty|wezterm|hyper|console|script editor|automator|shortcuts|system settings|keychain access|passwords|disk utility|migration assistant)"#
 
     /// Typed text reaches a shell in these apps, so every entry is shown and asked.
@@ -91,28 +98,35 @@ public enum Safety {
     private static let safeKeys: Set<String> = ["up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end"]
 
     private static func hit(_ pattern: String, _ text: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+    /// For the Words patterns: no case, no accents, one kind of apostrophe.
+    private static func hitFolded(_ pattern: String, _ text: String) -> Bool { hit(pattern, Words.fold(text).replacingOccurrences(of: "’", with: "'")) }
+    /// A label that asks first in any language.
+    static func risky(_ label: String) -> Bool { hit(risky, label) || hitFolded(riskyAbroad, label) }
+    /// A label that runs or pastes something in a code app, in any language.
+    static func runs(_ label: String) -> Bool { hit(runs, label) || hitFolded(runsAbroad, label) }
 
     /// A click that sends a message or mail.
-    public static func sends(_ target: Target) -> Bool { hit(#"(?i)^\s*send\b"#, target.label) }
+    public static func sends(_ target: Target) -> Bool { hit(#"(?i)^\s*send\b"#, target.label) || hitFolded(sendsAbroad, target.label) }
 
     /// The owner's own words ask to send: "send", "reply", "forward", or a request that starts with "text", "message" or "tell".
     /// "Write an email to Bob saying hi" does not: that ends at the filled draft. A send verb with "don't", "not", "never" or "no"
     /// up to four words before it, or "yet", "later", "tomorrow", "when" or "after" up to three words after it, does not count,
     /// and neither does "send me a summary", which asks for something to come to the owner.
     public static func askedToSend(_ words: String) -> Bool {
-        let w = Router.key(Router.clean(words)).split(separator: " ").map(String.init)
+        let w = Router.key(Router.clean(words)).split(separator: " ").map { Words.fold(String($0)) }
         if let first = w.first, ["text", "message", "dm", "tell", "imessage", "whatsapp"].contains(first) { return true }
-        let verbs: Set<String> = ["send", "reply", "respond", "forward"], no: Set<String> = ["don", "dont", "not", "never", "won", "cannot", "can"]
-        let wait: Set<String> = ["yet", "later", "tomorrow", "when", "after", "tonight"]
+        let verbs = sendVerbs, no = sendNo, wait = sendLater
         for (i, word) in w.enumerated() where verbs.contains(word) {
             // "can" only counts as a no in "can't", which splits into "can t".
             // "No" counts only right before the verb and not as the first word: "no, send it" is a correction that wants it sent.
-            let before = w[max(0, i - 4)..<i].enumerated().contains { j, b in no.contains(b) && (b != "can" || w[max(0, i - 4) + j + 1] == "t") } || (i >= 2 && w[i - 1] == "no")
+            // Spanish and Italian put it first: "no envíes", "no inviare".
+            let noFirst = i >= 1 && w[i - 1] == "no" && (i >= 2 || !["send", "reply", "respond", "forward"].contains(word))
+            let before = w[max(0, i - 4)..<i].enumerated().contains { j, b in no.contains(b) && (b != "can" || w[max(0, i - 4) + j + 1] == "t") } || noFirst
             let after = w[(i + 1)..<min(w.count, i + 4)]
             // "Write a reply" names a thing, not the act of sending.
             let noun = i > 0 && ["a", "an", "the", "my", "your", "this", "that", "his", "her", "their"].contains(w[i - 1])
-            if before || noun || after.contains(where: wait.contains) { continue }
-            if word == "send", let next = w[(i + 1)...].first, next == "me" || next == "us" { continue }
+            if before || noun || after.contains(where: wait.contains) || after.contains(where: sendNoAfter.contains) { continue }
+            if let next = w[(i + 1)...].first, sendToMe.contains(next) { continue }
             return true
         }
         return false
@@ -163,12 +177,12 @@ public enum Safety {
         case .click:
             guard let target else { return .deny("That control is gone.") }
             if target.label.isEmpty { return .confirm("Click a \(target.role) with no name?") }
-            let ask = hit(risky, target.label) || (runsCode(bundle) && hit(runs, target.label))
+            let ask = risky(target.label) || (runsCode(bundle) && runs(target.label))
             return ask ? .confirm("Click “\(shown(String(target.label.prefix(60))))”?") : .allow
         case .point(_, _, let name):
             // The AI chose the name from a picture, so what macOS knows about that place counts as well.
             let names = [name, target?.label ?? ""]
-            if names.contains(where: { hit(risky, $0) || (runsCode(bundle) && hit(runs, $0)) }) { return .confirm("Click “\(shown(String(name.prefix(60))))”?") }
+            if names.contains(where: { risky($0) || (runsCode(bundle) && runs($0)) }) { return .confirm("Click “\(shown(String(name.prefix(60))))”?") }
             // A real name that shares no word with the AI's name belongs to something around the place.
             let words = Set(Router.key(name).split(separator: " "))
             if words.isDisjoint(with: Router.key(target?.label ?? "").split(separator: " ")) { return .confirm("Click “\(shown(String(name.prefix(60))))”? Only the AI can name it, from the picture.") }

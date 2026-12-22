@@ -1,4 +1,4 @@
-"""Warm Parakeet v2 for Dive. Reads audio on stdin, writes one JSON line per request.
+"""Warm Parakeet (v2 or v3) for Dive. Reads audio on stdin, writes one JSON line per request.
 Request: uint32 id, uint32 sample count, then float32 samples at 16 kHz mono.
 Runs offline, saves nothing, and exits when Dive closes the pipe."""
 import json, os, struct, sys

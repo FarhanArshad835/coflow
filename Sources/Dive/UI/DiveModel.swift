@@ -24,6 +24,9 @@ import SwiftUI
     /// The Parakeet helper answered.
     var speechReady: Bool { get }
     func setUpSpeech()
+    /// The language OsmoDive listens in.
+    var language: SpeechLanguage { get }
+    func setLanguage(_ language: SpeechLanguage)
     var ai: ModelChoice { get }
     func use(_ choice: ModelChoice) throws
     /// Why the chosen model did not work, such as a model the ChatGPT plan does not offer.
@@ -71,6 +74,8 @@ extension Engine: DiveModel {
     @Published var speechInstalled = true
     @Published var speechReady = true
     @Published var ai = ModelChoice(.claude)
+    @Published var language = SpeechLanguage.english
+    func setLanguage(_ language: SpeechLanguage) { self.language = language }
     @Published var aiProblem: String?
     @Published var instant = false
     @Published var simultaneous = true

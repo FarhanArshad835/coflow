@@ -43,6 +43,7 @@ import SwiftUI
             ("window-home-speech-failed", window(model { $0.speechInstalled = false; $0.speechSetup.preview(.failed("The download stopped. Check your internet connection and try again.")) }, .home)),
             ("window-listening", window(model(), .listening, height: 800)),
             ("window-listening-all-on", window(model { $0.handsFree = true; $0.nameOnly = true; $0.eyes = true; $0.showEyes = true; $0.instant = true }, .listening, height: 900)),
+            ("window-listening-czech", window(model { $0.language = SpeechLanguage.saved("cs-CZ") }, .listening, height: 760)),
             ("window-listening-no-speech", window(model { $0.speechInstalled = false; $0.speechReady = false }, .listening)),
             ("window-ai-claude", window(model(), .ai)),
             ("window-ai-claude-key", ai(.claudeKey(), found, height: 1000) { $0.key = "sk-ant-api03-000000000000000000"; $0.check = KeyCheck(ok: true, line: "The key works and the model is there.") }),

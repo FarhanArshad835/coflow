@@ -49,7 +49,8 @@ final class Voice {
     func start(holdToTalk: Bool = false, appleOnly: Bool = false) {
         stop()
         hold = holdToTalk
-        useParakeet = parakeet != nil && holdToTalk && !appleOnly
+        // With no Apple dictation for the language, Parakeet answers questions too: there is nothing else to hear them.
+        useParakeet = parakeet != nil && holdToTalk && (!appleOnly || !AppleSpeech.hearsOnDevice(locale))
         if useParakeet { parakeet?.begin() }
         onsetTime = nil
         lastVoiceActivity = nil
@@ -100,6 +101,8 @@ final class Voice {
         }
         if let backend {
             source = backend
+        } else if hold, useParakeet, Parakeet.installed, !AppleSpeech.hearsOnDevice(self.locale) {
+            source = HeardLater(report: callback)
         } else {
             source = try LocalDictation(locale: locale, report: callback)
         }

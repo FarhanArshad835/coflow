@@ -104,6 +104,8 @@ private final class NoBrain: Brain {
     private(set) lazy var mic = OpenMic(parakeet)
 
     let voice = Voice(), parakeet = Parakeet(), speechSetup = SpeechSetup()
+    /// The language OsmoDive listens and speaks in. English until the owner picks another.
+    @Published private(set) var language = SpeechLanguage.current
     private let screen = Screen(), apps = Apps()
     /// Two warm quick sessions. A plan started too early may still be busy in one, so the other answers.
     private var fast: Brain, spare: Brain, strong: Brain
@@ -225,6 +227,7 @@ private final class NoBrain: Brain {
         fast.warm()
         if spare !== fast { spare.warm() }
         voice.parakeet = parakeet
+        voice.locale = language.id
         voice.onText = { [weak self] t in if let self, self.listening, self.question == nil, !t.isEmpty { self.status = t } }
         voice.onError = { [weak self] m in self?.listening = false; self?.dropLive(); self?.finish(m) }
         voice.onPhrase = { [weak self] text, _ in self?.handle(text) }
@@ -545,7 +548,20 @@ private final class NoBrain: Brain {
 
     /// Runs the Parakeet install, then starts it without reopening the app.
     func setUpSpeech() {
-        speechSetup.start { [weak self] in self?.parakeet.restart(); self?.objectWillChange.send() }
+        guard let model = language.model else { return }
+        speechSetup.start(model: model) { [weak self] in self?.parakeet.restart(); self?.objectWillChange.send() }
+    }
+
+    /// Listens in another language from the next request on. Parakeet switches to that language's model.
+    func setLanguage(_ new: SpeechLanguage) {
+        guard new != language else { return }
+        stop()
+        language = new
+        UserDefaults.standard.set(new.id, forKey: SpeechLanguage.key)
+        voice.stop()
+        voice.locale = new.id
+        parakeet.use(new.model)
+        if handsFree, !Parakeet.installed { setHandsFree(false, "Hands-free needs the speech model for \(new.name). Set it up in the OsmoDive window.") }
     }
 
     func setHandsFree(_ on: Bool, _ message: String? = nil, microphone: Bool = true) {
@@ -747,7 +763,7 @@ private final class NoBrain: Brain {
         // A queued request starts by itself. The owner may be saying something else at that moment.
         if !queued { if let release { released = release }; heardAt = .now }
         if question != nil {
-            let yes = ["yes", "yes please", "yeah", "yep", "do it", "go ahead", "confirm"].contains(text.searchKey)
+            let yes = OpenTalk.approves(text)
             return reply(yes)
         }
         if !queued, !voice, closeLive(text) { return }
@@ -812,7 +828,7 @@ private final class NoBrain: Brain {
         jobs.removeAll { $0 === j }; refresh()
         if j.mark.steps > 0 { lastUse = .now }
         // The next request may depend on the one that failed, such as "send it" after a missed chat.
-        if failure != nil { waiting.removeAll(where: OpenTalk.follows) }
+        if failure != nil { waiting.removeAll { OpenTalk.follows($0) } }
         let last = j.mark.said && failure == nil
         onEnded?(j.id, failure ?? j.line, failure != nil)
         finish(failure ?? j.line, long: last)
@@ -1325,7 +1341,11 @@ private final class NoBrain: Brain {
                 case .note(let words): history.append("note: \(Prompt.quote(words, 600))")
                 case .say(let words):
                     show(words); mark.said = true
-                    if handsFree { speaker.speak(AVSpeechUtterance(string: words)) }
+                    if handsFree {
+                        let line = AVSpeechUtterance(string: words)
+                        line.voice = AVSpeechSynthesisVoice(language: language.id)
+                        speaker.speak(line)
+                    }
                 default:
                     // Opening something does not use the control list, so a change of app must not skip it.
                     let free: Bool = switch step { case .open, .web, .notifications, .back, .window: true; default: false }

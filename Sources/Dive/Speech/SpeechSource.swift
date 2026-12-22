@@ -20,6 +20,21 @@ protocol SpeechSource: AnyObject {
     func cancel()
 }
 
+/// No live words: macOS cannot dictate this language on this Mac yet. The audio still goes to Parakeet,
+/// which writes the whole request when right Option is let go.
+@MainActor
+final class HeardLater: SpeechSource {
+    let name = "Parakeet only"
+    private let report: (SpeechUpdate) -> Void
+    init(report: @escaping (SpeechUpdate) -> Void) { self.report = report }
+    func append(_ block: SpeechBlock) throws {}
+    func finalizeRange() {}
+    func clearTurn() {}
+    /// Nothing of its own to confirm, so Parakeet's words decide.
+    func finish() { report(.drained) }
+    func cancel() {}
+}
+
 /// SFSpeechRecognizer emits a cumulative transcript for a request. Rotate
 /// requests when they end, with one continuous audio tap above the recognizer.
 @MainActor
@@ -38,7 +53,7 @@ final class LocalDictation: SpeechSource {
     init(locale: Locale, report: @escaping (SpeechUpdate) -> Void) throws {
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable,
             recognizer.supportsOnDeviceRecognition
-        else { throw DiveError("On-device speech is unavailable for this language. Try another language or type.") }
+        else { throw DiveError("macOS cannot hear this language on this Mac yet. Set up Parakeet speech in the OsmoDive window, or add the language under Keyboard > Dictation.") }
         self.recognizer = recognizer
         self.report = report
         begin()
