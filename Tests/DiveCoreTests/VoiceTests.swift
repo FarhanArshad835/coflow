@@ -448,12 +448,26 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
     #expect(VoiceGate.traces("the jazz concerts", owner: "search jazz concerts"))
 }
 
+@Test func voiceKeepsANoInEveryLanguage() {
+    for (owner, bad) in [("Lösche den Entwurf nicht", "Lösche den Entwurf"), ("no envíes el correo", "envíes el correo"), ("n'envoie pas le message", "envoie le message"),
+                         ("nie wysyłaj tego", "wysyłaj tego"), ("não apague isso", "apague isso"), ("non inviare la mail", "inviare la mail"), ("verwijder het niet", "verwijder het"),
+                         ("nechci to poslat", "to poslat")] {
+        var g = VoiceGate(); g.heard(owner, final: true, at: 0)
+        #expect(refused(g.decide(doCall(bad), question: nil, running: 0, at: 1)), "\(owner)")
+    }
+    #expect(!VoiceGate.dropsNegation("Lösche den Entwurf nicht", owner: "Lösche den Entwurf nicht"))
+    #expect(!VoiceGate.dropsNegation("open Notes", owner: "No, open Notes"))
+    #expect(!VoiceGate.dropsNegation("open Notes", owner: "open Notes"))
+}
+
 @Test func voiceNeverClicksPaste() {
     func t(_ role: String, _ label: String) -> Target { Target(role: role, label: label, rect: .zero) }
     #expect(VoiceGate.pastes(t("button", "Paste")))
     #expect(VoiceGate.pastes(t("menu item", "Paste and Match Style")))
     #expect(!VoiceGate.pastes(t("link", "How to paste text")))
     #expect(!VoiceGate.pastes(t("button", "Toothpaste")))
+    #expect(VoiceGate.pastes(t("menuitem", "Einfügen")))
+    #expect(VoiceGate.pastes(t("menuitem", "Vložit")))
 }
 
 @Test func voiceGateNewTurnStarts() {
