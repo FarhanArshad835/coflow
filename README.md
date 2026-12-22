@@ -15,7 +15,7 @@ Control your Mac by talking. Hold **right Option** (or a shortcut you choose), s
 - **Fast:** simple commands run with no AI call at all.
 - **Names first, pictures only when needed:** it reads the names of buttons, fields and rows through macOS Accessibility. If you switch it on, the AI can ask for one picture when names are not enough.
 - **Your choice of AI:** a Claude plan, a ChatGPT plan, a local model, or an API key.
-- **Speech stays on your Mac.**
+- **Speech stays on your Mac,** unless you connect a voice model from Google, ElevenLabs or OpenAI with your own key.
 
 > **Early version.** It clicks and types for you, and it can make mistakes. Text on a web page could also try to mislead the AI. Keep "Ask before risky steps" on until you trust it, and do not leave it alone with anything important.
 
@@ -66,6 +66,22 @@ Pick it in the OsmoDive window under "AI Model". On first start OsmoDive checks 
 - Your AI provider's terms apply. Check that yours allows this use of your plan.
 - A small local model will follow the steps less well than a large one.
 
+## Voice
+By default OsmoDive turns your speech into text on your Mac and speaks its own answers. You can also connect a speech-to-speech model with your own key. Pick it in the OsmoDive window under "Voice", paste the key, then press "Start talking" or double-tap right Option. That model hears you and talks back. It works your Mac only through OsmoDive: it hands each request to OsmoDive, which plans it with your chosen AI and runs it with the same checks and questions as always.
+
+| Choice | What you need | Cost | State |
+|---|---|---|---|
+| OsmoDive (default) | Nothing more | Free | Tested |
+| Gemini Live | A Gemini API key | Google bills you | Beta, not tested with a real account |
+| ElevenLabs Agents | An agent with OsmoDive's four tools, see [docs/VOICE.md](docs/VOICE.md) | ElevenLabs bills you | Beta, not tested with a real account |
+| OpenAI Realtime | An OpenAI API key | OpenAI bills you | Beta, not tested with a real account |
+
+- While the conversation is on, your voice goes to that company, and so does what OsmoDive reads on screen when the model asks.
+- Rules about naming an app, address or window check what you said, as the provider wrote it down. A request that names one you did not say asks first, and questions such as "Send?" always need your click. Each request must come from your latest words.
+- The provider hears everything near the microphone, so other audio in the room, such as a video, can be heard as you.
+- Holding right Option still uses OsmoDive's own speech. So does hands-free.
+- Keys are saved in your macOS keychain.
+
 ## Use it
 - **Talk:** hold right Option, or tap it twice for hands-free. Letting go ends a request. In hands-free, a short pause ends it.
 - **Several at once:** start a second or third request while the first one runs. They think at the same time and take turns with the mouse and keyboard. A request for an app that is busy waits. Say "also", "at the same time" or "meanwhile" between separate tasks, such as "send Anna a message and also start a timer for 10 minutes", and they run side by side in the same way, unless one needs the other ("send it", "that one"). Without those words, one request stays one request.
@@ -91,7 +107,7 @@ Hands-free is off at launch. It switches off when the screen locks or sleeps, an
 - **Ask before risky steps** (default): sending, deleting and paying wait for your Yes. In hands-free, Yes needs a click, because the microphone hears other people too.
 - **Never ask:** every step runs, including sending, deleting and paying.
 
-Password fields and dangerous shell text are refused in both. So are web addresses you did not say: it searches for them instead. With "Never ask" it types in a terminal, code editor or AI app only when you name that app or it was in front when you spoke. These checks are rules written in code. They lower the risk, and they cannot catch everything.
+Password fields and dangerous shell text are refused in both. So are web addresses you did not say: it searches for them instead. With "Never ask" it types in a terminal, code editor or AI app only when you name that app or it was in front when you spoke. Requests from a connected voice model always ask before risky steps, even with "Never ask" on, and they never type an email address, phone number or web address you did not say. These checks are rules written in code. They lower the risk, and they cannot catch everything.
 
 ## What leaves your Mac
 Simple commands send nothing. For everything else, your chosen AI gets:
@@ -101,7 +117,9 @@ Simple commands send nothing. For everything else, your chosen AI gets:
 - the names and places of your open windows, when you talk about where something is
 - a picture of one window or the whole screen, only with "Look at pictures" on and only when a request needs to see. It can hold anything visible there, such as messages. OsmoDive leaves its own window and known password apps out, and never saves a picture to disk
 
-In hands-free, talk that is not a command also goes to the AI, which is told to ignore it. With "Only listen after OsmoDive" on, talk without the name stays on your Mac. Anything said near the microphone could also lead to a picture while "Look at pictures" is on. Audio and camera pictures never leave the Mac. With a local model, nothing in this list leaves the Mac either. Websites and searches you ask for open in your browser as usual.
+With a connected voice model (off at first), that company also gets your voice while the conversation is on, the requests its model passes on and, when the model asks, the name of the app in front with the names of its controls and its visible text.
+
+In hands-free, talk that is not a command also goes to the AI, which is told to ignore it. With "Only listen after OsmoDive" on, talk without the name stays on your Mac. Anything said near the microphone could also lead to a picture while "Look at pictures" is on. Audio leaves the Mac only with a connected voice model. Camera pictures never leave the Mac. With a local model and OsmoDive's own voice, this list goes only to that model on your Mac. Websites and searches you ask for open in your browser as usual.
 
 OsmoDive has no account and no server of its own. Timings are written to `~/Library/Logs/Dive/timings.jsonl` on your Mac, without your words. Anonymous usage data, with nothing from the list above, is described in [Privacy and analytics](#privacy-and-analytics).
 
@@ -186,7 +204,7 @@ Code, log and settings names still say "Dive", the first name of this project.
 OsmoDive is a Mac app first. The Mac version is the one we tune and test. A Windows version is being built in [`windows/`](windows/) as an addition. It has not been tested on a real Windows PC yet.
 
 - **What it has:** hold Right Ctrl to talk, or type a request. It reads control names through Windows UI Automation and clicks, types and scrolls for you with your Claude plan. Speech runs on your PC with a local Whisper model.
-- **What it lacks for now:** hands-free, "Look at pictures", windows by place, eye tracking, a ChatGPT plan, local models and API keys.
+- **What it lacks for now:** hands-free, "Look at pictures", windows by place, eye tracking, a ChatGPT plan, local models, API keys and connected voice models.
 - **What you need:** Windows 10 (2004) or later, or Windows 11, on x64 or ARM64. The .NET 10 Desktop Runtime. [Claude Code](https://code.claude.com) for Windows, signed in.
 - **Updates:** download the zip for your PC from the [releases page](https://github.com/shreyvaughn/osmodive/releases). From then on, Update in the tray menu or settings installs each new version.
 - **How to build and test:** see [windows/README.md](windows/README.md). The plan is in [docs/WINDOWS-PLAN.md](docs/WINDOWS-PLAN.md).

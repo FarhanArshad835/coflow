@@ -56,6 +56,10 @@ private final class NoBrain: Brain {
         /// Until it is clear whether the words change a running request, the others hold still.
         var deciding: ContinuousClock.Instant?
         var ended = false, failed = false
+        /// A connected voice model wrote the request. These are the owner's own words, as its provider wrote them down: only they count as said.
+        var owner: String?
+        /// What a voice request typed, shown in its questions such as "Send?".
+        var typed: [String] = []
         /// Instant mode: the spoken request this is one part of, while the owner still says the rest.
         var live: Int?
         /// The whole spoken request when this is one part of it, so saying it again is caught as a repeat.
@@ -129,6 +133,12 @@ private final class NoBrain: Brain {
     private var quietUntil = ContinuousClock.now, heldSince = ContinuousClock.now, heldFor = ""
     private var router = Router()
     private var request: String { job.text }
+    /// What the owner said, for the checks that ask whether they named something.
+    private var ownerSaid: String { job.owner ?? job.text }
+    /// The same with earlier words this request carries on from. A voice model's request counts only the owner's latest utterance.
+    private var saidAll: String { job.owner ?? (job.earlier + " " + job.text) }
+    /// Requests from a voice model always ask before risky steps, also in "Never ask".
+    private var asking: Bool { asks || job.owner != nil }
     /// The last eight requests, what came of them and where, for "no, the other one" and "go back and check that". Memory only, never on disk.
     private var talk: [(at: ContinuousClock.Instant, home: Front?, done: Done)] = []
     private var trail: [String] { get { job.trail } set { job.trail = newValue } }
@@ -680,20 +690,67 @@ private final class NoBrain: Brain {
 
     func shutdown() { gaze.stop(); mic.stop(); stop(); fast.stop(); spare.stop(); strong.stop(); extra?.stop(); parakeet.stop() }
 
+    // MARK: connected voice model (VoiceLink)
+
+    /// A request ended: its number, its last line, and whether it failed.
+    var onEnded: ((Int, String, Bool) -> Void)?
+
+    /// Starts a request a voice model asked for. `owner` is what the owner said. Nil when it did not start, with the reason in `status`.
+    func voiceRequest(_ text: String, owner: String) -> Int? {
+        guard question == nil, jobs.count < Self.most else { return nil }
+        // A voice request never halts, corrects or takes over the owner's own requests.
+        let bare = OpenTalk.direct(text) ?? text
+        guard OpenTalk.kind(bare) == .request, !OpenTalk.corrects(bare) else { status = "Only you can stop or change a running request."; return nil }
+        let before = count, queued = waiting.count
+        // One request, one job: its owner words are set on exactly the job it starts.
+        handle(text, from: .now, voice: true)
+        // A queued request would start later without the owner's words. It is dropped instead.
+        if waiting.count > queued { waiting.removeLast(); return nil }
+        // The request's task has not run yet, so its checks see the owner's words from the first step.
+        guard count > before, let j = jobs.last, j.id == count else { return nil }
+        j.owner = owner
+        return j.id
+    }
+    /// Ends only the given requests, the ones a voice model started. Returns how many were running.
+    func voiceStop(_ ids: Set<Int>) -> Int {
+        let ending = jobs.filter { ids.contains($0.id) }
+        guard !ending.isEmpty else { return 0 }
+        for j in ending { j.task?.cancel(); j.ended = true; j.mark.stopped = true; Self.$current.withValue(j) { log() } }
+        jobs.removeAll { $0.ended }; refresh()
+        // A reply still running for a stopped request must not hold up the others.
+        for b in ending.compactMap(\.brain) where !jobs.contains(where: { $0.brain === b }) { b.stop(); b.warm() }
+        if jobs.isEmpty { reply(false) }
+        return ending.count
+    }
+    var voiceRunning: Int { jobs.count }
+    func voiceRunning(_ id: Int) -> Bool { jobs.contains { $0.id == id } }
+    func voiceLine(_ id: Int) -> String { jobs.first { $0.id == id }?.line ?? "" }
+    func voiceStatus() -> String { VoiceTools.status(running: jobs.map { ($0.id, $0.text, $0.line) }, waiting: waiting.count, question: question) }
+    /// The app in front, or the one behind OsmoDive's own window.
+    func voiceScreen() async -> String {
+        let front = Front.current() ?? Front.behind().map { Front(pid: $0.processIdentifier, name: $0.localizedName ?? "App", bundle: $0.bundleIdentifier ?? "") }
+        guard let front else { return VoiceTools.screen(app: "", targets: [], text: []) }
+        // Password apps never go to the voice model, the same as with pictures.
+        if Look.secret(front.bundle) { return "\(front.name) holds passwords, so OsmoDive does not read it out." }
+        guard let shot = await screen.scan(front) else { return VoiceTools.screen(app: "", targets: [], text: []) }
+        return VoiceTools.screen(app: shot.app, targets: shot.targets, text: await screen.words(front))
+    }
+
     func reply(_ yes: Bool) {
         question = nil
         grace = .now + .milliseconds(700)
         answer?.resume(returning: yes); answer = nil
     }
 
-    func handle(_ text: String, from release: ContinuousClock.Instant? = nil, queued: Bool = false) {
+    /// `voice`: a connected voice model asked for it. Such a request is never split into parts and never ends the owner's own talk.
+    func handle(_ text: String, from release: ContinuousClock.Instant? = nil, queued: Bool = false, voice: Bool = false) {
         // A queued request starts by itself. The owner may be saying something else at that moment.
         if !queued { if let release { released = release }; heardAt = .now }
         if question != nil {
             let yes = ["yes", "yes please", "yeah", "yep", "do it", "go ahead", "confirm"].contains(text.searchKey)
             return reply(yes)
         }
-        if !queued, closeLive(text) { return }
+        if !queued, !voice, closeLive(text) { return }
         let named = OpenTalk.direct(text), text = named ?? text
         if running, OpenTalk.kind(text) == .stop { return halt() }
         // People repeat themselves when nothing seems to happen. Doing it twice could send a message twice.
@@ -714,7 +771,7 @@ private final class NoBrain: Brain {
         let scan = queued || running ? nil : early, before = queued ? Ahead() : ahead
         if !queued { early = nil; begin(keep: true) }
         // "Send Anna a message and also start a timer": separate tasks think at the same time and take turns with the hands.
-        if simultaneous, target == nil, !changes, after.isEmpty, let parts = Clauses.tasks(text), jobs.count + parts.count <= Self.most {
+        if simultaneous, !voice, target == nil, !changes, after.isEmpty, let parts = Clauses.tasks(text), jobs.count + parts.count <= Self.most {
             for (n, part) in parts.enumerated() {
                 let j = launch(part, named: named != nil, after: [], target: nil, scan: n == 0 ? scan : nil, before: n == 0 ? before : Ahead(), released: at, heard: started,
                                notes: ["note: the owner asked for several things at once: \(Prompt.quote(text, 300)). Other requests do the other parts at the same time, so do only this part"],
@@ -757,6 +814,7 @@ private final class NoBrain: Brain {
         // The next request may depend on the one that failed, such as "send it" after a missed chat.
         if failure != nil { waiting.removeAll(where: OpenTalk.follows) }
         let last = j.mark.said && failure == nil
+        onEnded?(j.id, failure ?? j.line, failure != nil)
         finish(failure ?? j.line, long: last)
         next()
     }
@@ -792,7 +850,7 @@ private final class NoBrain: Brain {
         old.task?.cancel(); old.ended = true
         Self.$current.withValue(old) { log() }
         jobs.removeAll { $0 === old }
-        job.earlier = [old.earlier, old.text].filter { !$0.isEmpty }.joined(separator: ". Then: ")
+        job.earlier = [old.earlier, old.owner ?? old.text].filter { !$0.isEmpty }.joined(separator: ". Then: ")
         if let h = old.home { job.home = h }
         job.start = old.start; job.windows = old.windows; job.claim = old.claim; job.panel = old.panel; job.under = old.under
         if lastHands == old.id { lastHands = job.id }
@@ -1153,7 +1211,7 @@ private final class NoBrain: Brain {
             }
             if began.duration(to: .now) > .seconds(1200) { throw DiveError("That took over 20 minutes, so I stopped.") }
             let picture = pictures ? job.picture : nil
-            let turn = Prompt.turn(app: shot.app, targets: shot.targets, request: request, history: Prompt.recent(history), openMic: handsFree && !named, text: text, pointing: pointing, talk: recent, others: jobs.filter { o in o !== job && !job.after.contains { $0 === o } }.map { "#\($0.id) \(Prompt.quote($0.text, 160)) (now: \(Prompt.quote($0.line, 80)))" },
+            let turn = Prompt.turn(app: shot.app, targets: shot.targets, request: request, history: Prompt.recent(history), openMic: handsFree && !named, text: text, pointing: pointing, talk: recent, others: job.owner != nil ? [] : jobs.filter { o in o !== job && !job.after.contains { $0 === o } }.map { "#\($0.id) \(Prompt.quote($0.text, 160)) (now: \(Prompt.quote($0.line, 80)))" },
                                    windows: windows, screens: windows == nil ? [] : Look.screens(), pictures: pictures && job.looks < Glimpse.most, picture: picture)
             pointing = ""
             if let windows { job.places = windows }
@@ -1209,7 +1267,9 @@ private final class NoBrain: Brain {
                     }
                 }
                 // Planned without seeing the filled message: send only when the owner asked to send.
-                if rescanned, !Safety.askedToSend(request), !Safety.askedToSend(job.earlier) {
+                // A voice request counts only the owner's own words.
+                let askedToSend = job.owner.map(Safety.askedToSend) ?? (Safety.askedToSend(request) || Safety.askedToSend(job.earlier))
+                if rescanned, !askedToSend {
                     let sends: Bool = switch step {
                     case .click(let n): shot.targets.indices.contains(n - 1) && Safety.sends(shot.targets[n - 1])
                     case .key(["return"]): await screen.focus(shot.pid).map(Safety.body) ?? false
@@ -1242,6 +1302,10 @@ private final class NoBrain: Brain {
                         history.append("the click on row \(Prompt.quote(row.label, 40)) changed nothing: it may only be selected. If it is open already, write done. Else open it another way, such as a link of that name or key return")
                     } else { ended = true }
                 case .look: again = true
+                case .take where job.owner != nil:
+                    // Only the owner can change their other requests, never a voice model.
+                    history.append("failed: a voice request cannot take over another request")
+                    job.deciding = nil; again = true
                 case .take(let n):
                     // Only before this request has done anything itself.
                     if mark.steps == 0, let old = jobs.first(where: { $0.id == n && $0 !== job }) { history.append(take(old)); if testing { seenKeys.append("#\(job.id) took #\(n)") } } else { history.append("failed: request #\(n) is not running any more, so use back \(n) if it is about that") }
@@ -1334,20 +1398,34 @@ private final class NoBrain: Brain {
     // MARK: acting
 
     private func gate(_ step: Step, _ target: Target?, _ focus: Target?, _ bundle: String, detail: String? = nil) async throws {
+        // A click on Paste types whatever is on the clipboard, the same as the paste keys.
+        if job.owner != nil, let target, VoiceGate.pastes(target) {
+            throw DiveError("I did not click “\(target.label.prefix(40))” for a voice request. Say the text itself.")
+        }
         let raw = Safety.check(step, target: target, focus: focus, bundle: bundle)
-        let verdict = Safety.detailed(raw, detail), app = job.home?.name ?? "this app"
+        var verdict = Safety.detailed(raw, detail)
+        let app = job.home?.name ?? "this app"
+        // For a voice request the owner sees what it typed, such as the recipient and the message, before it sends.
+        if job.owner != nil, case .confirm(let ask) = verdict, !job.typed.isEmpty {
+            // Every address and number it typed, in full, so none hides in a long message.
+            let found = job.typed.flatMap(VoiceGate.addresses(in:))
+            var more = " It typed: " + job.typed.suffix(3).map { Prompt.quote($0, 80) }.joined(separator: ", ")
+            if !found.isEmpty { more += ". Addresses and numbers (\(found.count)): " + found.joined(separator: ", ") }
+            verdict = .confirm(ask + more)
+        }
         if said.waits(job.live, step, raw) { try await waitTalk() }
-        if !asks, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: job.earlier + " " + request) {
+        if !asking, case .confirm = verdict, Safety.runsCode(bundle), !Safety.meantCode(app: app, bundle: bundle, start: job.start, request: saidAll) {
             throw DiveError("I did not type or click in \(app), because you did not name it. Say its name if you want that.")
         }
-        let keep = Safety.keepsQuestion(step, target: target, focus: focus, words: [request, job.earlier])
+        let keep = Safety.keepsQuestion(step, target: target, focus: focus, words: job.owner.map { [$0] } ?? [request, job.earlier])
         try await settle(verdict, keep: keep)
     }
 
     private func settle(_ verdict: Verdict, keep: Bool = false) async throws {
         // Also in the mode that never asks: the owner may still say "no".
         if verdict != .allow { try await waitTalk() }
-        switch verdict.inMode(asks: asks || keep) {
+        // Voice requests always ask (`asking`); an unasked send keeps its question in Never ask (`keep`).
+        switch verdict.inMode(asks: asking || keep) {
         case .allow: return
         case .deny(let why): throw DiveError(why)
         case .confirm(let ask):
@@ -1484,7 +1562,7 @@ private final class NoBrain: Brain {
             guard let app = NSRunningApplication(processIdentifier: place.pid), let win = await screen.window(place.pid, at: place.rect) else { throw Miss("I cannot tell which window that is. It moved, closed, or another window of the app has the same place. Use windows for a new list.") }
             let goal = Front(pid: place.pid, name: place.app, bundle: app.bundleIdentifier ?? "", window: win)
             // Text on a screen must not be able to pick the window: the owner named the app, or said where it is.
-            try await settle(Safety.checkWindow(app: goal.name, bundle: goal.bundle, request: job.earlier + " " + request))
+            try await settle(Safety.checkWindow(app: goal.name, bundle: goal.bundle, request: saidAll))
             panel = nil; opened = nil; lastHands = -1
             mark.acted(since: job.released)
             try await bring(goal)
@@ -1499,6 +1577,11 @@ private final class NoBrain: Brain {
             }
             let focus = await screen.focus(front.pid)
             guard let focus, focus.isField || focus.role == "password" else { throw Miss("Click into a text field first.") }
+            // A voice model could slip in an address or number it read somewhere. Only ones the owner said are typed.
+            if let owner = job.owner {
+                if let bad = VoiceGate.unsaid(text, owner: owner) { throw DiveError("I did not type \(Prompt.quote(bad, 60)), because you did not say it.") }
+                job.typed.append(focus.role == "password" ? "(password)" : text)
+            }
             try await gate(step, nil, focus, front.bundle)
             try same(front)
             mark.acted(since: job.released)
@@ -1511,6 +1594,10 @@ private final class NoBrain: Brain {
             return "typed \(text.count) characters"
         case .key(let keys):
             let focus = await screen.focus(front.pid)
+            // Paste and accepting a suggestion would type text no one checked.
+            if job.owner != nil, VoiceGate.blockedKeys(keys, inField: focus?.isField == true) {
+                throw DiveError("I did not press \(keys.joined(separator: "+")) for a voice request. Say the text itself.")
+            }
             // Return in a message field sends it, so the question shows what goes where.
             let sending = keys == ["return"] && focus.map(Safety.body) == true
             try await gate(step, nil, focus, front.bundle, detail: sending ? Safety.sendDetail(await screen.fields(front.pid)) : nil)
@@ -1546,7 +1633,7 @@ private final class NoBrain: Brain {
             guard let (url, exact) = apps.find(name) else { throw Miss("I can't find an app called \(name).") }
             let real = url.deletingPathExtension().lastPathComponent
             try await settle(Safety.checkOpen(app: real, bundle: url.pathExtension == "app" ? Bundle(url: url)?.bundleIdentifier ?? "" : nil,
-                                                  alias: exact ? name : nil, request: request))
+                                                  alias: exact ? name : nil, request: ownerSaid))
             try Task.checkCancellation()
             mark.acted(since: job.released)
             try await apps.open(url)
@@ -1570,8 +1657,13 @@ private final class NoBrain: Brain {
             return "opened \(Prompt.quote(home.name, 30)), but the window of request #\(id) was closed, so find it again"
         case .web(let site, let query):
             // Text on a screen must not be able to send the owner to an address they never said.
-            let words = job.earlier + " " + request
+            let words = saidAll
             if site.contains("."), Safety.saidAddress(site, words) == nil { throw Miss("I only open addresses you say. Use web google with their words.") }
+            // For a voice request the address and the search words must be the owner's too.
+            if let owner = job.owner {
+                if let bad = VoiceGate.unsaid(site + " " + query, owner: owner) { throw DiveError("I did not open \(Prompt.quote(bad, 60)), because you did not say it.") }
+                if !VoiceGate.traces(query, owner: owner) { throw DiveError("I did not search for that, because you did not say it.") }
+            }
             guard let page else { throw Miss("I can't open that site.") }
             try await settle(Safety.checkWeb(site, query, request: words))
             try Task.checkCancellation()

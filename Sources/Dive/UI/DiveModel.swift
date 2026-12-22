@@ -35,6 +35,10 @@ import SwiftUI
     var instant: Bool { get set }
     /// Separate tasks joined by "also" run at the same time. On at first.
     var simultaneous: Bool { get set }
+    /// A connected voice model (VoiceLink): start or end the conversation.
+    func toggleVoice()
+    /// A key for this voice provider is in the keychain.
+    func voiceKeySaved(_ provider: VoiceProvider) -> Bool
 }
 
 extension DiveModel {
@@ -45,6 +49,14 @@ extension Engine: DiveModel {
     func switchHandsFree(_ on: Bool) { setHandsFree(on) }
     var speechInstalled: Bool { Parakeet.installed }
     var speechReady: Bool { parakeet.ready }
+    /// With a voice model connected, the double tap starts a conversation with it (see toggleHands in main.swift).
+    var doubleTapHint: String {
+        let p = VoiceChoice.saved.provider
+        return p == .local ? "Double-tap right ⌥ to switch hands-free on or off from anywhere."
+            : "Double-tap right ⌥ to start or end a conversation with \(p.title). Hands-free here stays OsmoDive's own speech."
+    }
+    func toggleVoice() { VoiceLink.shared.toggle(self) }
+    func voiceKeySaved(_ provider: VoiceProvider) -> Bool { provider.host.flatMap { KeyStore.read($0) }.map { !$0.isEmpty } ?? false }
 }
 
 /// Fixed values for the pictures made by --render-ui.
@@ -63,6 +75,8 @@ extension Engine: DiveModel {
     @Published var instant = false
     @Published var simultaneous = true
     let speechSetup = SpeechSetup()
+    func toggleVoice() {}
+    func voiceKeySaved(_ provider: VoiceProvider) -> Bool { false }
     func switchHandsFree(_ on: Bool) { handsFree = on }
     func setEyes(_ on: Bool) { eyes = on }
     func calibrate() {}
