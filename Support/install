@@ -25,6 +25,16 @@ if [ -z "$DIVE_SIGN_IDENTITY" ]; then
 fi
 export DIVE_SIGN_IDENTITY
 Support/build-app
+# Only a build that macOS sees as another app may clear OsmoDive's old permission rows (StalePermissions.swift).
+if [ -d "/Applications/OsmoDive.app" ]; then
+  if Support/keeps-permissions "/Applications/OsmoDive.app" ".build/OsmoDive.app"; then
+    defaults delete local.skydive-lab.dive signerChanged 2>/dev/null || true
+    echo "Same signature as the installed copy: the macOS permissions stay."
+  else
+    defaults write local.skydive-lab.dive signerChanged -bool YES
+    echo "Another signature than the installed copy: macOS asks for the permissions once more."
+  fi
+fi
 pkill -f '^/Applications/(Osmo ?)?Dive\.app/Contents/MacOS/Dive' || true
 sleep 1
 ditto ".build/OsmoDive.app" "/Applications/OsmoDive.app"

@@ -22,9 +22,9 @@ for app in plain-old plain-new; do codesign --force --sign - "$work/$app.app"; d
 kept="$(requirement "$work/old.app")"
 echo "Signed on this Mac: $kept"
 [[ "$kept" == *'certificate'* ]] || { echo "FAIL: the signature does not name a certificate"; exit 1; }
-codesign --verify -R="$kept" "$work/new.app" || { echo "FAIL: the new build would lose its permissions"; exit 1; }
-if codesign --verify -R="$kept" "$work/plain-new.app" 2>/dev/null; then echo "FAIL: an app without the certificate passes as OsmoDive"; exit 1; fi
-if codesign --verify -R="$(requirement "$work/plain-old.app")" "$work/plain-new.app" 2>/dev/null; then echo "FAIL: this check cannot see a lost permission"; exit 1; fi
+Support/keeps-permissions "$work/old.app" "$work/new.app" || { echo "FAIL: the new build would lose its permissions"; exit 1; }
+if Support/keeps-permissions "$work/old.app" "$work/plain-new.app"; then echo "FAIL: an app without the certificate passes as OsmoDive"; exit 1; fi
+if Support/keeps-permissions "$work/plain-old.app" "$work/plain-new.app"; then echo "FAIL: this check cannot see a lost permission"; exit 1; fi
 [ "$(security list-keychains -d user)" = "$before" ] || { echo "FAIL: the keychain list changed"; exit 1; }
 [ "$(stat -f %Lp "$work/signing/password")" = 600 ] || { echo "FAIL: the password file can be read by others"; exit 1; }
 [ -z "$(ls "$work/signing" | grep '^new')" ] || { echo "FAIL: key files were left behind"; exit 1; }

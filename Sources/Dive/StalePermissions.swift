@@ -1,16 +1,16 @@
 import AppKit
 import DiveCore
 
-/// Removes OsmoDive's own dead rows from the macOS permission list after an update, then lets macOS ask again.
-/// This gives nothing: only the owner can switch a permission on.
+/// Removes OsmoDive's own dead rows from the macOS permission list after an update that changed the signature, then lets
+/// macOS ask again. Support/install compares the signatures and leaves the note. This gives nothing: only the owner can
+/// switch a permission on.
 @MainActor enum StalePermissions {
     static func clear(pictures: Bool) {
-        guard !testing, let id = Bundle.main.bundleIdentifier, let program = Bundle.main.executableURL,
-              let made = (try? program.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return }
-        let build = String(Int(made.timeIntervalSince1970)), key = "permissionsBuild"
-        let stale = Updates.stalePermissions(path: Bundle.main.bundlePath, build: build, lastBuild: UserDefaults.standard.string(forKey: key),
+        guard !testing, let id = Bundle.main.bundleIdentifier else { return }
+        let key = "signerChanged"
+        let stale = Updates.stalePermissions(path: Bundle.main.bundlePath, signerChanged: UserDefaults.standard.bool(forKey: key),
                                              trusted: AXIsProcessTrusted(), pictures: pictures, sees: !pictures || Look.allowed)
-        UserDefaults.standard.set(build, forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
         for service in stale {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
