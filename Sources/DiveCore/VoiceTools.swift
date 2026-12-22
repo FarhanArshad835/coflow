@@ -462,10 +462,15 @@ public struct VoiceGate: Sendable {
         return nil
     }
 
-    /// Most of the text comes from the owner's words, as for a request.
+    /// Every word that carries meaning, and every number, comes from the owner's words. One word more could carry something read on the screen to a website.
     public static func traces(_ text: String, owner: String) -> Bool {
-        let asked = tokens(text), said = tokens(owner)
-        return asked.isEmpty || asked.intersection(said).count * 3 >= asked.count * 2
+        let digits = Set(matches(#"\d+"#, in: plain(text)))
+        return tokens(text).subtracting(digits).isSubset(of: tokens(owner)) && digits.isSubset(of: spoken(owner).numbers)
+    }
+
+    /// A control that pastes the clipboard. Links and rows only carry the word as a title.
+    public static func pastes(_ target: Target) -> Bool {
+        !["link", "row"].contains(target.role) && plain(target.label).range(of: #"(?i)\bpaste\b"#, options: .regularExpression) != nil
     }
 
     /// Keys a voice request may not press: paste, which types whatever is on the clipboard, and keys that accept a suggestion in a text field.
