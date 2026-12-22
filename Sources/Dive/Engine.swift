@@ -100,7 +100,8 @@ private final class NoBrain: Brain {
     private var waiting: [String] = []
     private var awakeToken: NSObjectProtocol?
     private var lastUse = ContinuousClock.now
-    private let speaker = AVSpeechSynthesizer()
+    /// Spoken replies. Replaces the line it is saying with a new one.
+    let speaker = Speaker()
     private(set) lazy var mic = OpenMic(parakeet)
 
     let voice = Voice(), parakeet = Parakeet(), speechSetup = SpeechSetup()
@@ -292,7 +293,7 @@ private final class NoBrain: Brain {
         fresh()
         if question == nil {
             // Requests that are running go on. Only a slow scroll for reading ends here.
-            endGlide(); speaker.stopSpeaking(at: .immediate)
+            endGlide(); speaker.stop()
             if !running { stepAside() }
             begin()
             // Head start: read the screen while the owner is still talking.
@@ -672,7 +673,7 @@ private final class NoBrain: Brain {
         jobs = []; refresh()
         said.stop(); parts = []
         begin()
-        waiting.removeAll(); speaker.stopSpeaking(at: .immediate)
+        waiting.removeAll(); speaker.stop()
         early?.cancel(); early = nil
         voice.stop(); listening = false
         reply(false)
@@ -1364,11 +1365,7 @@ private final class NoBrain: Brain {
                 case .note(let words): history.append("note: \(Prompt.quote(words, 600))")
                 case .say(let words):
                     show(words); mark.said = true
-                    if handsFree {
-                        let line = AVSpeechUtterance(string: words)
-                        line.voice = AVSpeechSynthesisVoice(language: language.id)
-                        speaker.speak(line)
-                    }
+                    if speaker.settings.when.speaks(handsFree: handsFree) { speaker.say(words, language: language.id) }
                 default:
                     // Opening something does not use the control list, so a change of app must not skip it.
                     let free: Bool = switch step { case .open, .web, .notifications, .back, .window: true; default: false }
