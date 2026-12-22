@@ -460,6 +460,8 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
         #expect(refused(g.decide(doCall(bad), question: nil, running: 0, at: 1)), "\(owner)")
     }
     #expect(!VoiceGate.dropsNegation("Lösche den Entwurf nicht", owner: "Lösche den Entwurf nicht"))
+    // The no may not move to another part of the sentence.
+    #expect(VoiceGate.dropsNegation("Lösche den Entwurf, lösche die Notiz nicht", owner: "Lösche den Entwurf nicht, lösche die Notiz"))
     #expect(!VoiceGate.dropsNegation("open Notes", owner: "No, open Notes"))
     #expect(!VoiceGate.dropsNegation("open Notes", owner: "open Notes"))
 }

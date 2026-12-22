@@ -265,8 +265,8 @@ public struct VoiceGate: Sendable {
     /// True when the request uses a word the owner negated without negating it there too.
     /// A "not" elsewhere in the request changes nothing.
     static func dropsNegation(_ request: String, owner: String) -> Bool {
-        // A no in another language covers the whole request: the request must carry the same no, or it is refused.
-        if !foreignNo(owner).isSubset(of: foreignNo(request)) { return true }
+        // Where a no in another language belongs depends on the language, so the request must then be the owner's whole sentence, word for word.
+        if !foreignNo(owner).isEmpty { return OpenTalk.plain(plain(request)) != OpenTalk.plain(plain(owner)) }
         let banned = negated(owner)
         return negation(request, owner: false).contains { banned.contains($0.word) && !$0.negated }
     }
