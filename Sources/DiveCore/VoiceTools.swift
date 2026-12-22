@@ -265,8 +265,20 @@ public struct VoiceGate: Sendable {
     /// True when the request uses a word the owner negated without negating it there too.
     /// A "not" elsewhere in the request changes nothing.
     static func dropsNegation(_ request: String, owner: String) -> Bool {
+        // A no in another language covers the whole request: the request must carry the same no, or it is refused.
+        if !foreignNo(owner).isSubset(of: foreignNo(request)) { return true }
         let banned = negated(owner)
         return negation(request, owner: false).contains { banned.contains($0.word) && !$0.negated }
+    }
+
+    /// The words for "not" that are not English, in every language OsmoDive knows. A Czech or Slovak no on the verb itself makes another word, which the owner's-words rule already refuses.
+    private static let foreignNegators = Set((Words.sendNo + Words.sendNoAfter + ["nein", "kein", "keine", "keinen", "geen", "żaden", "nem"]).map(Words.fold))
+        .subtracting(["don", "dont", "not", "never", "won", "cannot", "can"])
+    static func foreignNo(_ s: String) -> Set<String> {
+        var found = Set(OpenTalk.plain(plain(s)).split(separator: " ").map(String.init)).intersection(foreignNegators)
+        // Spanish says "no" right before the verb. After an English "no" as an answer comes a comma or nothing.
+        if s.range(of: #"(?i)\bno\s+\p{L}"#, options: .regularExpression) != nil { found.insert("no") }
+        return found
     }
 
     /// Cyrillic and Greek letters that look like Latin ones, read as Latin, so "sеnd" with a Cyrillic e is "send".
@@ -468,10 +480,11 @@ public struct VoiceGate: Sendable {
         return tokens(text).subtracting(digits).isSubset(of: tokens(owner)) && digits.isSubset(of: spoken(owner).numbers)
     }
 
-    /// A control that pastes the clipboard. Links and rows only carry the word as a title.
+    /// A control that pastes the clipboard, in the language of the Mac. Links and rows only carry the word as a title.
     public static func pastes(_ target: Target) -> Bool {
-        !["link", "row"].contains(target.role) && plain(target.label).range(of: #"(?i)\bpaste\b"#, options: .regularExpression) != nil
+        !["link", "row"].contains(target.role) && !pasteWords.isDisjoint(with: OpenTalk.plain(plain(target.label)).split(separator: " ").map(String.init))
     }
+    private static let pasteWords = Set(["paste", "vložit", "vložiť", "vlož", "prilepiť", "einfügen", "einsetzen", "wklej", "coller", "pegar", "incolla", "colar", "plak", "plakken"].map(Words.fold))
 
     /// Keys a voice request may not press: paste, which types whatever is on the clipboard, and keys that accept a suggestion in a text field.
     public static func blockedKeys(_ keys: [String], inField: Bool) -> Bool {
