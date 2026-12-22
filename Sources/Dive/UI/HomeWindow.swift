@@ -298,7 +298,7 @@ struct SpeechRow<M: DiveModel>: View {
 
 // MARK: - Listening
 
-/// Speech, hands-free, Instant mode, the Voice connector (Gemini Live, ElevenLabs, OpenAI Realtime) and eye tracking.
+/// Speech, hands-free, Instant mode, the Voice connector (Gemini Live, ElevenLabs, OpenAI Realtime), spoken replies and eye tracking.
 private struct ListeningPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     var body: some View {
@@ -321,6 +321,7 @@ private struct ListeningPage<M: DiveModel>: View {
                       badge: "Beta", isOn: $engine.instant)
         }
         VoiceSettings(engine: engine)
+        SpokenRepliesSettings(engine: engine)
         SettingsSection("Eye tracking") {
             SettingRow("Eye tracking", symbol: "eye.fill", tint: .teal, detail: "Say “open this” and look at it. Uses the camera while OsmoDive listens. Camera pictures stay on this Mac.", badge: "Experimental") {
                 Toggle("Eye tracking", isOn: Binding(get: { engine.eyes }, set: { engine.setEyes($0) })).toggleStyle(.switch).labelsHidden().controlSize(.small)
