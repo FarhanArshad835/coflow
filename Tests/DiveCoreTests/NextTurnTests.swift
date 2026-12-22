@@ -134,3 +134,41 @@ func realConnection(_ address: String) async throws {
     print("\(address): \(Int(cold.sorted()[2])) ms with a new connection, \(Int(ready.sorted()[2])) ms after wake()")
     #expect(ready.sorted()[2] < cold.sorted()[2])
 }
+
+/// Uses the real Claude plan, about 20 short turns: DIVE_LIVE_NEXT=1 swift test --filter liveNextTurn
+@Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE_NEXT"] != nil)) func liveNextTurn() async throws {
+    let main = ClaudeSession(model: ClaudeSession.quickModel, quick: true, folder: FileManager.default.temporaryDirectory, apps: ["Notes"])
+    let other = ClaudeSession(model: ClaudeSession.quickModel, quick: true, folder: FileManager.default.temporaryDirectory, apps: ["Notes"])
+    defer { main.stop(); other.stop() }
+    func turn(_ label: String) -> String {
+        Prompt.turn(app: "Canvas", targets: [Target(role: "window button", label: "close"), Target(role: "button", label: label)], request: "click \(label)", history: [])
+    }
+    func first(_ s: AsyncThrowingStream<String, Error>, since t: ContinuousClock.Instant) async throws -> (Double, String) {
+        var ms = 0.0, line = ""
+        for try await l in s where line.isEmpty { ms = t.duration(to: .now) / .milliseconds(1); line = l }
+        return (ms, line)
+    }
+    for s in [main, other] { _ = try await first(s.lines(for: turn("Start")), since: .now) }
+    var plain: [Double] = [], early: [Double] = [], dropped: [Double] = []
+    for i in 0..<5 {
+        // The settled screen comes 170 ms after the first good read.
+        var t = ContinuousClock.now
+        try await Task.sleep(nanoseconds: 170_000_000)
+        var got = try await first(main.lines(for: turn("Save \(i)")), since: t)
+        plain.append(got.0); #expect(got.1.hasPrefix("click 2"))
+        t = .now
+        let begun = main.lines(for: turn("Open \(i)"))
+        try await Task.sleep(nanoseconds: 170_000_000)
+        got = try await first(begun, since: t)
+        early.append(got.0); #expect(got.1.hasPrefix("click 2"))
+        // The screen changed: the early answer is dropped and the other session takes the real turn.
+        t = .now
+        var wrong: AsyncThrowingStream<String, Error>? = main.lines(for: turn("Old \(i)"))
+        try await Task.sleep(nanoseconds: 170_000_000)
+        _ = wrong; wrong = nil
+        got = try await first(other.lines(for: turn("New \(i)")), since: t)
+        dropped.append(got.0); #expect(got.1.hasPrefix("click 2"))
+    }
+    func mid(_ a: [Double]) -> Int { Int(a.sorted()[a.count / 2]) }
+    print("LIVE first step after the first good read, median of 5: plain \(mid(plain)) ms, early \(mid(early)) ms, dropped \(mid(dropped)) ms | \(plain.map(Int.init)) \(early.map(Int.init)) \(dropped.map(Int.init))")
+}
