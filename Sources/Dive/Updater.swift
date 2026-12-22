@@ -20,6 +20,8 @@ import SwiftUI
             if enabled { check() } else { available = nil }
         }
     }
+    /// The switch, and private mode's answer: no request to GitHub until the owner chose to share.
+    var allowed: Bool { enabled && Privacy.allowsSharing(Privacy.current) }
     private var lastCheck: Date?
     private var timer: Timer?
     private var bag = Set<AnyCancellable>()
@@ -36,12 +38,19 @@ import SwiftUI
         }
     }
 
+    /// Private mode changed: hides the update when private, and checks only if the last check is old, so switching back
+    /// and forth does not call GitHub each time.
+    func refresh() {
+        guard allowed else { available = nil; return }
+        if Date().timeIntervalSince(lastCheck ?? .distantPast) >= Updates.interval { check() }
+    }
+
     func check() {
-        guard enabled, let current = Self.current else { return }
+        guard allowed, let current = Self.current else { available = nil; return }
         lastCheck = Date()
         Task {
             guard let release = await Updates.fetch() else { return }
-            if enabled { available = Updates.newer(release, than: current) }
+            if allowed { available = Updates.newer(release, than: current) }
         }
     }
 
@@ -122,8 +131,12 @@ struct UpdateCard: View {
 /// The switch for update checks, with this copy's version.
 struct UpdateToggle: View {
     @ObservedObject var updater = Updater.shared
+    @ObservedObject private var privacy = PrivacyMode.shared
     var body: some View {
         ToggleRow(title: "Check for updates", symbol: "arrow.triangle.2.circlepath", tint: .green,
-                  detail: "Once a day, OsmoDive asks GitHub for the newest version.", isOn: $updater.enabled)
+                  detail: privacy.sharing ? "Once a day, OsmoDive asks GitHub for the newest version."
+                                          : "Off in private mode. Update by hand: git pull && Support/install.",
+                  isOn: Binding(get: { updater.enabled && privacy.sharing }, set: { updater.enabled = $0 }))
+            .disabled(!privacy.sharing)
     }
 }

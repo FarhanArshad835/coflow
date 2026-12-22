@@ -10,6 +10,8 @@ import SwiftUI
     private static let defaults = UserDefaults.standard
     /// The settings switch. On unless the owner turns it off.
     static var optedIn: Bool { defaults.object(forKey: "analytics") as? Bool ?? true }
+    /// The switch counts only after the owner chose to share in private mode's question.
+    static var sharing: Bool { optedIn && Privacy.allowsSharing(Privacy.current) }
     /// OSMODIVE_NO_ANALYTICS or DO_NOT_TRACK is set, so the switch has no effect.
     static let blockedByEnvironment = !Analytics.allowed(optedIn: true)
     nonisolated static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Dive/analytics")
@@ -17,16 +19,35 @@ import SwiftUI
     /// A build can set its own key in Info.plist. Otherwise the one constant in DiveCore.
     nonisolated static let key = (Bundle.main.object(forInfoDictionaryKey: "OsmoDivePostHogKey") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? Analytics.projectKey
     nonisolated static let recorder = AnalyticsRecorder(folder: folder, key: key, platform: "macos", version: version,
-                                                        optedIn: !testing && (UserDefaults.standard.object(forKey: "analytics") as? Bool ?? true))
+                                                        optedIn: !testing && (UserDefaults.standard.object(forKey: "analytics") as? Bool ?? true)
+                                                            && Privacy.allowsSharing(Privacy.current))
     /// The first-launch line shows until the window has been seen once.
     static var showNotice = false
     private static var bag = Set<AnyCancellable>()
     private static var running: URL { folder.appendingPathComponent("running") }
+    private(set) static weak var engine: Engine?
+    private static var begun = false
 
     static func start(_ engine: Engine) {
+        self.engine = engine
+        // A crash marker from a run that shared must not count as an unclean exit after a private run.
+        if !recorder.isEnabled { try? FileManager.default.removeItem(at: running) }
         showNotice = !defaults.bool(forKey: "analyticsNoticed") && recorder.isEnabled
-        defaults.set(true, forKey: "analyticsNoticed")
-        guard recorder.isEnabled else { return }
+        if recorder.isEnabled { defaults.set(true, forKey: "analyticsNoticed") }
+        begin()
+    }
+
+    /// Private mode or the switch changed: sends nothing more when off, and starts when sharing is allowed again.
+    static func refresh() {
+        recorder.setOptedIn(!testing && sharing)
+        if !recorder.isEnabled { try? FileManager.default.removeItem(at: running) }
+        begin()
+    }
+
+    /// The first events and the send timer. Runs once, and only while sending is allowed.
+    private static func begin() {
+        guard !begun, recorder.isEnabled, let engine else { return }
+        begun = true
         // Swift traps cannot be caught. A start after a run that never reached quit counts as one unclean exit.
         if FileManager.default.fileExists(atPath: running.path) {
             recorder.track("osmodive_error", ["error_type": "unclean_exit", "source": "unclean_exit", "fatal": true])
@@ -59,7 +80,7 @@ import SwiftUI
 
     static func setOptedIn(_ on: Bool) {
         defaults.set(on, forKey: "analytics")
-        recorder.setOptedIn(on)
+        refresh()
         if on { recorder.track("osmodive_settings_changed", ["setting": "analytics", "value": "on"]) }
     }
 
@@ -133,11 +154,14 @@ import SwiftUI
 /// The settings switch, with one plain line under it and a link to the README.
 struct UsageToggle: View {
     @State private var on = Usage.optedIn
+    @ObservedObject private var privacy = PrivacyMode.shared
     var body: some View {
+        let locked = Usage.blockedByEnvironment || !privacy.sharing
         SettingRow(Analytics.toggleTitle, symbol: "chart.bar.fill", tint: .blue,
-                   detail: Usage.blockedByEnvironment ? "Off: OSMODIVE_NO_ANALYTICS or DO_NOT_TRACK is set." : Analytics.toggleNote) {
-            Toggle(Analytics.toggleTitle, isOn: Binding(get: { on }, set: { on = $0; Usage.setOptedIn($0) }))
-                .toggleStyle(.switch).labelsHidden().controlSize(.small).disabled(Usage.blockedByEnvironment)
+                   detail: Usage.blockedByEnvironment ? "Off: OSMODIVE_NO_ANALYTICS or DO_NOT_TRACK is set."
+                         : !privacy.sharing ? "Off in private mode." : Analytics.toggleNote) {
+            Toggle(Analytics.toggleTitle, isOn: Binding(get: { on && !locked }, set: { on = $0; Usage.setOptedIn($0) }))
+                .toggleStyle(.switch).labelsHidden().controlSize(.small).disabled(locked)
         }
         RowDivider()
         HStack {

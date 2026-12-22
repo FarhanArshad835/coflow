@@ -704,6 +704,13 @@ private final class NoBrain: Brain {
         if !testing { ModelChoice.saved = choice }
     }
 
+    /// The AI sessions start again, such as after private mode changed what Claude Code may send. A running request stops.
+    func restartAI() {
+        stop()
+        fast.stop(); spare.stop(); strong.stop(); extra?.stop(); extra = nil
+        fast.warm(); if spare !== fast { spare.warm() }
+    }
+
     func shutdown() { gaze.stop(); mic.stop(); stop(); fast.stop(); spare.stop(); strong.stop(); extra?.stop(); parakeet.stop() }
 
     // MARK: connected voice model (VoiceLink)

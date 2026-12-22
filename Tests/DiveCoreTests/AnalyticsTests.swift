@@ -107,4 +107,8 @@ private func recorder(optedIn: Bool = true, env: [String: String] = [:], ok: Boo
     // The install id is a random UUID kept on disk, nothing from the machine.
     let id = try String(contentsOf: folder.appendingPathComponent("install-id"), encoding: .utf8)
     #expect(UUID(uuidString: id) != nil)
+    // Off forgets it: nothing on disk recognizes this Mac any more.
+    r.setOptedIn(false)
+    #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("install-id").path))
+    #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("last-active").path))
 }
