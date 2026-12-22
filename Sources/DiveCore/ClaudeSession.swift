@@ -7,9 +7,12 @@ public protocol Brain: AnyObject {
     func stop()
     /// Drops a picture that is still part of the conversation.
     func forget()
+    /// The owner starts to talk: get a sleeping connection ready. Free, and safe to call often.
+    func wake()
 }
 public extension Brain {
     func forget() {}
+    func wake() {}
     func lines(for turn: String) -> AsyncThrowingStream<String, Error> { lines(for: turn, picture: nil) }
 }
 
