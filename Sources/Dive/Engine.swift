@@ -1149,7 +1149,7 @@ private final class NoBrain: Brain {
         return try await Settle.wait(readMS: before.ms, look: { try await look() }, same: Self.same, changed: { !$0.items.isEmpty && $0.hasPage && !Self.same(before, $0) },
                                      sleep: { try await sleepMS($0) }, now: { began.duration(to: .now).ms }, early: early)
     }
-    private static func same(_ a: Shot, _ b: Shot) -> Bool { a.pid == b.pid && a.targets == b.targets && !b.items.isEmpty }
+    private nonisolated static func same(_ a: Shot, _ b: Shot) -> Bool { a.pid == b.pid && a.targets == b.targets && !b.items.isEmpty }
 
     /// A control named ahead of a screen change, on the screen as it is now. It must show in two reads in a row at the same place,
     /// so a window that is still opening is not clicked half way. A screen that stopped changing without it ends the search.
