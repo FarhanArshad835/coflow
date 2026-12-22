@@ -479,6 +479,9 @@ public struct VoiceGate: Sendable {
         // The text goes out as it is, so it holds no invisible marks, no look-alike letters and no more words than the owner said.
         if text.unicodeScalars.contains(where: { [.format, .control].contains($0.properties.generalCategory) }) || text.split(whereSeparator: \.isWhitespace).contains(where: { mixedScripts(String($0)) }) { return false }
         if words(text).count > words(owner).count { return false }
+        // Marks and symbols are not words, so they are limited too: a short list of signs, at most one for each word.
+        let signs = text.unicodeScalars.filter { !$0.properties.isAlphabetic && $0.properties.numericType == nil && $0 != " " }
+        if plain(text) != text.precomposedStringWithCanonicalMapping || text.contains("  ") || signs.count > words(text).count || !signs.allSatisfy({ ".,'’-&+#/?!:%$€£\"".unicodeScalars.contains($0) }) { return false }
         let digits = Set(matches(#"\d+"#, in: plain(text)))
         return tokens(text).subtracting(digits).isSubset(of: tokens(owner)) && digits.isSubset(of: spoken(owner).numbers)
     }
