@@ -143,6 +143,14 @@ public enum Updates {
         """
     }
 
+    /// The permissions to ask macOS for again. A build signed with another certificate than the one before is a new app to
+    /// macOS: its old row stays in System Settings, switched on, and does nothing until someone removes it by hand.
+    /// Only the installed app does this, and only once per build, so a switch the owner turned off is not asked about twice.
+    public static func stalePermissions(path: String, build: String, lastBuild: String?, trusted: Bool, pictures: Bool, sees: Bool) -> [String] {
+        guard path == "/Applications/OsmoDive.app", build != lastBuild else { return [] }
+        return (trusted ? [] : ["Accessibility"]) + (pictures && !sees ? ["ScreenCapture"] : [])
+    }
+
     /// Text for a zsh script: one argument in single quotes.
     public static func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 }

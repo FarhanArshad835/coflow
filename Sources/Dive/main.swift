@@ -101,6 +101,7 @@ extension HUDState {
         item.menu = menu
         if !testing { Updater.shared.attach(menu); Updater.shared.start() }
 
+        StalePermissions.clear(pictures: engine.pictures)
         // Shows Apple's own prompt. Only the owner can turn the switch on.
         let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         monitor()

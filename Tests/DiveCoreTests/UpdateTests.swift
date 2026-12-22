@@ -110,3 +110,18 @@ private let sample = """
     #expect(out.contains("OsmoDive is up to date"))
     #expect(Updates.terminalScript(clone: "/a/it's", page: Updates.releases).contains("cd '/a/it'\\''s' ||"))
 }
+
+@Test func deadPermissionRowsAreClearedOncePerBuild() {
+    func stale(_ path: String = "/Applications/OsmoDive.app", last: String? = "1", trusted: Bool = false, pictures: Bool = true, sees: Bool = false) -> [String] {
+        Updates.stalePermissions(path: path, build: "2", lastBuild: last, trusted: trusted, pictures: pictures, sees: sees)
+    }
+    #expect(stale() == ["Accessibility", "ScreenCapture"])
+    #expect(stale(last: nil) == ["Accessibility", "ScreenCapture"])
+    // Working permissions are never touched.
+    #expect(stale(trusted: true, sees: true).isEmpty)
+    #expect(stale(trusted: true) == ["ScreenCapture"])
+    #expect(stale(pictures: false) == ["Accessibility"])
+    // The same build does not ask again, and a test copy never touches the installed app's permissions.
+    #expect(stale(last: "2").isEmpty)
+    #expect(stale("/Users/me/osmodive/.build/OsmoDive.app").isEmpty)
+}

@@ -1,0 +1,12 @@
+#!/bin/zsh
+# Support/sign-app <app> <identity> [keychain]: signs an app, with an identity from its own keychain file when one is named.
+# Older macOS finds an identity only in a keychain on the user's search list, so the file joins the list while codesign runs.
+# The list is put back and the keychain is locked at the end, also after an error or Control-C.
+set -e
+app="$1"; identity="$2"; keychain="$3"
+if [ -z "$keychain" ]; then exec codesign --force --sign "$identity" "$app"; fi
+list=("${(@f)$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')}"); list=("${(@)list:#}")
+trap 'security list-keychains -d user -s "${(@)list}"; security lock-keychain "$keychain" || true' EXIT
+trap 'exit 130' INT; trap 'exit 143' TERM
+security list-keychains -d user -s "${(@)list}" "$keychain"
+codesign --force --sign "$identity" --keychain "$keychain" "$app"
