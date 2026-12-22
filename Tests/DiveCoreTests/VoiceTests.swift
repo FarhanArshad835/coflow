@@ -446,6 +446,10 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
     #expect(!VoiceGate.traces("jazz concerts tonight 4821", owner: "search jazz concerts tonight"))
     #expect(VoiceGate.traces("flights 2027", owner: "search flights 2027"))
     #expect(VoiceGate.traces("the jazz concerts", owner: "search jazz concerts"))
+    // Nothing hidden rides along: invisible marks, look-alike letters, small words as filler.
+    #expect(!VoiceGate.traces("jazz\u{200B} concerts", owner: "search jazz concerts"))
+    #expect(!VoiceGate.traces("jazz c\u{043E}ncerts", owner: "search jazz concerts"))
+    #expect(!VoiceGate.traces("jazz the a the concerts the a", owner: "search jazz concerts"))
 }
 
 @Test func voiceNeverClicksPaste() {
