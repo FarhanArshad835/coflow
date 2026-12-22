@@ -197,10 +197,35 @@ extension HUDState {
 
 /// Reads Brave's control list and clicks nothing. Saves roles and timings, and
 /// names only for text fields, so tab and page titles stay out of the file.
+/// --inspect-find also saves the names that hold the words asked for, cut to 40 characters, in a file only this user can read.
 @MainActor enum Inspect {
     static func run() async {
         let target = CommandLine.arguments.contains("--inspect-spotify") ? "com.spotify.client" : "com.brave.Browser"
         var out: [String: Any] = ["trusted": AXIsProcessTrusted()]
+        // --inspect-find=words: is a named control in the list the AI gets? Never switches flags or apps, never clicks.
+        if let words = CommandLine.arguments.first(where: { $0.hasPrefix("--inspect-find=") })?.dropFirst(15) {
+            // Short words match almost every name, and the file would hold most of the window.
+            guard words.trimmingCharacters(in: .whitespaces).count >= 3 else {
+                FileHandle.standardError.write(Data("--inspect-find needs at least 3 characters.\n".utf8))
+                return NSApp.terminate(nil)
+            }
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: target).first {
+                out["find"] = await Screen().find(String(words), Front(pid: app.processIdentifier, name: "App", bundle: target))
+            } else { out["app"] = "not running" }
+            let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Dive/inspect-find.json")
+            do {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let data = try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])
+                // Made private before any name is in it.
+                if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+                try data.write(to: file)
+                print("Wrote \(file.path)")
+            } catch {
+                FileHandle.standardError.write(Data("Could not write \(file.path): \(error.localizedDescription)\n".utf8))
+            }
+            return NSApp.terminate(nil)
+        }
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: target).first {
             let screen = Screen(), front = Front(pid: app.processIdentifier, name: "App", bundle: target)
             let back = NSWorkspace.shared.frontmostApplication
@@ -322,15 +347,38 @@ extension HUDState {
                       "clear it then work out 12 times 3", "clear it then work out 45 plus 6", "clear it then work out 100 divided by 4"]
         for phrase in script {
             engine.handle(phrase, from: .now)
-            for _ in 0..<600 where engine.running { try? await sleepMS(25) }
+            // No one answers in a bench. A question left open would hold up every phrase after it, so it gets a no after 2 seconds.
+            var open = 0, declined: String?
+            for _ in 0..<600 where engine.running {
+                open = engine.question == nil ? 0 : open + 1
+                if open >= 80 { declined = engine.question; open = 0; engine.reply(false) }
+                try? await sleepMS(25)
+            }
+            if let q = engine.question { declined = q; engine.reply(false); for _ in 0..<200 where engine.running { try? await sleepMS(25) } }
             var row = engine.lastTiming
+            row["declined"] = declined
             row["title"] = web ? await engine.testPageTitle() : nil
             row["front"] = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
             row["owner_idle_s"] = Int(idle())
             row["unread"] = engine.unread
             row["microphone_allowed"] = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
             row["plan"] = engine.planned
+            // What got the click. A click on a row goes to the link or button in it that opens the thing.
+            row["clicked"] = engine.clicked
             row["phrase"] = phrase; row["status"] = engine.status
+            // "Done" is only what the engine says. These two requests are judged by the page that is there at the end.
+            // The page may still be loading, so it gets 5 seconds, which total_ms does not count.
+            if music, let name = phrase.contains("artist page") ? "Radiohead" : phrase.contains("Liked Songs") ? "Liked Songs" : nil {
+                let done = ContinuousClock.now
+                var there = false
+                while !there, done.duration(to: .now) < .seconds(5) {
+                    if let front = Front.current(), front.bundle == "com.spotify.client", let shot = await Screen().scan(front) { there = Proof.opened(name, in: shot.targets) }
+                    if !there { try? await sleepMS(100) }
+                }
+                row["reached"] = there
+                row["reached_ms_after_done"] = there ? Int(done.duration(to: .now).ms) : nil
+                if !there { row["failed"] = true; row["why"] = "the \(name) page did not open" }
+            }
             try? await sleepMS(250)
             row["display"] = await engine.calculatorDisplay()
             if music, let front = Front.current(), front.bundle == "com.spotify.client", let shot = await Screen().scan(front) {
