@@ -122,6 +122,8 @@ private final class NoBrain: Brain {
         var at: ContinuousClock.Instant?
         var shot: Task<Shot?, Never>?
         var guess: Guess?
+        /// Why no early plan has started yet, as one word for the timing log.
+        var miss = ""
         /// Where the owner pointed when they said "this".
         var spot: Spot?
         let box = Opened()
@@ -300,6 +302,7 @@ private final class NoBrain: Brain {
         }
         show(question == nil ? "Listening" : status)
         listening = true
+        fast.wake()
         watchEyes()
         voice.start(holdToTalk: true, appleOnly: question != nil)
         guard question == nil else { return }
@@ -342,8 +345,9 @@ private final class NoBrain: Brain {
         // In instant mode the next words belong to the parts that already run.
         if running, handsFree, !speaker.isSpeaking, !said.open { holdStill(text) }
         defer { if instant { instantly(text, paused: paused) } }
-        guard !running, hands == nil, question == nil, waiting.isEmpty, ahead.touches == touches else { return }
-        if handsFree, speaker.isSpeaking, !mic.echoCancelled { return }
+        guard !running, hands == nil, question == nil, waiting.isEmpty, ahead.touches == touches else { ahead.miss = ahead.touches == touches ? "busy" : "touched"; return }
+        if handsFree, speaker.isSpeaking, !mic.echoCancelled { ahead.miss = "speaking"; return }
+        fast.wake()
         let named = OpenTalk.direct(text), text = named ?? text
         let key = text.searchKey, same = paused || key == ahead.last
         ahead.last = key
@@ -372,13 +376,17 @@ private final class NoBrain: Brain {
     /// At most three early plans for one request, and fewer with other AIs, since each one uses the owner's plan or money.
     private func guess(_ text: String, _ key: String, direct: Bool) {
         var r = router
-        guard ahead.guesses < ai.earlyPlans, ahead.guess?.key != key, OpenTalk.kind(text) == .request, OpenTalk.pause(after: text) < 1,
-              r.match(text, now: ProcessInfo.processInfo.systemUptime) == nil else { return }
+        guard ahead.guesses < ai.earlyPlans, ahead.guess?.key != key else { return }
+        guard OpenTalk.kind(text) == .request, OpenTalk.pause(after: text) < 1 else { ahead.miss = "unfinished"; return }
+        guard r.match(text, now: ProcessInfo.processInfo.systemUptime) == nil else { ahead.miss = "router"; return }
         let id = ahead.id, opening = ahead.shot, first = early
         Task { [weak self] in
             let base: Shot? = if let opening { await opening.value } else { await first?.value }
             guard let self, self.ahead.id == id, self.ahead.last == key, self.ahead.guess?.key != key, self.ahead.guesses < self.ai.earlyPlans,
-                  let shot = base, shot.hasPage || self.awake.contains(shot.pid) else { return }
+                  let shot = base, shot.hasPage || self.awake.contains(shot.pid) else {
+                if let self, self.ahead.id == id, self.ahead.last == key { self.ahead.miss = base == nil ? "no scan" : "not ready" }
+                return
+            }
             // The older plan is still being written in that session.
             if self.ahead.guess != nil { swap(&self.fast, &self.spare) }
             self.ahead.guesses += 1
@@ -982,6 +990,7 @@ private final class NoBrain: Brain {
         mark = Mark(speech: job.released.duration(to: heard).ms)
         mark.together = jobs.count
         mark.steps = ahead.did.count; mark.guesses = ahead.guesses
+        if ahead.guesses == 0 { mark.miss = ahead.miss.isEmpty ? "no partial" : ahead.miss }
         mark.ahead = ahead.at.map { job.released.duration(to: $0).ms }
         job.brain = ahead.guess.flatMap { $0.key == text.searchKey ? $0.brain : nil } ?? lease(not: ahead.guess?.brain)
         if !job.after.isEmpty {
@@ -1140,18 +1149,14 @@ private final class NoBrain: Brain {
         return shot
     }
 
-    /// After an action, wait until two reads agree.
-    private func settled() async throws -> Shot {
-        try await sleepMS(100)
-        var last = try await look()
-        for _ in 0..<8 {
-            try await sleepMS(70)
-            let next = try await look()
-            if next.pid == last.pid, next.targets == last.targets, !next.items.isEmpty { return next }
-            last = next
-        }
-        return last
+    /// After an action, wait until two reads agree. `early` gets the first read that shows a change, see `Settle`.
+    private func settled(after before: Shot, early: ((Shot) -> Void)? = nil) async throws -> Shot {
+        let began = ContinuousClock.now
+        defer { mark.settle += began.duration(to: .now).ms; mark.settles += 1 }
+        return try await Settle.wait(readMS: before.ms, look: { try await look() }, same: Self.same, changed: { !$0.items.isEmpty && $0.hasPage && !Self.same(before, $0) },
+                                     sleep: { try await sleepMS($0) }, now: { began.duration(to: .now).ms }, early: early)
     }
+    private nonisolated static func same(_ a: Shot, _ b: Shot) -> Bool { a.pid == b.pid && a.targets == b.targets && !b.items.isEmpty }
 
     /// A control named ahead of a screen change, on the screen as it is now. It must show in two reads in a row at the same place,
     /// so a window that is still opening is not clicked half way. A screen that stopped changing without it ends the search.
@@ -1225,6 +1230,13 @@ private final class NoBrain: Brain {
         var wordsOnly = false
         var windows = guess == nil ? places(job.earlier + " " + request) : nil
         job.places = guess?.places ?? []; job.picture = nil; job.looks = 0
+        // The next turn, started while the screen was still settling. It runs only if its words match the turn the settled screen gives.
+        var next: (turn: String, shot: Shot, brain: Brain, lines: AsyncThrowingStream<String, Error>, sent: ContinuousClock.Instant)?
+        var budget = NextTurn(allowed: ai.earlyTurns)
+        func ask(for shot: Shot, picture: Glimpse?) -> String {
+            Prompt.turn(app: shot.app, targets: shot.targets, request: request, history: Prompt.recent(history), openMic: handsFree && !named, text: text, pointing: pointing, talk: recent, others: job.owner != nil ? [] : jobs.filter { o in o !== job && !job.after.contains { $0 === o } }.map { "#\($0.id) \(Prompt.quote($0.text, 160)) (now: \(Prompt.quote($0.line, 80)))" },
+                        windows: windows, screens: windows == nil ? [] : Look.screens(), pictures: pictures && job.looks < Glimpse.most, picture: picture)
+        }
         let began = ContinuousClock.now, awakeFor = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Working on a request")
         defer {
             ProcessInfo.processInfo.endActivity(awakeFor)
@@ -1240,12 +1252,23 @@ private final class NoBrain: Brain {
             }
             if began.duration(to: .now) > .seconds(1200) { throw DiveError("That took over 20 minutes, so I stopped.") }
             let picture = pictures ? job.picture : nil
-            let turn = Prompt.turn(app: shot.app, targets: shot.targets, request: request, history: Prompt.recent(history), openMic: handsFree && !named, text: text, pointing: pointing, talk: recent, others: job.owner != nil ? [] : jobs.filter { o in o !== job && !job.after.contains { $0 === o } }.map { "#\($0.id) \(Prompt.quote($0.text, 160)) (now: \(Prompt.quote($0.line, 80)))" },
-                                   windows: windows, screens: windows == nil ? [] : Look.screens(), pictures: pictures && job.looks < Glimpse.most, picture: picture)
+            let turn = ask(for: shot, picture: picture)
             pointing = ""
             if let windows { job.places = windows }
             let sent = ContinuousClock.now
-            let lines = Step.pieces(ready?.lines ?? brain.lines(for: turn, picture: pictures ? picture : nil))
+            var begun: AsyncThrowingStream<String, Error>?
+            budget.round()
+            if let early = next {
+                if early.turn == turn, early.brain === brain, picture == nil, Self.same(early.shot, shot) {
+                    begun = early.lines; budget.took(); mark.lead += early.sent.duration(to: sent).ms
+                } else {
+                    budget.drop()
+                    // That session may still be writing the dropped answer, so a free one takes this turn.
+                    if early.brain === brain { brain = lease(not: brain); job.brain = brain }
+                }
+                next = nil; mark.nextUsed = budget.used; mark.nextDropped = budget.dropped
+            }
+            let lines = Step.pieces(ready?.lines ?? begun ?? brain.lines(for: turn, picture: pictures ? picture : nil))
             if ready != nil { mark.guessed = true; ready = nil }
             mark.rounds += 1
             var reading = false, seeing: Bool?, listing = false, again = false, ended = false, started = false
@@ -1396,7 +1419,15 @@ private final class NoBrain: Brain {
             }
             if !again { finished = true; break rounds }
             // Nothing was done since the last scan, so one read is enough.
-            shot = moved ? try await settled() : try await look()
+            if moved {
+                // Plain rounds only. Anything that adds to the next turn after this wait would make an early one wrong.
+                let plain = !reading && seeing == nil && !listing && windows == nil && panel == nil && slips == 0 && brain !== strong && budget.ready
+                let free = plain && (fast === spare || lease(not: brain) !== brain)
+                shot = try await settled(after: shot, early: free ? { read in
+                    let turn = ask(for: read, picture: nil)
+                    next = (turn, read, brain, brain.lines(for: turn), .now)
+                } : nil)
+            } else { shot = try await look() }
             if reading { for line in await words(shot) where !text.contains(line) { text.append(line) } }
             job.picture = nil
             if let whole = seeing {
@@ -1738,10 +1769,13 @@ private final class NoBrain: Brain {
     fileprivate struct Mark {
         var why = "", lane = "", speech = 0.0, scan = 0.0, asked = false, failed = false, stopped = false, said = false, read = false, rounds = 0, mismatched = 0, guesses = 0, guessed = false, ignored = false, pointed = false, together = 1, ahead: Double?
         var brain: Double?, first: Double?, steps = 0, pictures = 0, pixels = 0
+        var settle = 0.0, settles = 0, lead = 0.0, nextUsed = 0, nextDropped = 0
         /// Instant mode: ms from the start of this part to the end of talk. Simultaneous: how many parts the request had.
         var instant: Double?, split = 0
         /// The error's type name for usage data, never its message.
         var kind = ""
+        /// Why the request had no early plan.
+        var miss = ""
         mutating func acted(since t: ContinuousClock.Instant) { steps += 1; if first == nil { first = t.duration(to: .now).ms } }
     }
     private var mark: Mark { get { job.mark } set { job.mark = newValue } }
@@ -1754,7 +1788,11 @@ private final class NoBrain: Brain {
         // About 750 pixels per token, from Anthropic's own rule.
         row["pictures"] = mark.pictures; row["picture_tokens"] = mark.pixels / 750
         row["ignored"] = mark.ignored; row["said"] = mark.said; row["pointed"] = mark.pointed; row["words"] = request.split(separator: " ").count
+        // The wait for a still screen between rounds, and how much of it the AI was already thinking.
+        if mark.settles > 0 { row["settles"] = mark.settles; row["settle_ms"] = Int(mark.settle) }
+        if mark.nextUsed + mark.nextDropped > 0 { row["next_used"] = mark.nextUsed; row["next_dropped"] = mark.nextDropped; row["next_lead_ms"] = Int(mark.lead) }
         row["early_plans"] = mark.guesses; row["early_plan_used"] = mark.guessed
+        if !mark.miss.isEmpty { row["early_plan_miss"] = mark.miss }
         // Below zero: before the owner finished talking.
         if let a = mark.ahead { row["live_open_ms"] = Int(a) }
         if let f = mark.first { row["first_action_ms"] = Int(f) }

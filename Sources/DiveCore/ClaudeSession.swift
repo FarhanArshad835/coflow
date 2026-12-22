@@ -7,9 +7,12 @@ public protocol Brain: AnyObject {
     func stop()
     /// Drops a picture that is still part of the conversation.
     func forget()
+    /// The owner starts to talk: get a sleeping connection ready. Free, and safe to call often.
+    func wake()
 }
 public extension Brain {
     func forget() {}
+    func wake() {}
     func lines(for turn: String) -> AsyncThrowingStream<String, Error> { lines(for: turn, picture: nil) }
 }
 
@@ -43,14 +46,14 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
     private var input: FileHandle?
     private var buffer = Data()
     private var text = ""
-    private var turns = 0
+    private(set) var turns = 0
     private var turnID = 0
     private var answers = 0
     private var lastWord = ContinuousClock.now
     private var reply: Reply?
     private var busy = false
     private var pictured = false, stale = false
-    private var waiting: [(String, Glimpse?, Reply)] = []
+    private var waiting: [(String, Glimpse?, Reply, UUID)] = []
 
     public init(model: String, quick: Bool, folder: URL, apps: [String] = []) {
         self.model = model; self.quick = quick; self.folder = folder; system = Prompt.instructions(apps: apps)
@@ -85,7 +88,13 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
 
     public func lines(for turn: String, picture: Glimpse?) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { out in
-            queue.async { self.waiting.append((turn, picture, out)); self.next() }
+            let id = UUID()
+            // A turn nobody waits for any more is not sent. One that already runs ends by itself.
+            out.onTermination = { [weak self] end in
+                guard case .cancelled = end, let self else { return }
+                self.queue.async { self.waiting.removeAll { $0.3 == id } }
+            }
+            queue.async { self.waiting.append((turn, picture, out, id)); self.next() }
         }
     }
 
@@ -109,7 +118,7 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
 
     private func next() {
         guard !busy, !waiting.isEmpty else { return }
-        let (turn, picture, out) = waiting.removeFirst()
+        let (turn, picture, out, _) = waiting.removeFirst()
         do { try start() } catch { out.finish(throwing: error); return next() }
         busy = true; text = ""; turns += 1; reply = out
         turnID += 1; answers = 0; lastWord = .now
