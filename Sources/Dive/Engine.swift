@@ -123,6 +123,8 @@ private final class NoBrain: Brain {
         var at: ContinuousClock.Instant?
         var shot: Task<Shot?, Never>?
         var guess: Guess?
+        /// Why no early plan has started yet, as one word for the timing log.
+        var miss = ""
         /// Where the owner pointed when they said "this".
         var spot: Spot?
         let box = Opened()
@@ -344,8 +346,8 @@ private final class NoBrain: Brain {
         // In instant mode the next words belong to the parts that already run.
         if running, handsFree, !speaker.isSpeaking, !said.open { holdStill(text) }
         defer { if instant { instantly(text, paused: paused) } }
-        guard !running, hands == nil, question == nil, waiting.isEmpty, ahead.touches == touches else { return }
-        if handsFree, speaker.isAudible, !mic.echoCancelled { return }
+        guard !running, hands == nil, question == nil, waiting.isEmpty, ahead.touches == touches else { ahead.miss = ahead.touches == touches ? "busy" : "touched"; return }
+        if handsFree, speaker.isAudible, !mic.echoCancelled { ahead.miss = "speaking"; return }
         fast.wake()
         let named = OpenTalk.direct(text), text = named ?? text
         let key = text.searchKey, same = paused || key == ahead.last
@@ -375,13 +377,17 @@ private final class NoBrain: Brain {
     /// At most three early plans for one request, and fewer with other AIs, since each one uses the owner's plan or money.
     private func guess(_ text: String, _ key: String, direct: Bool) {
         var r = router
-        guard ahead.guesses < ai.earlyPlans, ahead.guess?.key != key, OpenTalk.kind(text) == .request, OpenTalk.pause(after: text) < 1,
-              r.match(text, now: ProcessInfo.processInfo.systemUptime) == nil else { return }
+        guard ahead.guesses < ai.earlyPlans, ahead.guess?.key != key else { return }
+        guard OpenTalk.kind(text) == .request, OpenTalk.pause(after: text) < 1 else { ahead.miss = "unfinished"; return }
+        guard r.match(text, now: ProcessInfo.processInfo.systemUptime) == nil else { ahead.miss = "router"; return }
         let id = ahead.id, opening = ahead.shot, first = early
         Task { [weak self] in
             let base: Shot? = if let opening { await opening.value } else { await first?.value }
             guard let self, self.ahead.id == id, self.ahead.last == key, self.ahead.guess?.key != key, self.ahead.guesses < self.ai.earlyPlans,
-                  let shot = base, shot.hasPage || self.awake.contains(shot.pid) else { return }
+                  let shot = base, shot.hasPage || self.awake.contains(shot.pid) else {
+                if let self, self.ahead.id == id, self.ahead.last == key { self.ahead.miss = base == nil ? "no scan" : "not ready" }
+                return
+            }
             // The older plan is still being written in that session.
             if self.ahead.guess != nil { swap(&self.fast, &self.spare) }
             self.ahead.guesses += 1
@@ -1008,6 +1014,7 @@ private final class NoBrain: Brain {
         mark = Mark(speech: job.released.duration(to: heard).ms)
         mark.together = jobs.count
         mark.steps = ahead.did.count; mark.guesses = ahead.guesses
+        if ahead.guesses == 0 { mark.miss = ahead.miss.isEmpty ? "no partial" : ahead.miss }
         mark.ahead = ahead.at.map { job.released.duration(to: $0).ms }
         job.brain = ahead.guess.flatMap { $0.key == text.searchKey ? $0.brain : nil } ?? lease(not: ahead.guess?.brain)
         if !job.after.isEmpty {
@@ -1787,6 +1794,8 @@ private final class NoBrain: Brain {
         var instant: Double?, split = 0
         /// The error's type name for usage data, never its message.
         var kind = ""
+        /// Why the request had no early plan.
+        var miss = ""
         mutating func acted(since t: ContinuousClock.Instant) { steps += 1; if first == nil { first = t.duration(to: .now).ms } }
     }
     private var mark: Mark { get { job.mark } set { job.mark = newValue } }
@@ -1803,6 +1812,7 @@ private final class NoBrain: Brain {
         if mark.settles > 0 { row["settles"] = mark.settles; row["settle_ms"] = Int(mark.settle) }
         if mark.nextUsed + mark.nextDropped > 0 { row["next_used"] = mark.nextUsed; row["next_dropped"] = mark.nextDropped; row["next_lead_ms"] = Int(mark.lead) }
         row["early_plans"] = mark.guesses; row["early_plan_used"] = mark.guessed
+        if !mark.miss.isEmpty { row["early_plan_miss"] = mark.miss }
         // Below zero: before the owner finished talking.
         if let a = mark.ahead { row["live_open_ms"] = Int(a) }
         if let f = mark.first { row["first_action_ms"] = Int(f) }
