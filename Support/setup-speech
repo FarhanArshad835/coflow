@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Installs the speech model that runs on this Mac. Downloads about 2.5 GB from Hugging Face, plus Python packages.
 # OsmoDive runs this itself from its window. You can also run it by hand.
-# Without the model, holding right Option still works with Apple's speech recognition.
+# Without the model, holding the talk shortcut still works with Apple's speech recognition.
 # Usage: setup-speech [v2|v3]. v2 is English only. v3 hears 25 European languages, Czech, German, Polish and Slovak among them.
 set -e
 case "${1:-v2}" in

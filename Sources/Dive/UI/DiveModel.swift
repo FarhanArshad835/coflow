@@ -17,6 +17,8 @@ import SwiftUI
     var pictures: Bool { get }
     func setPictures(_ on: Bool)
     var speechSetup: SpeechSetup { get }
+    /// The shortcut the owner holds to talk.
+    var talkKey: TalkKey { get }
     /// The Parakeet model is on disk.
     var speechInstalled: Bool { get }
     /// The Parakeet helper answered.
@@ -27,23 +29,42 @@ import SwiftUI
     func setLanguage(_ language: SpeechLanguage)
     var ai: ModelChoice { get }
     func use(_ choice: ModelChoice) throws
+    /// Why the chosen model did not work, such as a model the ChatGPT plan does not offer.
+    var aiProblem: String? { get }
     /// What a double tap of right Option does, shown under Hands-free. A voice provider can change it
     /// (for example to start a voice conversation) by giving Engine its own `doubleTapHint`.
     var doubleTapHint: String { get }
+    /// Instant mode: each finished part starts while the owner says the rest. Off at first.
+    var instant: Bool { get set }
+    /// Separate tasks joined by "also" run at the same time. On at first.
+    var simultaneous: Bool { get set }
+    /// A connected voice model (VoiceLink): start or end the conversation.
+    func toggleVoice()
+    /// A key for this voice provider is in the keychain.
+    func voiceKeySaved(_ provider: VoiceProvider) -> Bool
 }
 
 extension DiveModel {
-    var doubleTapHint: String { "Double-tap right ⌥ to switch hands-free on or off from anywhere." }
+    var doubleTapHint: String { "Double-tap \(talkKey.shortcut.short) to switch hands-free on or off from anywhere." }
 }
 
 extension Engine: DiveModel {
     func switchHandsFree(_ on: Bool) { setHandsFree(on) }
     var speechInstalled: Bool { Parakeet.installed }
     var speechReady: Bool { parakeet.ready }
+    /// With a voice model connected, the double tap starts a conversation with it (see toggleHands in main.swift).
+    var doubleTapHint: String {
+        let p = VoiceChoice.saved.provider
+        return p == .local ? "Double-tap right ⌥ to switch hands-free on or off from anywhere."
+            : "Double-tap right ⌥ to start or end a conversation with \(p.title). Hands-free here stays OsmoDive's own speech."
+    }
+    func toggleVoice() { VoiceLink.shared.toggle(self) }
+    func voiceKeySaved(_ provider: VoiceProvider) -> Bool { provider.host.flatMap { KeyStore.read($0) }.map { !$0.isEmpty } ?? false }
 }
 
 /// Fixed values for the pictures made by --render-ui.
 @MainActor final class PreviewModel: DiveModel {
+    let talkKey = TalkKey()
     @Published var handsFree = false
     @Published var nameOnly = false
     @Published var asks = true
@@ -54,14 +75,19 @@ extension Engine: DiveModel {
     @Published var speechReady = true
     @Published var ai = ModelChoice(.claude)
     @Published var language = SpeechLanguage.english
-    let speechSetup = SpeechSetup()
     func setLanguage(_ language: SpeechLanguage) { self.language = language }
+    @Published var aiProblem: String?
+    @Published var instant = false
+    @Published var simultaneous = true
+    let speechSetup = SpeechSetup()
+    func toggleVoice() {}
+    func voiceKeySaved(_ provider: VoiceProvider) -> Bool { false }
     func switchHandsFree(_ on: Bool) { handsFree = on }
     func setEyes(_ on: Bool) { eyes = on }
     func calibrate() {}
     func setPictures(_ on: Bool) { pictures = on }
     func setUpSpeech() {}
-    func use(_ choice: ModelChoice) throws { ai = choice }
+    func use(_ choice: ModelChoice) throws { ai = choice; aiProblem = nil }
 }
 
 /// The macOS switches OsmoDive needs. Read every second while the window is open.

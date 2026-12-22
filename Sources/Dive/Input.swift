@@ -7,6 +7,9 @@ enum Input {
     static let tag = Int64.random(in: 1...Int64.max)
     static func isOurs(_ e: NSEvent) -> Bool { e.cgEvent?.getIntegerValueField(.eventSourceUserData) == tag }
 
+    /// Told before each key press, so the talk shortcut can make way for the same keys.
+    static var willPress: (UInt16, UInt) -> Void = { _, _ in }
+
     static var pointer: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
     /// With a process, only that app can get the keys, whatever comes to the front meanwhile.
@@ -29,12 +32,13 @@ enum Input {
         }
     }
 
-    static func key(_ keys: [String]) throws {
+    @MainActor static func key(_ keys: [String]) throws {
         guard let last = keys.last, let code = Keys.codes[last] else { throw DiveError("Unknown key.") }
         let map: [String: CGEventFlags] = ["cmd": .maskCommand, "ctrl": .maskControl, "option": .maskAlternate, "shift": .maskShift, "fn": .maskSecondaryFn]
         let flags = keys.dropLast().reduce(into: CGEventFlags()) { $0.formUnion(map[$1] ?? []) }
         let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true), up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
         down?.flags = flags; up?.flags = flags
+        willPress(code, UInt(flags.rawValue))
         try post(down, up)
     }
 

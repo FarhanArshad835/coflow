@@ -44,12 +44,13 @@ struct HomeWindow<M: DiveModel>: View {
     private let frozen: Bool
     @StateObject private var form: PickerForm
 
-    init(engine: M, page: Page = .home, permissions: Permissions? = nil, connections: Connections? = nil) {
+    /// `form` is only given by --render-ui pictures, to show a filled-in AI Model page.
+    init(engine: M, page: Page = .home, permissions: Permissions? = nil, connections: Connections? = nil, form: PickerForm? = nil) {
         self.engine = engine
         _page = State(initialValue: page)
         _permissions = State(initialValue: permissions ?? .now())
         frozen = permissions != nil
-        _form = StateObject(wrappedValue: PickerForm(draft: connections == nil ? .saved : engine.ai, connections: connections))
+        _form = StateObject(wrappedValue: form ?? PickerForm(draft: connections == nil ? .saved : engine.ai, connections: connections))
     }
 
     /// Steps left before OsmoDive can work.
@@ -147,20 +148,6 @@ private struct Sidebar: View {
     }
 }
 
-/// The OsmoDive mark: the app's symbol on a blue tile.
-struct AppMark: View {
-    var size: CGFloat = 52
-    var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-            .fill(LinearGradient(colors: [Color(red: 0.25, green: 0.6, blue: 1), Color(red: 0.02, green: 0.3, blue: 0.86)], startPoint: .top, endPoint: .bottom))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
-            .frame(width: size, height: size)
-            .overlay(Image(systemName: "cursorarrow.rays").font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white))
-            .shadow(color: Color(red: 0.02, green: 0.3, blue: 0.86).opacity(0.3), radius: size * 0.12, y: size * 0.05)
-            .accessibilityHidden(true)
-    }
-}
-
 /// A page title with one short line under it.
 private struct PageHeader: View {
     let title: String, line: String
@@ -189,6 +176,7 @@ private struct HomePage<M: DiveModel>: View {
         let model = ai.model.trimmingCharacters(in: .whitespaces)
         return model.isEmpty ? name : "\(name), \(model)"
     }
+    private var shortcut: TalkShortcut { engine.talkKey.shortcut }
     private var needsSpeech: Bool { SpeechSetup.supported && !engine.speechInstalled }
     private var ready: Bool { permissions.trusted && permissions.hears == nil && !needsSpeech }
 
@@ -198,12 +186,13 @@ private struct HomePage<M: DiveModel>: View {
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: Space.s) {
                     Text("Hold")
-                    Keycap("right ⌥", wide: true).scaleEffect(1.25).padding(.horizontal, 6)
+                    // The cap grows by a quarter without taking more room, so a long name needs more space around it.
+                    Keycap(shortcut.short, wide: true).scaleEffect(1.25).padding(.horizontal, shortcut.short.count > 7 ? CGFloat(shortcut.short.count) + 2 : 6)
                     Text("and speak")
                 }
                 .font(.system(size: 26, weight: .semibold))
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Hold right Option and speak")
+                .accessibilityLabel("Hold \(shortcut.name) and speak")
                 Text("Let go to send. Click anything or press a key to stop.").font(.system(size: 13)).foregroundStyle(.secondary)
             }
         }
@@ -286,7 +275,7 @@ struct SpeechRow<M: DiveModel>: View {
         } else {
             switch setup.state {
             case .running(let step):
-                SettingRow("Installing Parakeet speech", symbol: "arrow.down", tint: .blue, detail: "\(step). Keep OsmoDive open; holding right ⌥ still works meanwhile.") {
+                SettingRow("Installing Parakeet speech", symbol: "arrow.down", tint: .blue, detail: "\(step). Keep OsmoDive open; holding \(engine.talkKey.shortcut.short) still works meanwhile.") {
                     ProgressView().controlSize(.small)
                 }
             case .failed(let why):
@@ -309,13 +298,13 @@ struct SpeechRow<M: DiveModel>: View {
 
 // MARK: - Listening
 
-/// Open slots: Instant mode and the Voice connector choice (Gemini Live, ElevenLabs, OpenAI Realtime)
-/// go here as new rows or a "Voice" `SettingsSection`.
+/// Speech, hands-free, Instant mode, the Voice connector (Gemini Live, ElevenLabs, OpenAI Realtime) and eye tracking.
 private struct ListeningPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     var body: some View {
         PageHeader(title: "Listening", line: "How OsmoDive hears you.")
         SettingsSection("Language") { LanguageRow(engine: engine) }
+        TalkShortcutSection(talk: engine.talkKey)
         SettingsSection("Speech") { SpeechRow(engine: engine, setup: engine.speechSetup) }
         SettingsSection("Hands-free", footer: engine.doubleTapHint) {
             ToggleRow(title: "Hands-free", symbol: "mic.fill", tint: .red,
@@ -326,6 +315,12 @@ private struct ListeningPage<M: DiveModel>: View {
             ToggleRow(title: "Only listen after “OsmoDive”", symbol: "text.bubble.fill", tint: .indigo,
                       detail: "Ignores talk that does not start with its name. “Stop” always works.", isOn: $engine.nameOnly)
         }
+        SettingsSection("While you talk", footer: "Works when you hold right ⌥ and in hands-free.") {
+            ToggleRow(title: "Instant mode", symbol: "bolt.fill", tint: .yellow,
+                      detail: "Each finished part starts while you say the rest. Sending, deleting and paying wait until you finish.",
+                      badge: "Beta", isOn: $engine.instant)
+        }
+        VoiceSettings(engine: engine)
         SettingsSection("Eye tracking") {
             SettingRow("Eye tracking", symbol: "eye.fill", tint: .teal, detail: "Say “open this” and look at it. Uses the camera while OsmoDive listens. Camera pictures stay on this Mac.", badge: "Experimental") {
                 Toggle("Eye tracking", isOn: Binding(get: { engine.eyes }, set: { engine.setEyes($0) })).toggleStyle(.switch).labelsHidden().controlSize(.small)
@@ -356,7 +351,6 @@ private struct AIPage<M: DiveModel>: View {
 
 // MARK: - Actions
 
-/// Open slot: Simultaneous mode goes in the "Requests" section as a `ToggleRow`.
 private struct ActionsPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     let permissions: Permissions
@@ -386,6 +380,10 @@ private struct ActionsPage<M: DiveModel>: View {
             SettingRow("Stop any time", symbol: "stop.fill", tint: .red, detail: "Click anything or press any key. Escape also answers No.") {
                 Keycap("esc")
             }
+            RowDivider()
+            ToggleRow(title: "Simultaneous tasks", symbol: "square.stack.3d.up.fill", tint: .dive,
+                      detail: "Tasks joined by “also”, “at the same time” or “meanwhile” run at once, up to three.",
+                      isOn: $engine.simultaneous)
         }
     }
 }

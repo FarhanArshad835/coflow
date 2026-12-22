@@ -38,7 +38,7 @@ Other tools checked 2026-12-16. OsmoDive updated 2026-12-17. Page for recording:
 - A request for an app that is busy waits its turn
 
 **Voice**
-- Hold right Option, or double tap for hands-free
+- Hold right Option or your own shortcut, or double tap for hands-free
 - Speech becomes text on your Mac (Parakeet)
 - Gives the microphone to Superwhisper and other recorders by itself
 - Can listen only after its name, "OsmoDive"

@@ -20,7 +20,7 @@ struct LanguageRow<M: DiveModel>: View {
     var body: some View {
         let language = engine.language
         let apple = AppleSpeech.hearsOnDevice(language)
-        SettingRow("Language", symbol: "globe", tint: .blue, detail: "OsmoDive listens in \(language.name). Speech stays on this Mac.") {
+        SettingRow("Language", symbol: "globe", tint: .blue, detail: "OsmoDive listens in \(language.name). Its own speech runs on this Mac.") {
             Picker("Language", selection: Binding(get: { engine.language }, set: { engine.setLanguage($0) })) {
                 ForEach(SpeechLanguage.all) { Text($0.name).tag($0) }
             }

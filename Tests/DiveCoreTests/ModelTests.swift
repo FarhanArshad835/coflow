@@ -6,12 +6,21 @@ import Testing
 private final class FakeServer: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var replies: [String: (status: Int, headers: [String: String], body: String)] = [:]
     nonisolated(unsafe) static var seen: [String: URLRequest] = [:]
+    nonisolated(unsafe) static var bodies: [String: Data] = [:]
     static let lock = NSLock()
     override class func canInit(with _: URLRequest) -> Bool { true }
     override class func canonicalRequest(for r: URLRequest) -> URLRequest { r }
     override func startLoading() {
-        let host = request.url!.host!
-        Self.lock.lock(); Self.seen[host] = request; let reply = Self.replies[host]!; Self.lock.unlock()
+        let host = request.url!.host!, both = host + request.url!.path
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable { let n = stream.read(&buffer, maxLength: buffer.count); if n <= 0 { break }; body.append(buffer, count: n) }
+        }
+        // A reply for host plus path wins over one for the whole host.
+        Self.lock.lock(); Self.seen[host] = request; Self.seen[both] = request; Self.bodies[both] = body
+        let reply = Self.replies[both] ?? Self.replies[host]!; Self.lock.unlock()
         let answer = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
         if let to = reply.headers["Location"] { client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: URL(string: to)!), redirectResponse: answer) }
         client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
@@ -27,6 +36,17 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
         return ServerSession(URL(string: "https://\(host)/v1")!, model: "m", key: key, local: false, configuration: c)
     }
     static func request(_ host: String) -> URLRequest? { lock.lock(); defer { lock.unlock() }; return seen[host] }
+    static func body(_ hostAndPath: String) -> [String: Any]? {
+        lock.lock(); defer { lock.unlock() }
+        return bodies[hostAndPath].flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+    /// A server on this Mac, such as Ollama or LM Studio.
+    static func local(_ host: String, _ replies: [String: (Int, String)]) -> ServerSession {
+        lock.lock(); for (path, r) in replies { self.replies[host + path] = (r.0, [:], r.1) }; lock.unlock()
+        let c = URLSessionConfiguration.ephemeral
+        c.protocolClasses = [FakeServer.self]
+        return ServerSession(URL(string: "http://\(host)/v1")!, model: "qwen3:4b", key: nil, local: true, configuration: c)
+    }
 }
 
 private func chunk(_ text: String, _ finish: String? = nil) -> String {
@@ -69,6 +89,92 @@ private func collect(_ brain: Brain, _ turn: String = "hi") async -> (lines: [St
     #expect(r.add("<think>I could click 4\nclick 5\n</think>\nclick 8\n") == ["click 8"])
     #expect(r.add("<think>x</think>look") == []); #expect(r.end() == ["look"])
     #expect(r.add("I think</think>\nlook\n") == ["look"])
+}
+
+private func ndjson(_ rows: [[String: Any]]) -> String {
+    rows.map { String(decoding: try! JSONSerialization.data(withJSONObject: $0), as: UTF8.self) + "\n" }.joined()
+}
+
+@Test func ollamaGetsItsOwnChatWithThinkingOffAndRoomForTheRules() async {
+    // What Qwen3 sends with thinking on: hidden thinking first, sometimes a <think> block in the text too.
+    let stream = ndjson([
+        ["message": ["role": "assistant", "content": "", "thinking": "The owner wants a new tab. Maybe I should open Safari"], "done": false],
+        ["message": ["role": "assistant", "content": "<think>open Safari\n</think>\nkey cmd"], "done": false],
+        ["message": ["role": "assistant", "content": "+t\nlo"], "done": false],
+        ["message": ["role": "assistant", "content": "ok"], "done": false],
+        ["message": ["role": "assistant", "content": ""], "done": true, "done_reason": "stop"],
+    ])
+    let s = FakeServer.local("ollama.test", ["/api/version": (200, #"{"version":"0.40.25"}"#),
+                                               "/api/show": (200, #"{"thinking":{"values":[true,false],"default":true}}"#), "/api/chat": (200, stream)])
+    let r = await collect(s)
+    #expect(r.lines == ["key cmd+t", "look"]); #expect(r.error == nil)
+    #expect(FakeServer.request("ollama.test/api/chat") != nil)
+    #expect(FakeServer.request("ollama.test/v1/chat/completions") == nil)
+    let body = FakeServer.body("ollama.test/api/chat")
+    #expect(body?["think"] as? Bool == false)
+    #expect(body?["shift"] as? Bool == false); #expect(body?["truncate"] as? Bool == false)
+    #expect(body?["keep_alive"] as? String == "30m")
+    let options = body?["options"] as? [String: Any]
+    #expect(options?["num_ctx"] as? Int == ServerSession.context); #expect(options?["num_predict"] as? Int == ServerSession.answer)
+    let messages = body?["messages"] as? [[String: Any]]
+    #expect(messages?.first?["role"] as? String == "system"); #expect((messages?.first?["content"] as? String)?.contains("Output only step lines") == true)
+}
+
+@Test func theRulesAndAppsFitTheLocalContext() {
+    // About 4 characters a token in English. A busy turn is the rest; the answer gets its own room.
+    let apps = (1...150).map { "Some App Name \($0)" }
+    let prompt = Prompt.instructions(apps: apps)
+    #expect(prompt.count / 4 + ServerSession.answer < ServerSession.context / 2, "\(prompt.count) characters")
+}
+
+@Test func aLocalModelThatOnlyThinksSaysSo() async {
+    let stream = ndjson([["message": ["role": "assistant", "content": "", "thinking": "Hmm, let me think"], "done": false],
+                         ["message": ["role": "assistant", "content": ""], "done": true, "done_reason": "length"]])
+    let s = FakeServer.local("thinker.test", ["/api/version": (200, #"{"version":"0.40.25"}"#),
+                                                 "/api/show": (200, #"{"thinking":{"values":[true],"default":true}}"#), "/api/chat": (200, stream)])
+    let r = await collect(s)
+    #expect(r.lines.isEmpty); #expect(r.error?.contains("thinking") == true)
+    // Told not to think, qwen3:4b writes its thoughts into the answer, where a line could run as a step.
+    #expect(FakeServer.body("thinker.test/api/chat")?["think"] as? Bool == true)
+}
+
+@Test func ollamaSaysHowAModelThinks() {
+    func kind(_ json: String) -> ServerSession.Ollama { .from(try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]) }
+    #expect(kind(#"{"thinking":{"values":[true]}}"#) == .always(nil))
+    #expect(kind(#"{"thinking":{"values":["high","low","medium"]}}"#) == .always("low"))
+    #expect(kind(#"{"thinking":{"values":[false,true]}}"#) == .quiet)
+    #expect(kind(#"{"thinking":{"values":[false]}}"#) == .quiet)
+    #expect(kind("{}") == .quiet)
+}
+
+@Test func warmingUpTakesOneToken() async throws {
+    let s = FakeServer.local("warm.test", ["/api/version": (200, #"{"version":"0.40.25"}"#), "/api/show": (200, "{}"),
+                                           "/api/chat": (200, ndjson([["message": ["content": "d"], "done": true, "done_reason": "length"]]))])
+    s.warm()
+    for _ in 0..<100 where FakeServer.body("warm.test/api/chat") == nil { try await Task.sleep(for: .milliseconds(20)) }
+    let options = FakeServer.body("warm.test/api/chat")?["options"] as? [String: Any]
+    #expect(options?["num_predict"] as? Int == 1); #expect(options?["num_ctx"] as? Int == ServerSession.context)
+}
+
+@Test func otherLocalServersKeepTheOpenAIFormatAndDropReasoning() async {
+    func reasoning(_ text: String) -> String {
+        let row: [String: Any] = ["choices": [["delta": ["reasoning_content": text], "finish_reason": NSNull()] as [String: Any]]]
+        return "data: " + String(decoding: try! JSONSerialization.data(withJSONObject: row), as: UTF8.self) + "\n\n"
+    }
+    let s = FakeServer.local("lmstudio.test", ["/api/version": (404, "not found"),
+                                                "/v1/chat/completions": (200, reasoning("click 3 maybe") + chunk("click 8\n") + chunk("done", "stop") + "data: [DONE]\n\n")])
+    let r = await collect(s)
+    #expect(r.lines == ["click 8", "done"]); #expect(r.error == nil)
+    let body = FakeServer.body("lmstudio.test/v1/chat/completions")
+    #expect(body?["max_tokens"] as? Int == ServerSession.localAnswer); #expect(body?["think"] == nil)
+}
+
+@Test func paidServersGetNoLocalSettings() async {
+    let s = FakeServer.session("paid.test", 200, [:], chunk("done", "stop") + "data: [DONE]\n\n", key: "k4")
+    _ = await collect(s)
+    let body = FakeServer.body("paid.test/v1/chat/completions")
+    #expect(body != nil); #expect(body?["max_tokens"] == nil); #expect(body?["think"] == nil)
+    #expect(FakeServer.request("paid.test/api/version") == nil)
 }
 
 @Test func serverAddressesAreChecked() throws {
@@ -286,4 +392,118 @@ private func fakeTool(_ printed: String) throws -> String {
     let c = await Connections.detect()
     print("LIVE connections:", c.claude, c.chatgpt, c.local.map(\.address) ?? "no local server", "best:", c.best?.kind.rawValue ?? "none")
     #expect(c.best != nil)
+}
+
+// MARK: - Model list, setup prompt and key help
+
+private func fakeConfig(_ host: String, _ status: Int, _ body: String) -> URLSessionConfiguration {
+    FakeServer.lock.lock(); FakeServer.replies[host] = (status, [:], body); FakeServer.lock.unlock()
+    let c = URLSessionConfiguration.ephemeral
+    c.protocolClasses = [FakeServer.self]
+    return c
+}
+
+@Test func codexListPutsHiddenModelsUnderOther() {
+    let rows: [[String: Any]] = [
+        ["model": "gpt-reserve", "hidden": true], ["model": "gpt-6-luna", "hidden": false, "isDefault": true],
+        ["model": "gpt-5.6-terra", "hidden": true], ["model": "gpt-5.6-luna", "hidden": false], ["model": "codex-auto-review", "hidden": true],
+        ["id": "gpt-6-luna", "hidden": true],
+    ]
+    let list = ModelList.codex(rows)
+    #expect(list.main == ["gpt-6-luna", "gpt-5.6-luna"])
+    #expect(list.other == ["gpt-reserve", "gpt-5.6-terra"])
+    #expect(list.note(for: "gpt-5.6-terra")?.contains("slower") == true)
+    #expect(list.note(for: "gpt-6-luna") == nil)
+    #expect(list.note(for: "") == nil)
+}
+
+@Test func setupPromptNamesTheRealFieldsAndKeepsTheKeyOutOfChat() {
+    let t = SetupPrompt.text
+    for name in ["\"AI Model\"", "\"Provider\"", "\"API key\"", "\"Local model\"", "\"Address\"", "\"Model\"", "\"Hard requests\"",
+                 "\"Presets\"", "\"Models\"", "\"Use This AI\"", "\"Show OsmoDive\"", "\"Get a Key\"", "\"Paste\"", "\"Test\""] {
+        #expect(t.contains(name), "\(name)")
+    }
+    #expect(t.contains("never ask me to paste my API key into this chat"))
+    #expect(!t.contains("\u{2014}"))
+    for preset in ModelChoice.presets { #expect(t.contains(preset.address), "\(preset.name)") }
+}
+
+@Test func pastedTextMustLookLikeAKeyForThatServer() {
+    let openai = URL(string: "https://api.openai.com/v1"), router = URL(string: "https://openrouter.ai/api/v1")
+    let gemini = URL(string: "https://generativelanguage.googleapis.com/v1beta/openai"), other = URL(string: "https://llm.example.com/v1")
+    #expect(KeyHelp.key(in: "  sk-proj-abcdefghijklmnopqrstuvwxyz\n", for: openai) == "sk-proj-abcdefghijklmnopqrstuvwxyz")
+    #expect(KeyHelp.key(in: "sk-or-v1-abcdefghijklmnopqrstuvwxyz", for: openai) == nil)
+    #expect(KeyHelp.key(in: "sk-or-v1-abcdefghijklmnopqrstuvwxyz", for: router) != nil)
+    #expect(KeyHelp.key(in: "sk-proj-abcdefghijklmnopqrstuvwxyz", for: router) == nil)
+    #expect(KeyHelp.key(in: "AIzaSyAbcdefghijklmnopqrstuvwxyz012345", for: gemini) != nil)
+    #expect(KeyHelp.key(in: "hello there this is a sentence", for: other) == nil)
+    #expect(KeyHelp.key(in: "short", for: other) == nil)
+    #expect(KeyHelp.key(in: "any-server-token-1234567890", for: other) != nil)
+    #expect(KeyHelp.provider(for: router)?.page.host == "openrouter.ai")
+    #expect(KeyHelp.provider(for: URL(string: "https://api.anthropic.com/v1"))?.page.absoluteString == "https://platform.claude.com/settings/keys")
+    #expect(KeyHelp.provider(for: other) == nil)
+}
+
+@Test func scrubTakesOutTheKeyAndItsPieces() {
+    let key = "sk-or-v1-SECRETSECRET1234"
+    let s = KeyHelp.scrub("bad key \(key) and ...SECRET1234 end", key: key)
+    #expect(!s.contains(key)); #expect(!s.contains("SECRET1234")); #expect(s.contains("[key]"))
+}
+
+@Test func keyCheckIsFreeAndPlain() async {
+    let list = #"{"data":[{"id":"gpt-6-luna"},{"id":"other"}]}"#
+    var r = await ServerSession.check(URL(string: "https://ok.test/v1")!, key: "k-123456789", model: "gpt-6-luna", configuration: fakeConfig("ok.test", 200, list))
+    #expect(r.ok); #expect(r.line.contains("model is there"))
+    #expect(FakeServer.request("ok.test")?.url?.path == "/v1/models")
+    #expect(FakeServer.request("ok.test")?.httpMethod ?? "GET" == "GET")
+    #expect(FakeServer.request("ok.test")?.value(forHTTPHeaderField: "Authorization") == "Bearer k-123456789")
+    r = await ServerSession.check(URL(string: "https://nomodel.test/v1")!, key: "k-123456789", model: "missing", configuration: fakeConfig("nomodel.test", 200, list))
+    #expect(!r.ok); #expect(r.line.contains("no model missing"))
+    r = await ServerSession.check(URL(string: "https://denied.test/v1")!, key: "k-SECRET-99", model: "", configuration: fakeConfig("denied.test", 401, "bad key k-SECRET-99"))
+    #expect(!r.ok); #expect(r.line == "The server did not accept this key.")
+    r = await ServerSession.check(URL(string: "https://empty.test/v1")!, key: "  ", model: "", configuration: fakeConfig("empty.test", 200, list))
+    #expect(!r.ok); #expect(FakeServer.request("empty.test") == nil)
+}
+
+/// Lists the real plan's models through Codex, which uses none of the plan: DIVE_LIVE_CODEX_LIST=1 swift test --filter liveCodexModelList
+@Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE_CODEX_LIST"] != nil)) func liveCodexModelList() async throws {
+    let list = try await CodexSession.allModels()
+    print("LIVE Codex models: main \(list.main) other \(list.other)")
+    #expect(!list.main.isEmpty)
+}
+
+@Test func claudeKeyCheckUsesAnthropicHeaders() async {
+    let r = await ServerSession.check(URL(string: "https://api.anthropic.com/v1")!, key: "sk-ant-test-123456789", model: "claude-haiku-5-5",
+                                      configuration: fakeConfig("api.anthropic.com", 200, #"{"data":[{"id":"claude-haiku-5-5"}]}"#))
+    #expect(r.ok)
+    let sent = FakeServer.request("api.anthropic.com")
+    #expect(sent?.url?.path == "/v1/models")
+    #expect(sent?.value(forHTTPHeaderField: "x-api-key") == "sk-ant-test-123456789")
+    #expect(sent?.value(forHTTPHeaderField: "anthropic-version") == "2023-06-01")
+    #expect(sent?.value(forHTTPHeaderField: "Authorization") == nil)
+}
+
+/// DIVE_LIVE_OLLAMA=qwen3:8b swift test --filter liveOllama. Needs a running Ollama that has the model. Nothing leaves this Mac.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["DIVE_LIVE_OLLAMA"] != nil)) func liveOllama() async {
+    let model = ProcessInfo.processInfo.environment["DIVE_LIVE_OLLAMA"]!
+    let s = ServerSession(URL(string: "http://localhost:11434/v1")!, model: model, key: nil, local: true, apps: ["Mail", "Notes", "Safari"])
+    let targets = ["Get Mail", "New Message", "Reply"].map { Target(role: "button", label: $0) } + [Target(role: "row", label: "Anna Lee, Dinner Friday")]
+    for request in ["open the email from Anna", "what is the capital of France"] {
+        let start = ContinuousClock.now
+        let r = await collect(s, Prompt.turn(app: "Mail", targets: targets, request: request, history: []))
+        print("LIVE Ollama \(model): \(request) -> \(r.lines) in \(ContinuousClock.now - start) \(r.error ?? "")")
+        #expect(r.error == nil); #expect(!r.lines.isEmpty)
+    }
+}
+
+@Test func codexModelRejectionIsPlainAndFinal() {
+    // The shape Codex 0.179 app-server sends for a model the ChatGPT plan does not offer.
+    let error: [String: Any] = ["message": "The 'gpt-4.1-nano' model is not supported when using Codex with a ChatGPT account.", "codexErrorInfo": "modelNotFound"]
+    let no = CodexSession.rejected(error, model: "gpt-4.1-nano")
+    #expect(no == ModelRejected(model: "gpt-4.1-nano"))
+    #expect(no?.localizedDescription == "Your ChatGPT plan does not offer the model gpt-4.1-nano. Pick another one in AI Model.")
+    #expect(CodexSession.rejected(["message": "The model is not supported when using Codex with a ChatGPT account."], model: "x-1")?.model == "x-1")
+    #expect(CodexSession.rejected(["message": "rate limit reached"], model: "gpt-5") == nil)
+    #expect(CodexSession.rejected(nil, model: "gpt-5") == nil)
+    #expect(!(ModelRejected(model: nil) as Error is BrainError))
 }

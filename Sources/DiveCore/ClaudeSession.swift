@@ -18,11 +18,23 @@ public struct BrainError: LocalizedError {
     public init(_ s: String) { errorDescription = s }
 }
 
+/// The plan or server refused the chosen model. Trying again cannot help, so it is not a BrainError.
+public struct ModelRejected: LocalizedError, Equatable {
+    public let model: String?
+    public init(model: String?) { self.model = model }
+    public var errorDescription: String? {
+        "Your ChatGPT plan does not offer \(model.map { "the model \($0)" } ?? "this model"). Pick another one in AI Model."
+    }
+}
+
 /// A warm `claude` process on the owner's own Claude Code login. It gets no
 /// tools, no MCP servers and no settings: it can only return text.
 public final class ClaudeSession: Brain, @unchecked Sendable {
     public typealias Reply = AsyncThrowingStream<String, Error>.Continuation
-    private let model: String
+    /// The quick lanes. Haiku 5.5 can write its first step sooner, but on the on-screen bench (2026-12-21) it took two rounds for each
+    /// sum that Sonnet 5.5 did in one, and got one wrong. Offline it planned 19 of 30 sums right, Sonnet 30 of 30.
+    public static let quickModel = "claude-sonnet-5-5", strongModel = "claude-opus-5-5"
+    let model: String
     private let quick: Bool
     private let folder: URL
     private let system: String

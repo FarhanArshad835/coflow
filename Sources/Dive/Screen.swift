@@ -2,7 +2,12 @@ import AppKit
 import ApplicationServices
 import DiveCore
 
-struct Item: @unchecked Sendable { let target: Target; let element: AXUIElement }
+struct Item: @unchecked Sendable {
+    let target: Target
+    let element: AXUIElement
+    /// The place in the same list of the row it sits in.
+    var row: Int?
+}
 
 struct Shot: @unchecked Sendable {
     let pid: pid_t
@@ -14,6 +19,7 @@ struct Shot: @unchecked Sendable {
     /// The window it was read from.
     var win: Win?
     var targets: [Target] { items.map(\.target) }
+    var rows: [Int?] { items.map(\.row) }
     /// False when only the menu bar and the window's own buttons answered.
     var hasPage: Bool { items.contains { $0.target.role != "menu" && $0.target.role != "window button" } }
 }
@@ -75,6 +81,15 @@ actor Screen {
 
     /// The window the owner would type into.
     func focused(_ pid: pid_t) -> Win? { element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute).map(Win.init) }
+
+    /// The ordinary windows of an app, without the helper windows macOS lists beside them.
+    func windows(_ pid: pid_t) -> [Win] {
+        (copy(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement] ?? [])
+            .filter { copy($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole }.map(Win.init)
+    }
+
+    /// Test mode only: presses the close button of a window the test opened.
+    func close(_ w: Win) { if let b = element(w.element, kAXCloseButtonAttribute) { AXUIElementPerformAction(b, kAXPressAction as CFString) } }
 
     func exists(_ front: Front) -> Bool { front.window.map { copy($0.element, kAXRoleAttribute) != nil } ?? false }
 
@@ -162,30 +177,32 @@ actor Screen {
         let app = AXUIElementCreateApplication(front.pid)
         guard let window = window(front) else { return nil }
         let frame = rect(read(window, [kAXPositionAttribute, kAXSizeAttribute]), 0) ?? .infinite
-        var queue: [(AXUIElement, Bool)] = [(window, true)]
+        var queue: [(AXUIElement, Bool, Int?)] = [(window, true, nil)]
         if let bar = element(app, kAXMenuBarAttribute) {
             for item in children(bar).dropFirst() {
-                queue.append((item, false))
+                queue.append((item, false, nil))
                 // An open menu hangs below its selected title.
-                if (copy(item, kAXSelectedAttribute) as? Bool) == true { queue += children(item).map { ($0, false) } }
+                if (copy(item, kAXSelectedAttribute) as? Bool) == true { queue += children(item).map { ($0, false, nil) } }
             }
         }
         var items: [Item] = [], index = 0
         while index < queue.count, index < 3000, items.count < 260, .now < deadline {
-            let (node, inWindow) = queue[index]
+            let (node, inWindow, outer) = queue[index]
+            var row = outer
             index += 1
             let v = read(node, Self.keys)
             guard let role = v[0] as? String else { continue }
             let box = rect(v, 5)
             if inWindow, index > 1, let box, box.width > 0, box.height > 0, !box.intersects(frame), role != kAXMenuRole, role != kAXSheetRole { continue }
             if let kind = Self.kinds[role] ?? ((v[1] as? String)?.hasPrefix("AXNotificationCenter") == true ? "notification" : nil), let box, box.width > 2, box.height > 2, (v[4] as? Bool) != false {
-                items.append(Item(target: target(node, role: role, kind: kind, values: v, box: box), element: node))
+                items.append(Item(target: target(node, role: role, kind: kind, values: v, box: box), element: node, row: row))
+                if kind == "row" { row = items.count - 1 }
             }
             if role == kAXMenuBarItemRole || role == kAXStaticTextRole || role == kAXTextFieldRole || role == kAXTextAreaRole { continue }
             if role == kAXTableRole || role == kAXOutlineRole, let rows = copy(node, kAXVisibleRowsAttribute) as? [AXUIElement], !rows.isEmpty {
-                queue += rows.prefix(200).map { ($0, inWindow) }
+                queue += rows.prefix(200).map { ($0, inWindow, row) }
             } else if let kids = v[7] as? [AXUIElement] {
-                queue += kids.prefix(400).map { ($0, inWindow && role != kAXMenuRole) }
+                queue += kids.prefix(400).map { ($0, inWindow && role != kAXMenuRole, row) }
             }
         }
         let took = began.duration(to: .now)
@@ -332,6 +349,35 @@ actor Screen {
         for flag in ["AXManualAccessibility", "AXEnhancedUserInterface"] { out[flag] = (copy(app, flag) as? Bool).map { $0 ? "on" : "off" } ?? "none" }
         let windows = copy(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
         out["windows"] = windows.map { w in "\(copy(w, kAXSubroleAttribute) as? String ?? "?") kids \(children(w).count) \(children(w).map { copy($0, kAXRoleAttribute) as? String ?? "?" })" }
+        return out
+    }
+
+    /// Inspect mode: where controls whose names hold these words sit, in the usual scan and in a walk with no limits.
+    /// Writes only those names, cut to 40 characters, never the rest of the window. Reads only: it clicks and sets nothing.
+    func find(_ words: String, _ front: Front) -> [String: Any] {
+        let want = words.lowercased()
+        var out: [String: Any] = ["words": String(words.prefix(40))]
+        if let shot = scan(front) {
+            out["scan"] = ["items": shot.items.count, "complete": shot.complete, "ms": Int(shot.ms),
+                           "hits": shot.targets.enumerated().filter { $0.element.label.lowercased().contains(want) }.map { "\($0.offset + 1) \($0.element.role) \($0.element.label.prefix(40))" }] as [String: Any]
+        }
+        guard let window = window(front) else { out["deep"] = "no window"; return out }
+        let frame = rect(read(window, [kAXPositionAttribute, kAXSizeAttribute]), 0) ?? .infinite
+        let deadline = ContinuousClock.now + .seconds(5)
+        var queue: [(AXUIElement, Int)] = [(window, 0)], i = 0, hits: [String] = []
+        while i < queue.count, i < 50000, .now < deadline {
+            let (node, depth) = queue[i]
+            i += 1
+            let v = read(node, Self.keys)
+            let role = v[0] as? String ?? "?"
+            let own = role == kAXStaticTextRole ? copy(node, kAXValueAttribute) as? String : nil
+            if let name = [own, v[2] as? String, v[3] as? String, v[9] as? String].compactMap({ $0 }).first(where: { $0.lowercased().contains(want) }) {
+                let seen = rect(v, 5).map { $0.intersects(frame) } ?? false
+                hits.append("walk \(i) depth \(depth) \(role) \(v[1] as? String ?? "") kind \(Self.kinds[role] ?? "not listed") on screen \(seen): \(name.prefix(40))")
+            }
+            queue += (v[7] as? [AXUIElement] ?? []).map { ($0, depth + 1) }
+        }
+        out["deep"] = ["nodes": i, "complete": i == queue.count, "hits": Array(hits.prefix(40))] as [String: Any]
         return out
     }
 

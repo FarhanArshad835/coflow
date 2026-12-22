@@ -119,7 +119,7 @@ private struct Indicator: View {
         case .stopped:
             Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(tint)
         case .message:
-            Image(systemName: "cursorarrow.rays").font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
+            MarkGlyph(tint: tint).frame(width: 16, height: 16)
         }
     }
 }

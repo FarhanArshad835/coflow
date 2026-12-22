@@ -13,9 +13,11 @@ public struct HUDState: Equatable, Sendable {
     public var handsFree: Bool
     public var running: Bool
     public var rows: [Line]
+    /// The short name of the talk shortcut, for the hint.
+    public var talkKey: String
 
-    public init(status: String, question: String? = nil, listening: Bool = false, handsFree: Bool = false, running: Bool = false, rows: [Line] = []) {
-        self.status = status; self.question = question; self.listening = listening; self.handsFree = handsFree; self.running = running; self.rows = rows
+    public init(status: String, question: String? = nil, listening: Bool = false, handsFree: Bool = false, running: Bool = false, rows: [Line] = [], talkKey: String = TalkShortcut.standard.short) {
+        self.status = status; self.question = question; self.listening = listening; self.handsFree = handsFree; self.running = running; self.rows = rows; self.talkKey = talkKey
     }
 
     /// A question always wins, since it waits for the owner. Then the open key, then work in progress.
@@ -38,7 +40,7 @@ public struct HUDState: Equatable, Sendable {
     /// The small line under the main one. Nil when the main line says it all.
     public var hint: String? {
         switch phase {
-        case .listening: status == "Listening" ? "Release right ⌥ to send" : nil
+        case .listening: status == "Listening" ? "Release \(talkKey) to send" : nil
         case .handsFree: status.hasPrefix("Hands-free paused") || status.hasPrefix("Hands-free off") ? nil : "Say “stop listening” to end"
         default: nil
         }
