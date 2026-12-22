@@ -225,6 +225,7 @@ public final class CodexSession: Brain, @unchecked Sendable {
             case "error":
                 // Codex may try again by itself. Once a step was given, a second try could repeat it.
                 if p["willRetry"] as? Bool == true, !t.said { t.lines = Reply(); continue }
+                if let no = Self.rejected(p["error"] as? [String: Any], model: model) { drop(t, no); continue }
                 drop(t, BrainError("ChatGPT: \(((p["error"] as? [String: Any])?["message"] as? String ?? "request failed").prefix(160))"))
             case "turn/completed":
                 turns[thread] = nil
@@ -232,10 +233,23 @@ public final class CodexSession: Brain, @unchecked Sendable {
                 if turn?["status"] as? String == "completed" {
                     t.lines.end().forEach { t.reply.yield($0) }
                     t.reply.finish()
+                } else if let no = Self.rejected(turn?["error"] as? [String: Any], model: model) {
+                    t.reply.finish(throwing: no)
                 } else { t.reply.finish(throwing: BrainError("ChatGPT: \(((turn?["error"] as? [String: Any])?["message"] as? String ?? "request stopped").prefix(160))")) }
             default: break
             }
         }
+    }
+
+    /// The plan does not offer the chosen model, as in "The 'gpt-x' model is not supported when using Codex with a ChatGPT account".
+    /// Asking again gives the same answer, so the request ends at once with a plain line.
+    static func rejected(_ error: [String: Any]?, model: String) -> ModelRejected? {
+        guard let error else { return nil }
+        let text = error["message"] as? String ?? ""
+        guard error["codexErrorInfo"] as? String == "modelNotFound" || text.contains("not supported when using Codex with a ChatGPT account") else { return nil }
+        // The name in the message, else the one OsmoDive asked for.
+        let named = text.range(of: #"'[^']{1,60}'"#, options: .regularExpression).map { String(text[$0].dropFirst().dropLast()) }
+        return ModelRejected(model: named ?? (model.isEmpty ? nil : model))
     }
 
     /// No API keys and nothing else Codex does not need.

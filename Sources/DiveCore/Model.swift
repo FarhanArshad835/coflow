@@ -33,6 +33,27 @@ public enum Step: Equatable, Sendable {
     case say(String)
     case done
 
+    /// A model sometimes writes the whole plan on one line, as in the step list of the prompt: click 11 "All Clear" | click 22 "1" | done.
+    /// That line becomes its steps, but only when every piece is a step. Any other line stays as it is.
+    public static func pieces(_ raw: String) -> [String] {
+        guard parse(raw) == nil, raw.contains(" | ") else { return [raw] }
+        let bits = raw.components(separatedBy: " | ").map { $0.trimmingCharacters(in: .whitespaces) }
+        return bits.count > 1 && bits.allSatisfy({ parse($0) != nil }) ? bits : [raw]
+    }
+
+    /// The same stream with one-line plans split into their steps.
+    public static func pieces(_ lines: AsyncThrowingStream<String, Error>) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { go in
+            let task = Task {
+                do {
+                    for try await line in lines { for piece in pieces(line) { go.yield(piece) } }
+                    go.finish()
+                } catch { go.finish(throwing: error) }
+            }
+            go.onTermination = { _ in task.cancel() }
+        }
+    }
+
     /// One line of model output. Anything unrecognised is nil and never runs.
     public static func parse(_ raw: String) -> Step? {
         let line = raw.trimmingCharacters(in: .whitespaces)
@@ -89,19 +110,24 @@ public enum Step: Equatable, Sendable {
     }
 
     /// The model names each control it clicks. A wrong number then shows up as a wrong name.
-    public static func names(_ raw: String, _ target: Target) -> Bool {
+    /// `among` is the whole list. A name that is exactly another control's name means that control, even with a role word in front.
+    public static func names(_ raw: String, _ target: Target, among targets: [Target] = []) -> Bool {
         if target.label.isEmpty { return true }
         let bits = raw.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 2).map(String.init)
         guard bits.count == 3, let said = unquote(bits[2])?.trimmingCharacters(in: .whitespaces), !said.isEmpty else { return false }
-        return fits(said, target)
+        return fits(said, target, among: targets)
     }
 
     /// A said name fits a control when it is the start of its label. The list shows the role first, so "row Anna Lee" fits too.
-    static func fits(_ said: String, _ target: Target) -> Bool {
+    /// `among` is the whole list: a name that is exactly another control's name means that control.
+    static func fits(_ said: String, _ target: Target, among targets: [Target] = []) -> Bool {
         let a = Router.key(said), b = Router.key(target.label), role = Router.key(target.role)
         if a.isEmpty || b.isEmpty { return said == target.label }
         func starts(_ a: String) -> Bool { a == b || b.hasPrefix(a + " ") || (a.count >= 12 && b.hasPrefix(a)) }
-        return starts(a) || (!role.isEmpty && a.hasPrefix(role + " ") && starts(String(a.dropFirst(role.count + 1))))
+        if starts(a) { return true }
+        // An exact name of another control means that control, even with a role word in front.
+        if targets.contains(where: { $0 != target && Router.key($0.label) == a }) { return false }
+        return !role.isEmpty && a.hasPrefix(role + " ") && starts(String(a.dropFirst(role.count + 1)))
     }
 
     /// The name in click 0 "Send" or type 0 "To" "text": a control the plan expects on the next screen.
@@ -254,8 +280,11 @@ public enum Prompt {
     Rules:
     - Start with the first step. Never explain or think in the output.
     - Use only numbers from the list, or 0 as below. After click N, copy the first words of that control's label in quotes. Give every step you can already see, in order, then end with done or look.
+    - End every reply with done, look, read, see, windows or hard. A reply that ends on any other step costs the owner a whole extra turn.
+    - When your steps do the whole request, such as a click on the place or sidebar row the owner named or the last key of a sum, end with done: the screen will show it. Write all steps on separate lines.
     - On a keypad or on-screen keyboard, click one key per character, left to right, repeating keys as needed.
-    - Use look when the next control is not listed yet because an earlier step will change the screen. When you are sure of its name (Reply in Mail opens Message Body, Calculator has its keys), go on with 0 as its number instead: type 0 "Message Body" "text", click 0 "Send". It is found by that name after the change. If it is not there, you get a new turn. Plan the whole request this way, ending with click 0 "Send" when the owner asked to send, reply or forward. "Write an email to X saying Y" ends at the filled draft.
+    - Use look when the next control is not listed yet because an earlier step will change the screen. When you are sure of its name (Reply in Mail opens Message Body, Calculator has its keys), go on with 0 as its number instead: type 0 "Message Body" "text", click 0 "Send". It is found by that name after the change. If it is not there, you get a new turn. Plan the whole request this way, ending with click 0 "Send" then done when the owner asked to send, reply or forward. "Write an email to X saying Y" ends at the filled draft.
+    - Never type into a window, sheet, pane or chat that an earlier step in the same reply opened or switched to (open, web, Reply, Compose, New Message, Add event, another chat or channel) by a number from this list. Its field is not in this list yet: use type 0 with the field's name when you are sure of it, else write look right after the step that opens it.
     - type puts the cursor in that field and adds text. It does not press return. Add key return only if the request needs it.
     - To open a website or search the web use web, never the address bar: web youtube "jazz", web example.com "", web google "weather". Use a full address only when the owner said it, else web google. web spotify "artist or song" searches inside the Spotify app. Then look if the request goes on.
     - Finish the whole request. Opening an app or a search page is only the first step when the owner also asked to play, write, click or find something: use look, then go on.

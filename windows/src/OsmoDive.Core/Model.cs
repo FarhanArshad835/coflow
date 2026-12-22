@@ -55,6 +55,22 @@ public abstract record Step
     public sealed record Say(string Text) : Step;
     public sealed record Done : Step;
 
+    /// <summary>A model sometimes writes the whole plan on one line, as in the step list of the prompt: click 11 "All Clear" | click 22 "1" | done.
+    /// That line becomes its steps, but only when every piece is a step. Any other line stays as it is.</summary>
+    public static IReadOnlyList<string> Pieces(string raw)
+    {
+        if (Parse(raw) is not null || !raw.Contains(" | ", StringComparison.Ordinal)) return [raw];
+        var bits = raw.Split(" | ").Select(b => b.Trim()).ToArray();
+        return bits.Length > 1 && bits.All(b => Parse(b) is not null) ? bits : [raw];
+    }
+
+    /// <summary>The same stream with one-line plans split into their steps.</summary>
+    public static async IAsyncEnumerable<string> Pieces(IAsyncEnumerable<string> lines)
+    {
+        await foreach (var line in lines)
+            foreach (var piece in Pieces(line)) yield return piece;
+    }
+
     /// <summary>One line of model output. Anything unrecognised is null and never runs.</summary>
     public static Step? Parse(string raw)
     {
@@ -128,7 +144,8 @@ public abstract record Step
     }
 
     /// <summary>The model names each control it clicks. A wrong number then shows up as a wrong name.</summary>
-    public static bool Names(string raw, Target target)
+    /// <summary>targets is the whole list. A name that is exactly another control's name means that control, even with a role word in front.</summary>
+    public static bool Names(string raw, Target target, IReadOnlyList<Target>? targets = null)
     {
         if (target.Label.Length == 0) return true;
         var bits = Core.Text.Split(Core.Text.TrimSpaces(raw), ' ', 2);
@@ -137,7 +154,12 @@ public abstract record Step
         if (string.IsNullOrEmpty(said)) return false;
         var a = Router.Key(said); var b = Router.Key(target.Label);
         if (a.Length == 0 || b.Length == 0) return said == target.Label;
-        return a == b || b.StartsWith(a + " ", StringComparison.Ordinal) || (Core.Text.Count(a) >= 12 && b.StartsWith(a, StringComparison.Ordinal));
+        bool Fits(string x) => x == b || b.StartsWith(x + " ", StringComparison.Ordinal) || (Core.Text.Count(x) >= 12 && b.StartsWith(x, StringComparison.Ordinal));
+        if (Fits(a)) return true;
+        if (targets is not null && targets.Any(t => t != target && Router.Key(t.Label) == a)) return false;
+        // Models sometimes copy the role from the list too, as in "row Anna Lee". That still names the control.
+        var role = Router.Key(target.Role) + " ";
+        return role.Length > 1 && a.StartsWith(role, StringComparison.Ordinal) && Fits(a[role.Length..]);
     }
 
     internal static string? Unquote(string s)
