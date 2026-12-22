@@ -69,6 +69,7 @@ OpenAI itself is not offered as a speech voice: its speech endpoint is due to sh
 
 - Sound plays as it streams, so the first words come early. A new reply stops the one being spoken; any key or "stop" silences it at once and cancels the request.
 - Any failure, or no sound within 4 seconds, says the line with the Mac voice and shows the reason in the settings.
+- Talk while it works (off by default): fixed lines at 1.5, 12 and 30 seconds after the end of talk, only while one request runs. The first is skipped when the request has already acted. In hands-free, words without OsmoDive's name get no line until the AI has taken them as a request. The rules are `ProgressLine` in DiveCore.
 - Replies are cut at about 600 characters. The text and keys are never logged, and keys are taken out of error lines.
 - Private mode: a cloud voice gives way to the Mac voice. A server at localhost still speaks.
 

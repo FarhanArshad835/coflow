@@ -39,10 +39,15 @@ public struct SpokenReplies: Codable, Equatable, Sendable {
     public var when: When = .handsFree
     public var voice: SpokenVoice = .system(nil)
     public var speed: Speed = .normal
+    /// Short lines such as "On it." while a slow request runs. Off until the owner switches it on.
+    public var progress = false
 
-    public init(when: When = .handsFree, voice: SpokenVoice = .system(nil), speed: Speed = .normal) {
-        self.when = when; self.voice = voice; self.speed = speed
+    public init(when: When = .handsFree, voice: SpokenVoice = .system(nil), speed: Speed = .normal, progress: Bool = false) {
+        self.when = when; self.voice = voice; self.speed = speed; self.progress = progress
     }
+
+    /// Off means off: no progress lines either.
+    public func speaksProgress(handsFree: Bool) -> Bool { progress && when.speaks(handsFree: handsFree) }
 
     public static let key = "spokenReplies"
 
@@ -58,6 +63,40 @@ public struct SpokenReplies: Codable, Equatable, Sendable {
         when = (try? c.decode(When.self, forKey: .when)) ?? .handsFree
         voice = (try? c.decode(SpokenVoice.self, forKey: .voice)) ?? .system(nil)
         speed = (try? c.decode(Speed.self, forKey: .speed)) ?? .normal
+        progress = (try? c.decode(Bool.self, forKey: .progress)) ?? false
+    }
+}
+
+/// What OsmoDive says while it works. Fixed lines, so they cost no model turn, take no time and never slow a step.
+/// They say that work goes on, never that something is done.
+public enum ProgressLine {
+    /// Seconds after the end of talk. A request that acts before the first one stays silent then.
+    public static let waits: [Double] = [1.5, 12, 30]
+
+    /// May line number `n` be spoken now? Heard means the AI has answered, so the words were a request and not talk in the room.
+    public static func due(_ n: Int, seconds: Double, acted: Bool, named: Bool, heard: Bool) -> Bool {
+        guard waits.indices.contains(n), seconds >= waits[n], named || heard else { return false }
+        return n > 0 || !acted
+    }
+
+    public static func text(_ n: Int, request: String, language: String) -> String {
+        let first = n == 0
+        switch VoiceRanking.code(language) {
+        case "cs": return first ? "Pracuji na tom." : "Pořád na tom pracuji."
+        case "sk": return first ? "Pracujem na tom." : "Stále na tom pracujem."
+        case "de": return first ? "Bin dran." : "Ich bin noch dran."
+        case "es": return first ? "Voy." : "Sigo en ello."
+        case "fr": return first ? "Je m'en occupe." : "J'y travaille encore."
+        case "it": return first ? "Ci penso io." : "Ci sto ancora lavorando."
+        case "nl": return first ? "Ik ben ermee bezig." : "Ik ben er nog mee bezig."
+        case "pl": return first ? "Już się tym zajmuję." : "Nadal nad tym pracuję."
+        case "pt": return first ? "Estou tratando disso." : "Ainda estou trabalhando nisso."
+        default:
+            guard first else { return "Still working on it." }
+            let words = Set(request.lowercased().split { !$0.isLetter }.map(String.init))
+            if !words.isDisjoint(with: ["find", "search", "check", "look", "what", "which", "where", "who", "when", "how"]) { return "Let me look." }
+            return "On it."
+        }
     }
 }
 

@@ -830,7 +830,28 @@ private final class NoBrain: Brain {
                 catch { if !Task.isCancelled { if error is ModelRejected { self.aiProblem = error.localizedDescription }; j.failed = true; self.mark.failed = true; self.mark.why = Self.reason(error); self.mark.kind = String(describing: type(of: error)); self.log(); self.ended(j, error.localizedDescription) } }
             }
         }
+        if speaker.settings.speaksProgress(handsFree: handsFree) { talkAlong(j) }
         return j
+    }
+
+    /// Short lines while a slow request runs. They run beside the work, so no step ever waits for them.
+    private func talkAlong(_ j: Job) {
+        Task { [weak self] in
+            var n = 0
+            while n < ProgressLine.waits.count {
+                try? await sleepMS(100)
+                guard let self, !j.ended, !j.mark.said, !j.mark.ignored, j.task?.isCancelled == false else { return }
+                let seconds = j.released.duration(to: .now).ms / 1000, acted = j.mark.first != nil
+                // It acted in time, so the first line is not needed.
+                if n == 0, acted { n = 1; continue }
+                guard ProgressLine.due(n, seconds: seconds, acted: acted, named: j.direct || !self.handsFree, heard: j.mark.brain != nil) else { continue }
+                // Without echo cancelling, "stop" would not be heard while it speaks. Never talk over the owner, a question or another request.
+                guard self.speaker.settings.speaksProgress(handsFree: self.handsFree), !self.handsFree || self.mic.echoCancelled,
+                      self.jobs.count == 1, self.question == nil, !self.listening, self.quietUntil < .now, !self.speaker.isSpeaking else { continue }
+                self.speaker.say(ProgressLine.text(n, request: j.text, language: self.language.id), language: self.language.id)
+                n += 1
+            }
+        }
     }
 
     private func ended(_ j: Job, _ failure: String? = nil) {

@@ -237,3 +237,34 @@ private final class FakeSpeech: URLProtocol, @unchecked Sendable {
     #expect(SpokenWire.problem(status: status, contentType: nil, body: body, company: "speech.test", key: "wrong") == "speech.test did not accept the key.")
     #expect(FakeSpeech.lock.withLock { FakeSpeech.seen.last?.url?.path } == "/v1/audio/speech")
 }
+
+@Test func progressLinesNeedTheirSwitchAndSpeechOn() {
+    #expect(!SpokenReplies().speaksProgress(handsFree: true))
+    let on = SpokenReplies(progress: true)
+    #expect(on.speaksProgress(handsFree: true))
+    #expect(!on.speaksProgress(handsFree: false))
+    #expect(!SpokenReplies(when: .off, progress: true).speaksProgress(handsFree: true))
+    #expect(SpokenReplies.decode(on.encoded()) == on)
+    // Saved before this setting existed.
+    #expect(SpokenReplies.decode(Data(#"{"when":"always","speed":"faster"}"#.utf8)) == SpokenReplies(when: .always, speed: .faster))
+}
+
+@Test func progressLinesWaitAndSkipFastRequests() {
+    #expect(!ProgressLine.due(0, seconds: 1.4, acted: false, named: true, heard: false))
+    #expect(ProgressLine.due(0, seconds: 1.5, acted: false, named: true, heard: false))
+    #expect(!ProgressLine.due(0, seconds: 3, acted: true, named: true, heard: true))
+    #expect(ProgressLine.due(1, seconds: 12, acted: true, named: true, heard: true))
+    // Talk in the room gets no line until the AI has taken it as a request.
+    #expect(!ProgressLine.due(0, seconds: 5, acted: false, named: false, heard: false))
+    #expect(ProgressLine.due(0, seconds: 5, acted: false, named: false, heard: true))
+    #expect(!ProgressLine.due(3, seconds: 90, acted: true, named: true, heard: true))
+}
+
+@Test func progressLinesNeverClaimTheWorkIsDone() {
+    #expect(ProgressLine.text(0, request: "Find the invoice", language: "en-US") == "Let me look.")
+    #expect(ProgressLine.text(0, request: "Open the show notes", language: "en-GB") == "On it.")
+    for l in ["en-US", "cs-CZ", "sk-SK", "de-DE", "es-ES", "fr-FR", "it-IT", "nl-NL", "pl-PL", "pt-BR"] {
+        for n in ProgressLine.waits.indices { #expect(!ProgressLine.text(n, request: "open it", language: l).isEmpty) }
+        #expect(ProgressLine.text(0, request: "open it", language: l) != ProgressLine.text(1, request: "open it", language: l))
+    }
+}

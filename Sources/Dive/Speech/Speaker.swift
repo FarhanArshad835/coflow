@@ -7,7 +7,7 @@ import Foundation
 /// and keeps the reason in `problem` for the settings, so a reply is never lost in silence.
 /// Never logs the text or a key.
 @MainActor final class Speaker: NSObject, ObservableObject {
-    /// One line to say. Only answers today; a short progress line that the answer replaces can join as another kind.
+    /// One line to say. A progress line goes the same way as an answer, and the answer replaces it.
     struct Line {
         enum Kind { case answer, sample }
         let id: Int, text: String, language: String, kind: Kind
