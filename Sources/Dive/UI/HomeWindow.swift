@@ -393,8 +393,12 @@ private struct ActionsPage<M: DiveModel>: View {
 
 private struct GeneralPage: View {
     let trusted: Bool
+    @AppStorage(MenuBarOnly.key) private var menuBarOnly = false
     var body: some View {
-        PageHeader(title: "General", line: "Updates, privacy and permissions.")
+        PageHeader(title: "General", line: "Menu bar, updates, privacy and permissions.")
+        SettingsSection("Menu bar") {
+            ToggleRow(title: MenuBarOnly.title, symbol: "menubar.rectangle", tint: .dive, detail: MenuBarOnly.note, isOn: $menuBarOnly)
+        }
         SettingsSection("Updates") { UpdateToggle() }
         SettingsSection("Privacy") { PrivacyToggle(); UsageToggle() }
         SettingsSection("Permissions") {

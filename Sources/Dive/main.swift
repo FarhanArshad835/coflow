@@ -20,6 +20,12 @@ extension HUDState {
     }
 }
 
+/// Shows or hides the Dock icon for "Menu bar only". Test runs never have one.
+@MainActor func showDockIcon(windowOpen: Bool) {
+    let wanted: NSApplication.ActivationPolicy = !testing && MenuBarOnly.dockIcon(on: MenuBarOnly.isOn(), windowOpen: windowOpen) ? .regular : .accessory
+    if NSApp.activationPolicy() != wanted { NSApp.setActivationPolicy(wanted) }
+}
+
 @MainActor func openAccessibilitySettings() {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
 }
@@ -52,6 +58,9 @@ extension HUDState {
         home = makeHomeWindow(HomeWindow(engine: engine))
         if !home.setFrameUsingName("OsmoDive") { home.center() }
         home.setFrameAutosaveName("OsmoDive")
+        // Menu bar only: the Dock icon leaves with the window. A minimized window is not closed and keeps it.
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: home)
+            .sink { _ in MainActor.assumeIsolated { showDockIcon(windowOpen: false) } }.store(in: &bag)
         let bar = NSMenu(), appItem = NSMenuItem(), appMenu = NSMenu()
         appMenu.addItem(withTitle: "Settings…", action: #selector(showHome), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
@@ -107,7 +116,7 @@ extension HUDState {
         monitor()
         engine.talkKey.start { [weak self] in self?.talk($0) }
         if !trusted { waitForTrust() }
-        if !testing { showHome() }
+        if !testing, MenuBarOnly.windowAtStart(on: MenuBarOnly.isOn(), trusted: trusted) { showHome() }
         if CommandLine.arguments.contains(where: { $0.hasPrefix("--inspect") }) { Task { await Inspect.run() } }
         if CommandLine.arguments.contains(where: { $0.hasPrefix("--bench") }) { Task { await Bench.run(engine) } }
     }
@@ -194,7 +203,7 @@ extension HUDState {
     @objc private func toggleName() { engine.nameOnly.toggle() }
     @objc private func setMode(_ m: NSMenuItem) { engine.asks = m.tag == 1 }
     @objc private func settings() { openAccessibilitySettings() }
-    @objc private func showHome() { bringForward(); home.makeKeyAndOrderFront(nil) }
+    @objc private func showHome() { showDockIcon(windowOpen: true); bringForward(); home.makeKeyAndOrderFront(nil) }
     /// The Dock icon, Spotlight or Launchpad, while Dive is already open.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool { showHome(); return false }
     func applicationWillTerminate(_: Notification) { VoiceLink.shared.stop(nil); engine.shutdown(); Usage.finish() }
@@ -814,5 +823,5 @@ if CommandLine.arguments.contains(where: { $0.hasPrefix("--render-ui") }) {
 }
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
-app.setActivationPolicy(testing ? .accessory : .regular)
+MainActor.assumeIsolated { showDockIcon(windowOpen: false) }
 app.run()
