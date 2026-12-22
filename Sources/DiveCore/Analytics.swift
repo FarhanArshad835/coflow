@@ -192,7 +192,7 @@ public final class AnalyticsRecorder: @unchecked Sendable {
     /// Events waiting to be sent. For tests.
     public var pending: Int { work.sync { queue.count } }
 
-    /// The settings switch. Off drops everything queued and sends nothing more.
+    /// The settings switch. Off drops everything queued, forgets the install id and sends nothing more.
     public func setOptedIn(_ on: Bool) {
         work.sync {
             optedIn = on
@@ -308,9 +308,11 @@ public final class AnalyticsRecorder: @unchecked Sendable {
         try? (lines.joined(separator: "\n") + "\n").write(to: queueFile, atomically: true, encoding: .utf8)
     }
 
+    /// Off: nothing queued and nothing that recognizes this Mac stays behind. Sharing again starts with a new id.
     private func drop() {
         queue = []
-        try? FileManager.default.removeItem(at: queueFile)
+        id = nil
+        for file in [queueFile, idFile, dayFile] { try? FileManager.default.removeItem(at: file) }
     }
 
     /// POST to PostHog with a 5 second limit. Any failure is false and the batch stays queued.

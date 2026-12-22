@@ -43,7 +43,7 @@ OsmoDive asks GitHub for the newest release when it starts and once a day. Only 
 
 - **Update** opens Terminal and runs `git pull --ff-only` and `Support/install` in the clone you installed from, then OsmoDive opens again.
 - **If the clone has your own changes,** is on another branch or has moved, Update opens the [releases page](https://github.com/shreyvaughn/osmodive/releases) instead. Update it by hand with `git pull && Support/install`.
-- **To switch it off,** turn off "Check for updates" in the OsmoDive window.
+- **To switch it off,** turn off "Check for updates" in the OsmoDive window, or turn on [private mode](#private-mode).
 
 Each release comes from the `VERSION` file. When a change to it reaches `main`, CI tags it and publishes a GitHub Release with the Windows zips.
 
@@ -170,11 +170,22 @@ In hands-free, talk that is not a command also goes to the AI, which is told to 
 
 OsmoDive has no account and no server of its own. Timings are written to `~/Library/Logs/Dive/timings.jsonl` on your Mac, without your words. Anonymous usage data, with nothing from the list above, is described in [Privacy and analytics](#privacy-and-analytics).
 
+## Private mode
+Private mode is one switch under General > Privacy that stops OsmoDive's own background traffic on the Mac. It is off until you turn it on. While it is on:
+
+- **No usage data:** OsmoDive sends no anonymous usage data and deletes the random install ID.
+- **No update checks:** OsmoDive stops asking GitHub for new versions, so update by hand with `git pull && Support/install`.
+- **A quieter Claude Code:** OsmoDive starts it with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which turns off its telemetry, error reports and auto-updater. Changing the switch stops a running request and restarts the AI.
+
+**What still leaves your Mac:** everything in [What leaves your Mac](#what-leaves-your-mac). Your requests, with the names of controls on screen, still go to the AI you chose, and your audio still goes to a voice model if you connected one. Set up buttons still download what they install, and links open in your browser. Codex, for the ChatGPT choice, has its own settings for what it sends.
+
+To set it from Terminal, run `OSMODIVE_PRIVATE=1 Support/install`, or `OSMODIVE_PRIVATE=0` to turn it off. The Windows app does not have private mode yet.
+
 ## Privacy and analytics
 OsmoDive sends anonymous usage data so we can see what breaks, what is slow and which features people use. It is on by default, and one switch turns it off. It never sends what you said or typed, your speech, your screen or what is on it, the names of apps you open, window titles or file paths.
 
 **How to turn it off:**
-- Mac: in the OsmoDive window, switch off "Share anonymous usage data".
+- Mac: in the OsmoDive window, switch off "Share anonymous usage data", or turn on [private mode](#private-mode).
 - Windows: in settings, set "Share anonymous usage data" to Off.
 - Anywhere: set the environment variable `OSMODIVE_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. Either one overrides the switch.
 
