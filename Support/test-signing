@@ -16,6 +16,7 @@ make old /bin/ls; make new /bin/cat; make plain-old /bin/ls; make plain-new /bin
 for app in old new; do
   signer=("${(@f)$(Support/local-signing)}")
   codesign --force --sign "$signer[1]" --keychain "$signer[2]" "$work/$app.app"
+  security lock-keychain "$signer[2]"   # as Support/build-app does: the next build must open it again
   codesign --verify --strict "$work/$app.app"
 done
 for app in plain-old plain-new; do codesign --force --sign - "$work/$app.app"; done

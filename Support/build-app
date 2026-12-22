@@ -2,6 +2,8 @@
 # Builds .build/OsmoDive.app. A stable signature keeps macOS permissions across rebuilds.
 set -e
 cd "${0:A:h}/.."
+# The keychain made for this Mac is open only during a build. This also closes it when the build fails.
+if [ -n "$DIVE_SIGN_KEYCHAIN" ]; then trap 'security lock-keychain "$DIVE_SIGN_KEYCHAIN" || true' EXIT; fi
 swift build -c release
 app=".build/OsmoDive.app"
 mkdir -p "$app"/Contents/MacOS "$app"/Contents/Resources
