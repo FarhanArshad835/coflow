@@ -40,6 +40,22 @@ public enum Sites {
         return query.addingPercentEncoding(withAllowedCharacters: plain).flatMap { URL(string: entry.search + $0) }
     }
 
+    /// Apps with a search address of their own, so a search in them needs no AI and no Return key.
+    private static let own = ["com.spotify.client": "spotify"]
+    /// The site name of the app in front, when its address opens inside that same app.
+    public static func own(_ bundle: String) -> String? { own[bundle] }
+
+    /// "Search for Coldplay" with Spotify in front, as in "open Spotify, and search for Coldplay".
+    public static func inApp(_ raw: String, bundle: String) -> Step? {
+        guard let site = own[bundle] else { return nil }
+        let query = Router.clean(raw).replacingOccurrences(of: #"(?i)^(search|look up)( for)? "#, with: "", options: .regularExpression)
+        // "In my playlist", "that song" and longer tasks need the screen.
+        guard query != Router.clean(raw), !query.isEmpty, query.count <= 80, url(site, query) != nil,
+              query.range(of: #"(?i)^(for|my|this|that|it|the same|something|another)\b|\b(in|on|from|by) (my|this|that|the|here)\b|\b(then|and (click|open|play|send|type|scroll|go|find|select|press|show|tell|read|like|follow|message|add|save))\b|[;:!?]"#,
+                          options: .regularExpression) == nil else { return nil }
+        return .web(site, query)
+    }
+
     /// Direct requests, with no model call. Longer tasks return nil.
     static func match(_ text: String) -> Step? {
         func groups(_ pattern: String) -> [String]? {

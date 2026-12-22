@@ -317,7 +317,7 @@ private struct ListeningPage<M: DiveModel>: View {
         }
         SettingsSection("While you talk", footer: "Works when you hold right ⌥ and in hands-free.") {
             ToggleRow(title: "Instant mode", symbol: "bolt.fill", tint: .yellow,
-                      detail: "Each finished part starts while you say the rest. Sending, deleting and paying wait until you finish.",
+                      detail: "It acts while you still talk. Sending, deleting and paying wait until you finish.",
                       badge: "Beta", isOn: $engine.instant)
         }
         VoiceSettings(engine: engine)

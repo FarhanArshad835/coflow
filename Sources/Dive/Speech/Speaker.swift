@@ -20,7 +20,7 @@ import Foundation
     /// Sound is really coming out. While a cloud voice still loads, the microphone can hear the owner, also "stop".
     var isAudible: Bool { isSpeaking && (spoken != nil || sounded) }
     @Published var settings: SpokenReplies {
-        didSet { if !previewOnly, settings != oldValue { UserDefaults.standard.set(settings.encoded(), forKey: SpokenReplies.key) } }
+        didSet { if !previewOnly, !testing, settings != oldValue { UserDefaults.standard.set(settings.encoded(), forKey: SpokenReplies.key) } }
     }
     /// Why the last cloud line was said by the Mac voice instead. Cleared by the next line that plays.
     @Published private(set) var problem: String?
@@ -29,6 +29,9 @@ import Foundation
     /// Voices the chosen cloud kind offers, once loaded, and the line about loading them.
     @Published var cloudVoices: [CloudVoice] = []
     @Published var listLine: String?
+
+    /// The kinds of line that began, in order, for a bench. Never the words.
+    private(set) var began: [String] = []
 
     /// --render-ui pictures: fixed values, nothing saved, nothing played.
     let previewOnly: Bool
@@ -104,6 +107,7 @@ import Foundation
     private func begin(_ now: Line) {
         line = now
         isSpeaking = true
+        if testing { began.append("\(now.kind)") }
         switch settings.voice.effective(privateMode: privateMode) {
         case .system(let id): system(now, voice: id)
         case let voice: cloud(now, voice)

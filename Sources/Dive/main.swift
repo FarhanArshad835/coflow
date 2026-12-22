@@ -271,7 +271,7 @@ extension HUDState {
 
     static func run(_ engine: Engine) async {
         // Drawing the window needs no Accessibility, so it does not wait for it.
-        if !CommandLine.arguments.contains("--bench-window") { for _ in 0..<600 where !AXIsProcessTrusted() { try? await sleepMS(500) } }
+        if !CommandLine.arguments.contains(where: { ["--bench-window", "--bench-voice"].contains($0) }) { for _ in 0..<600 where !AXIsProcessTrusted() { try? await sleepMS(500) } }
         if CommandLine.arguments.contains("--bench-window") {
             // Draws the window to a file without showing it.
             let v = NSHostingView(rootView: HomeWindow(engine: engine, page: .ai))
@@ -282,12 +282,14 @@ extension HUDState {
             return save([["mode": "window"]])
         }
         if CommandLine.arguments.contains("--bench-ears") { return save(await ears(engine)) }
+        if CommandLine.arguments.contains("--bench-voice") { return save(await voice(engine.speaker)) }
         try? await sleepMS(5000)
         // Wait for a quiet moment, so the test does not fight the owner.
         for _ in 0..<1000 where idle() < 20 { try? await sleepMS(500) }
         guard idle() >= 20 else { NSApp.terminate(nil); return }
         var rows: [[String: Any]] = []
         if CommandLine.arguments.contains("--bench-hands") { rows = await hands(engine); return save(rows) }
+        if CommandLine.arguments.contains("--bench-hold") { rows = await hold(engine); return save(rows) }
         if CommandLine.arguments.contains("--bench-live") { rows = await live(engine); return save(rows) }
         if CommandLine.arguments.contains("--bench-outline") {
             engine.fence = ["com.apple.findmy"]; engine.asks = false
@@ -351,6 +353,7 @@ extension HUDState {
                    : ["open Calculator", "click 7", "click 8", "click 9", "scroll down", "press escape",
                       "clear it then work out 12 times 3", "clear it then work out 45 plus 6", "clear it then work out 100 divided by 4"]
         for phrase in script {
+            let spoken = engine.speaker.began.count
             engine.handle(phrase, from: .now)
             // No one answers in a bench. A question left open would hold up every phrase after it, so it gets a no after 2 seconds.
             var open = 0, declined: String?
@@ -361,6 +364,7 @@ extension HUDState {
             }
             if let q = engine.question { declined = q; engine.reply(false); for _ in 0..<200 where engine.running { try? await sleepMS(25) } }
             var row = engine.lastTiming
+            row["spoken"] = Array(engine.speaker.began.dropFirst(spoken))
             row["declined"] = declined
             row["title"] = web ? await engine.testPageTitle() : nil
             row["front"] = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
@@ -411,6 +415,37 @@ extension HUDState {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
         p.arguments = (file.map { ["-o", $0.path, "--data-format=LEF32@16000"] } ?? []) + [text]
         await withCheckedContinuation { done in p.terminationHandler = { _ in done.resume() }; do { try p.run() } catch { p.terminationHandler = nil; done.resume() } }
+    }
+
+    /// Plays spoken replies out loud and times them. It needs no screen and no microphone, and saves no setting.
+    /// A test server at localhost gives three addresses: /v1 plays, /slow/v1 is silent for 8 seconds and /cut/v1 ends in the middle.
+    private static func voice(_ speaker: Speaker) async -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        func run(_ name: String, _ voice: SpokenVoice, _ body: () async -> Void) async {
+            speaker.settings = SpokenReplies(when: .always, voice: voice)
+            let from = ContinuousClock.now, before = speaker.began.count
+            var first: Int?, end = 0
+            let watch = Task { @MainActor in
+                while !Task.isCancelled { if first == nil, speaker.isAudible { first = Int(from.duration(to: .now).ms) }; try? await sleepMS(5) }
+            }
+            await body()
+            for _ in 0..<2400 where speaker.isSpeaking { try? await sleepMS(5) }
+            end = Int(from.duration(to: .now).ms); watch.cancel()
+            rows.append(["mode": name, "first_sound_ms": first ?? -1, "end_ms": end, "began": Array(speaker.began.dropFirst(before)), "problem": speaker.problem ?? "", "still_speaking": speaker.isSpeaking])
+            try? await sleepMS(400)
+        }
+        let auto = SpokenVoice.system(nil), answer = "Done. The calculator shows eighty four."
+        func server(_ path: String) -> SpokenVoice { .server(address: "http://127.0.0.1:8765\(path)/v1", model: "kokoro", voice: "af_heart") }
+        await run("Mac voice, one answer", auto) { speaker.say(answer, language: "en-US") }
+        await run("two answers, one after the other", auto) { speaker.say(answer, language: "en-US"); speaker.say("Spotify is open.", language: "en-US") }
+        await run("progress, then the answer replaces it", auto) { speaker.sayProgress("Still working on it.", language: "en-US"); try? await sleepMS(300); speaker.say(answer, language: "en-US") }
+        await run("stop after half a second", auto) { speaker.say(answer, language: "en-US"); try? await sleepMS(500); speaker.stop() }
+        await run("server voice", server("")) { speaker.say(answer, language: "en-US") }
+        await run("server voice, stop after a second", server("")) { speaker.say(answer, language: "en-US"); try? await sleepMS(1000); speaker.stop() }
+        await run("server cut in the middle", server("/cut")) { speaker.say(answer, language: "en-US") }
+        await run("server silent, Mac voice instead", server("/slow")) { speaker.say(answer, language: "en-US") }
+        await run("server gone, Mac voice instead", .server(address: "http://127.0.0.1:8766/v1", model: "kokoro", voice: "af_heart")) { speaker.say(answer, language: "en-US") }
+        return rows
     }
 
     /// Opens the real microphone while this Mac speaks, to see if it hears itself.
@@ -554,6 +589,55 @@ extension HUDState {
           }
         }
         engine.setHandsFree(false)
+        try? FileManager.default.removeItem(at: file)
+        return rows
+    }
+
+    /// Requests said while the talk key is held, without a microphone: recorded words go to the same speech model in real time.
+    /// `acts_ms` are the steps, counted from letting go of the key, so a step below zero ran while the owner still talked.
+    private static func hold(_ engine: Engine) async -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("dive-hold.wav")
+        engine.fence = ["com.apple.calculator", "com.spotify.client"]; engine.asks = false
+        engine.instant = !CommandLine.arguments.contains("--slow")
+        for _ in 0..<200 where !engine.parakeet.ready { try? await sleepMS(100) }
+        // A pause is said as silence. The key stays down 300 ms after the last word, as people do.
+        for text in ["Open Calculator, clear it, then work out twelve times seven.",
+                     "Open Calculator [[slnc 700]] and click seven [[slnc 1300]] and click eight.",
+                     "Open Spotify, show me my liked songs, then open Calculator.",
+                     "Open Spotify, search for Daft Punk, then open Calculator.",
+                     "Open Spotify and search for Pink [[slnc 1300]] Floyd.",
+                     "Open Calculator and click nine [[slnc 1300]] actually, click six."] {
+            guard await calm() else { return rows + [["mode": "gave up, Mac in use"]] }
+            await speak(text, to: file)
+            guard let audio = try? AVAudioFile(forReading: file) else { return rows }
+            let touched = engine.touches, start = ContinuousClock.now
+            engine.acts = []; engine.peeks = []
+            engine.keyDown(microphone: false)
+            var n = 0
+            while audio.framePosition < audio.length || n * 512 < Int(audio.length) + 4800, let b = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 512) {
+                if audio.framePosition < audio.length { try? audio.read(into: b, frameCount: 512) } else {
+                    b.frameLength = 512
+                    for i in 0..<512 { b.floatChannelData![0][i] = Float.random(in: -0.0005...0.0005) }
+                }
+                engine.parakeet.append(b)
+                n += 1
+                let wait = Double(n) * 32 - start.duration(to: .now).ms
+                if wait > 1 { try? await sleepMS(Int(wait)) }
+            }
+            let heard = await engine.testKeyUp(), up = engine.released
+            for _ in 0..<480 where engine.running && !engine.status.hasSuffix("”") { try? await sleepMS(25) }
+            let status = engine.status
+            if engine.running { engine.stop() }
+            try? await sleepMS(400)
+            let t = engine.lastTiming
+            var row: [String: Any] = ["mode": text, "heard": heard, "held_ms": Int(start.duration(to: up).ms), "acts_ms": engine.acts.map { "\(Int(up.duration(to: $0.at).ms)) \($0.what)" },
+                                      "peeks_ms": engine.peeks.map { "\(Int(up.duration(to: $0.at).ms)) \($0.words)" }, "end_ms": Int(up.duration(to: engine.acts.last?.at ?? up).ms), "display": await engine.calculatorDisplay(), "status": status,
+                                      "front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none", "touches": engine.touches - touched]
+            for k in ["live_open_ms", "instant_lead_ms", "early_plan_used", "rounds", "failed", "why"] { row[k] = t[k] }
+            rows.append(row)
+            try? await sleepMS(700)
+        }
         try? FileManager.default.removeItem(at: file)
         return rows
     }
