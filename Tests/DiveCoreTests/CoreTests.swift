@@ -519,3 +519,57 @@ private func typicalMiss(_ fit: GazeFit, turn: Double, shift: Double) -> Double 
     let ask = Safety.detailed(Safety.check(.click(1), target: send, focus: nil, bundle: "com.apple.mail"), Safety.sendDetail([(Target(role: "field", label: "To:"), "Bob"), (body, "hi")]))
     #expect(ask.inMode(asks: true) == .confirm("Click “Send”? To Bob: “hi”") && ask.inMode(asks: false) == .allow)
 }
+
+@Test func tabAndWindowShortcutsNeedNoAI() {
+    var r = Router()
+    for said in ["Open a new tab in Safari.", "open new tab in Safari", "new tab in the Safari app", "Open a new tab on Safari"] {
+        #expect(r.match(said, now: 0) == .steps([.open("Safari"), .key(["cmd", "t"])]), "\(said)")
+    }
+    #expect(r.match("open a new window in Google Chrome", now: 0) == .steps([.open("Google Chrome"), .key(["cmd", "n"])]))
+    #expect(r.match("close the tab in Safari", now: 0) == .steps([.open("Safari"), .key(["cmd", "w"])]))
+    #expect(r.match("open a new tab", now: 0) == .steps([.key(["cmd", "t"])]))
+    #expect(r.match("close this tab", now: 0) == .steps([.key(["cmd", "w"])]))
+    #expect(r.match("reopen the closed tab", now: 0) == .steps([.key(["cmd", "shift", "t"])]))
+    // Longer tasks stay with the model.
+    #expect(r.match("open a new tab in Safari and search for cats", now: 0) == nil)
+    #expect(r.match("open a new tab in Safari then go to my bank", now: 0) == nil)
+}
+
+@Test func spokenShortcutsNeedNoAI() {
+    var r = Router()
+    for said in ["Command W.", "Command-W", "command w", "cmd+w", "press Command-W"] {
+        #expect(r.match(said, now: 0) == .steps([.key(["cmd", "w"])]), "\(said)")
+    }
+    #expect(r.match("Command-Shift-T", now: 0) == .steps([.key(["cmd", "shift", "t"])]))
+    #expect(r.match("command minus", now: 0) == .steps([.key(["cmd", "-"])]))
+    for other in ["command", "control center", "shift", "option to pay later"] {
+        #expect(r.match(other, now: 0) == nil, "\(other)")
+    }
+}
+
+@Test func everyBuiltInCommandRunsLocallyAndTheReadmeListsThem() throws {
+    for row in Router.builtIn {
+        for said in row.say {
+            var r = Router()
+            if said.lowercased().hasPrefix("again") || said.lowercased().hasPrefix("a little") { _ = r.match("scroll down", now: 0) }
+            #expect(r.match(said, now: 1) != nil, "\(said)")
+        }
+    }
+    let readme = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("README.md")
+    let text = try String(contentsOf: readme, encoding: .utf8)
+    #expect(text.contains(Router.builtInMarkdown), "Copy Router.builtInMarkdown into the README")
+}
+
+@Test func keysNeverGoToAnotherApp() {
+    let finder: Int32 = 10, safari: Int32 = 20
+    // The app has the keyboard: go at once, with one request or several.
+    for alone in [true, false] {
+        #expect(KeyOwner.ready(owner: finder, wanted: finder, ownerIsApp: true, alone: alone))
+        #expect(!KeyOwner.ready(owner: safari, wanted: finder, ownerIsApp: true, alone: alone))
+    }
+    // Unknown, or a system panel: fine for one request, not while another one moves the apps around.
+    #expect(KeyOwner.ready(owner: nil, wanted: finder, ownerIsApp: false, alone: true))
+    #expect(KeyOwner.ready(owner: 30, wanted: finder, ownerIsApp: false, alone: true))
+    #expect(!KeyOwner.ready(owner: nil, wanted: finder, ownerIsApp: false, alone: false))
+    #expect(!KeyOwner.ready(owner: 30, wanted: finder, ownerIsApp: false, alone: false))
+}

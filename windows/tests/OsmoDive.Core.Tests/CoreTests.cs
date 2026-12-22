@@ -433,6 +433,20 @@ public class CoreTests
     }
 
     [Fact]
+    public void TabShortcutsAndSpokenChordsNeedNoAI()
+    {
+        var r = new Router();
+        foreach (var said in new[] { "Open a new tab in Edge.", "open new tab in Edge", "new tab in the Edge app" })
+            Assert.Equal(new Local.Steps(new Step[] { new Step.Open("Edge"), new Step.Key(new[] { "ctrl", "t" }) }), r.Match(said, 0));
+        Assert.Equal(new Local.Steps(new Step[] { new Step.Open("Chrome"), new Step.Key(new[] { "ctrl", "w" }) }), r.Match("close the tab in Chrome", 0));
+        Assert.Equal(Steps(new Step.Key(new[] { "ctrl", "shift", "t" })), r.Match("reopen the closed tab", 0));
+        Assert.Null(r.Match("open a new tab in Edge and search for cats", 0));
+        foreach (var said in new[] { "Control W.", "Control-W", "ctrl+w", "press Control-W", "Command W" })
+            Assert.Equal(Steps(new Step.Key(new[] { "ctrl", "w" })), r.Match(said, 0));
+        foreach (var other in new[] { "control", "control panel", "shift" }) Assert.Null(r.Match(other, 0));
+    }
+
+    [Fact]
     public void OnePipedLineBecomesItsSteps()
     {
         // A real Haiku reply from the Calculator bench (2026-12-21): the whole plan on one line.

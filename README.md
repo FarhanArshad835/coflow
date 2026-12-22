@@ -55,7 +55,7 @@ Pick it in the OsmoDive window under "AI Model". On first start OsmoDive checks 
 | Claude plan | [Claude Code](https://code.claude.com), signed in | Counts toward your plan | Tested. Quick requests use Sonnet 5.5, hard ones Opus 5.5. You can pick Haiku 5.5 for quick requests, but it is less exact |
 | Claude API key (fast) | An Anthropic API key | Billed per token to your Anthropic account, not your plan | Beta, not tested with a real key. Quick requests use Sonnet 5.5, hard ones Opus 5.5. Haiku 5.5 is a choice, but it is less exact. Talks to Anthropic directly and keeps OsmoDive's rules in Anthropic's prompt cache |
 | ChatGPT plan | [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT (`codex login`) | Counts toward your plan | Beta. Pick a recommended model, or one under "Other models" (they work but may be slower). Tested on a ChatGPT Go plan with Codex 0.179 |
-| Local model | [Ollama](https://ollama.com) or LM Studio, running on this Mac | Free | Beta, not tested with a real model |
+| Local model | [Ollama](https://ollama.com) or LM Studio, running on this Mac | Free | Beta. See [Local models](#local-models) |
 | API key | Any server with the OpenAI chat format: OpenAI, OpenRouter, Gemini and others | You pay per request | Beta, not tested with a real account |
 
 - OsmoDive never reads your Claude or ChatGPT sign-in. It starts the official command line program, which handles that itself. To see if you are signed in it runs `claude auth status` and `codex login status`.
@@ -102,6 +102,43 @@ By default OsmoDive turns your speech into text on your Mac and speaks its own a
 It starts before you finish the sentence: "Open Spotify and..." opens Spotify while you say the rest. Everything else waits for your last word, unless Instant mode is on. While you talk the AI may already plan. With a plan or an API key, those early plans count as usage (up to three per request with Claude or ChatGPT, one with an API key, none with a local model).
 
 Hands-free is off at launch. It switches off when the screen locks or sleeps, and after 30 quiet minutes. It lets go of the microphone while another app records.
+
+## Built-in voice commands
+These run at once, with no AI call. Risky keys still wait for your Yes in "Ask before risky steps". Everything else goes to your AI.
+
+- "Stop", "cancel", "never mind": stops every running request.
+- "Open Safari", "open the Notes app": opens or switches to an installed app.
+- "Open a new tab in Safari", "new window in Chrome", "close the tab in Safari": brings that app to the front, then presses the shortcut.
+- "New tab", "new window", "close this tab", "reopen the closed tab", "next tab", "previous tab": presses the shortcut in the app in front.
+- "Copy", "paste", "undo", "redo", "select all", "zoom in", "zoom out", "page down", "page up": presses the shortcut in the app in front.
+- "Command W", "Command-Shift-T", "press escape", "press command s": presses those keys.
+- "Scroll down", "scroll up a little", "scroll down a lot": scrolls the page.
+- "Again", "a little more": repeats the last scroll, within 15 seconds.
+- "Keep scrolling", "scroll down slowly", "keep scrolling up": scrolls slowly until you say stop.
+- "Scroll to the bottom", "scroll to the top": goes to the end or the start of the page.
+- "Show my notifications": opens Notification Center.
+- "Search YouTube for jazz", "search Coldplay on Spotify", "google weather", "open wikipedia": opens the site or its search. Also works for Google, Instagram, Reddit, GitHub, Amazon, LinkedIn, X, TikTok, Facebook, Gmail and Maps.
+- "Type hello world": types the words where the cursor is.
+- "Click", "double click", "right click": clicks where the pointer is.
+- "Click Save", "press Send", "choose Settings": clicks the control with that name, when only one has it. Otherwise the AI picks.
+
+## Local models
+**Pick a model that can skip thinking.** Some models always think first, which can take minutes for each step. Ollama's `qwen3:4b` is one of them. To check yours, run `curl -s localhost:11434/api/show -d '{"model":"NAME"}'` and look at `thinking` near the end: `false` in its `values` means it can be switched off. OsmoDive then does that for you.
+
+- **Ollama:** OsmoDive asks for a 16K context by itself and keeps the model loaded for 30 minutes. That needs more memory than the size of the download: `qwen3:4b` (2.5 GB) used 5.1 GB.
+- **LM Studio and others:** set the context to 16K when you load the model, and switch thinking off there.
+- **Two requests at once** wait for each other, because Ollama answers one at a time unless you set `OLLAMA_NUM_PARALLEL`.
+- A model that can see pictures is only needed with "Look at pictures" on.
+
+### Tested local models
+We have not found a local model we can recommend yet. Tested with Ollama 0.40.11 on an Apple M5 with 24 GB that was busy with other work, by checking the planned steps, not by running them on screen.
+
+| Model | Result |
+|---|---|
+| `qwen3:8b` | Not recommended yet. Fast once loaded: about 3 seconds for a typical plan and under 9 at worst. Too often wrong: 7 of 22 requests were right in each of two rounds. Asked to archive one email, it pressed Archive before selecting it |
+| `qwen3:4b` | Not recommended. It always thinks, so "Open a new tab in Safari" took minutes, and the steps were wrong |
+
+The [built-in voice commands](#built-in-voice-commands) need no model.
 
 ## Two modes
 - **Ask before risky steps** (default): sending, deleting and paying wait for your Yes. In hands-free, Yes needs a click, because the microphone hears other people too.

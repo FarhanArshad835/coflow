@@ -36,6 +36,65 @@ public struct Router {
         "page down": ["pagedown"], "page up": ["pageup"],
     ]
 
+    /// Tab and window shortcuts that also work with an app: "open a new tab in Safari" opens Safari, then presses Cmd+T.
+    private static let shortcuts: [(pattern: String, keys: [String])] = [
+        (#"(open )?(a )?new tab"#, ["cmd", "t"]),
+        (#"(open )?(a )?new window"#, ["cmd", "n"]),
+        (#"close (the |this |that |my )?(current )?tab"#, ["cmd", "w"]),
+        (#"(reopen|re-open|bring back) (the )?(last )?closed tab|reopen (the )?last tab"#, ["cmd", "shift", "t"]),
+        (#"(go to |switch to )?(the )?next tab"#, ["ctrl", "tab"]),
+        (#"(go to |switch to )?(the )?previous tab"#, ["ctrl", "shift", "tab"]),
+    ]
+
+    /// Speech can write "Command-W" for Command W.
+    static func unhyphen(_ s: String) -> String {
+        s.replacingOccurrences(of: #"(?<=[a-z0-9])-(?=[a-z0-9])"#, with: " ", options: .regularExpression)
+    }
+
+    /// "Command W" or "Command-W" said alone: at least one modifier and one key.
+    static func chord(_ low: String) -> [String]? {
+        guard low.range(of: #"^(cmd|command|control|ctrl|option|alt|shift)\b"#, options: .regularExpression) != nil,
+              let keys = Keys.parse(unhyphen(low)),
+              keys.count >= 2 else { return nil }
+        return keys
+    }
+
+    /// A shortcut, alone or "in <app>". The app is opened or brought to the front first, so the keys reach it.
+    static func shortcut(_ text: String, _ low: String) -> [Step]? {
+        for (pattern, keys) in shortcuts {
+            if low.range(of: "^(" + pattern + ")$", options: .regularExpression) != nil { return [.key(keys)] }
+            guard let m = low.range(of: "^(" + pattern + ") (in|on) ", options: .regularExpression) else { continue }
+            let app = strip(String(text.dropFirst(low.distance(from: low.startIndex, to: m.upperBound))), #"(?i)^(the|my) | (app|application|browser)$"#)
+            guard !app.isEmpty, app.split(separator: " ").count <= 4, !tasky(app) else { return nil }
+            return [.open(app), .key(keys)]
+        }
+        return nil
+    }
+
+    /// Everything that runs with no AI call, with words to say. The README list is made from this, and a test keeps them the same.
+    public static let builtIn: [(say: [String], does: String)] = [
+        (["Stop", "cancel", "never mind"], "stops every running request"),
+        (["Open Safari", "open the Notes app"], "opens or switches to an installed app"),
+        (["Open a new tab in Safari", "new window in Chrome", "close the tab in Safari"], "brings that app to the front, then presses the shortcut"),
+        (["New tab", "new window", "close this tab", "reopen the closed tab", "next tab", "previous tab"], "presses the shortcut in the app in front"),
+        (["Copy", "paste", "undo", "redo", "select all", "zoom in", "zoom out", "page down", "page up"], "presses the shortcut in the app in front"),
+        (["Command W", "Command-Shift-T", "press escape", "press command s"], "presses those keys"),
+        (["Scroll down", "scroll up a little", "scroll down a lot"], "scrolls the page"),
+        (["Again", "a little more"], "repeats the last scroll, within 15 seconds"),
+        (["Keep scrolling", "scroll down slowly", "keep scrolling up"], "scrolls slowly until you say stop"),
+        (["Scroll to the bottom", "scroll to the top"], "goes to the end or the start of the page"),
+        (["Show my notifications"], "opens Notification Center"),
+        (["Search YouTube for jazz", "search Coldplay on Spotify", "google weather", "open wikipedia"], "opens the site or its search. Also works for Google, Instagram, Reddit, GitHub, Amazon, LinkedIn, X, TikTok, Facebook, Gmail and Maps"),
+        (["Type hello world"], "types the words where the cursor is"),
+        (["Click", "double click", "right click"], "clicks where the pointer is"),
+        (["Click Save", "press Send", "choose Settings"], "clicks the control with that name, when only one has it. Otherwise the AI picks"),
+    ]
+
+    /// The README lines for the list above.
+    public static var builtInMarkdown: String {
+        builtIn.map { row in "- " + row.say.map { "\"\($0)\"" }.joined(separator: ", ") + ": " + row.does + "." }.joined(separator: "\n")
+    }
+
     public mutating func match(_ raw: String, now: TimeInterval) -> Local? {
         let text = Self.clean(raw), low = text.lowercased()
         guard !text.isEmpty else { return nil }
@@ -67,7 +126,9 @@ public struct Router {
         }
         lastScroll = nil
         if let keys = Self.fixed[low] { return .steps([.key(keys)]) }
-        if let key = rest("press"), let keys = Keys.parse(Self.strip(key, #"(?i)^the "#)) { return .steps([.key(keys)]) }
+        if let steps = Self.shortcut(text, low) { return .steps(steps) }
+        if let keys = Self.chord(low) { return .steps([.key(keys)]) }
+        if let key = rest("press")?.lowercased(), let keys = Keys.parse(Self.unhyphen(Self.strip(key, #"^the "#))) { return .steps([.key(keys)]) }
         if let web = Sites.match(text) { return .steps([web]) }
         if let name = rest("open") {
             let app = Self.strip(name, #"(?i)^(the|my) | (app|application)$"#)
