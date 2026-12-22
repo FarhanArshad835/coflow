@@ -26,6 +26,8 @@ import SwiftUI
     func setUpSpeech()
     var ai: ModelChoice { get }
     func use(_ choice: ModelChoice) throws
+    /// Why the chosen model did not work, such as a model the ChatGPT plan does not offer.
+    var aiProblem: String? { get }
     /// What a double tap of right Option does, shown under Hands-free. A voice provider can change it
     /// (for example to start a voice conversation) by giving Engine its own `doubleTapHint`.
     var doubleTapHint: String { get }
@@ -53,13 +55,14 @@ extension Engine: DiveModel {
     @Published var speechInstalled = true
     @Published var speechReady = true
     @Published var ai = ModelChoice(.claude)
+    @Published var aiProblem: String?
     let speechSetup = SpeechSetup()
     func switchHandsFree(_ on: Bool) { handsFree = on }
     func setEyes(_ on: Bool) { eyes = on }
     func calibrate() {}
     func setPictures(_ on: Bool) { pictures = on }
     func setUpSpeech() {}
-    func use(_ choice: ModelChoice) throws { ai = choice }
+    func use(_ choice: ModelChoice) throws { ai = choice; aiProblem = nil }
 }
 
 /// The macOS switches OsmoDive needs. Read every second while the window is open.
