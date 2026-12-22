@@ -51,7 +51,7 @@ public struct SpokenReplies: Codable, Equatable, Sendable {
 
     public static let key = "spokenReplies"
 
-    /// A missing or unreadable value gives the default, so an update never changes how OsmoDive speaks.
+    /// A missing or unreadable value gives the default, so one bad value never silences OsmoDive.
     public static func decode(_ data: Data?) -> SpokenReplies {
         data.flatMap { try? JSONDecoder().decode(SpokenReplies.self, from: $0) } ?? SpokenReplies()
     }
@@ -259,6 +259,13 @@ public struct CloudVoice: Equatable, Sendable, Identifiable, Hashable {
 
 /// The requests for both cloud kinds, and the checks on what comes back. Sources are in docs/VOICE.md.
 public enum SpokenWire {
+    /// Is a redirect still on the server the owner chose?
+    public static func sameServer(_ a: URL?, _ b: URL?) -> Bool {
+        guard let a, let b, let host = a.host?.lowercased() else { return false }
+        func port(_ u: URL) -> Int { u.port ?? (u.scheme?.lowercased() == "https" ? 443 : 80) }
+        return host == b.host?.lowercased() && a.scheme?.lowercased() == b.scheme?.lowercased() && port(a) == port(b)
+    }
+
     /// Both kinds send 24 kHz, 16-bit, mono PCM.
     public static let rate = 24000
     public static let elevenModel = "eleven_flash_v2_5"

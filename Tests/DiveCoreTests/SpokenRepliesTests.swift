@@ -268,3 +268,12 @@ private final class FakeSpeech: URLProtocol, @unchecked Sendable {
         #expect(ProgressLine.text(0, request: "open it", language: l) != ProgressLine.text(1, request: "open it", language: l))
     }
 }
+
+@Test func aRedirectMayNotLeaveTheChosenServer() {
+    func same(_ a: String, _ b: String) -> Bool { SpokenWire.sameServer(URL(string: a), URL(string: b)) }
+    #expect(same("https://api.elevenlabs.io/v1/a", "https://API.elevenlabs.io:443/v2/b"))
+    #expect(!same("http://localhost:8880/v1", "https://example.com/v1"))
+    #expect(!same("http://localhost:8880/v1", "http://localhost:9000/v1"))
+    #expect(!same("https://api.elevenlabs.io/v1", "http://api.elevenlabs.io/v1"))
+    #expect(!SpokenWire.sameServer(nil, URL(string: "https://example.com")))
+}

@@ -345,7 +345,7 @@ private final class NoBrain: Brain {
         if running, handsFree, !speaker.isSpeaking, !said.open { holdStill(text) }
         defer { if instant { instantly(text, paused: paused) } }
         guard !running, hands == nil, question == nil, waiting.isEmpty, ahead.touches == touches else { return }
-        if handsFree, speaker.isSpeaking, !mic.echoCancelled { return }
+        if handsFree, speaker.isAudible, !mic.echoCancelled { return }
         fast.wake()
         let named = OpenTalk.direct(text), text = named ?? text
         let key = text.searchKey, same = paused || key == ahead.last
@@ -400,7 +400,7 @@ private final class NoBrain: Brain {
     private func instantly(_ text: String, paused: Bool) {
         // With other requests running, new words may change them. That stays as it is.
         guard !said.hushed, question == nil, waiting.isEmpty, ahead.touches == touches, jobs.allSatisfy({ said.talking($0.live) }) else { return }
-        if handsFree, speaker.isSpeaking, !mic.echoCancelled { return }
+        if handsFree, speaker.isAudible, !mic.echoCancelled { return }
         let named = OpenTalk.direct(text), words = named ?? text
         var paused = paused
         // Holding the key gives no pause. The same words for half a second are one.
@@ -599,7 +599,7 @@ private final class NoBrain: Brain {
         defer { dropLive() }
         guard handsFree else { return }
         // Without echo cancelling, Dive would answer its own voice.
-        if speaker.isSpeaking, !mic.echoCancelled { return }
+        if speaker.isAudible, !mic.echoCancelled { return }
         // The owner stopped everything part way through these words.
         if said.hushed { return }
         if question != nil { if OpenTalk.refuses(text) { reply(false) }; return }
@@ -645,6 +645,8 @@ private final class NoBrain: Brain {
     func touched(escape: Bool) {
         touches += 1
         if question != nil { if escape { reply(false) }; return }
+        // The work is done and only the reply still sounds. Other keys are the owner carrying on while they listen.
+        if escape, !running, speaker.isSpeaking { speaker.stop(); if !listening { return } }
         guard running || listening, ContinuousClock.now > grace else { return }
         // Nothing has happened yet, so a click is the owner carrying on, not taking over.
         if handsFree, running, !escape, jobs.allSatisfy({ $0.mark.steps == 0 }) { return }
@@ -848,7 +850,7 @@ private final class NoBrain: Brain {
                 // Without echo cancelling, "stop" would not be heard while it speaks. Never talk over the owner, a question or another request.
                 guard self.speaker.settings.speaksProgress(handsFree: self.handsFree), !self.handsFree || self.mic.echoCancelled,
                       self.jobs.count == 1, self.question == nil, !self.listening, self.quietUntil < .now, !self.speaker.isSpeaking else { continue }
-                self.speaker.say(ProgressLine.text(n, request: j.text, language: self.language.id), language: self.language.id)
+                self.speaker.sayProgress(ProgressLine.text(n, request: j.text, language: self.language.id), language: self.language.id)
                 n += 1
             }
         }

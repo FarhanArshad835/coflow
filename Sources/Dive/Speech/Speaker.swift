@@ -3,13 +3,13 @@ import DiveCore
 import Foundation
 
 /// OsmoDive's spoken replies: a macOS voice, or a cloud or local server voice played as it streams.
-/// A new line replaces the one being spoken. Any cloud failure, or no sound within four seconds, says the line with the Mac voice
+/// Answers wait for each other. Anything else that is being spoken is replaced by the new line. Any cloud failure, or no sound within four seconds, says the line with the Mac voice
 /// and keeps the reason in `problem` for the settings, so a reply is never lost in silence.
 /// Never logs the text or a key.
 @MainActor final class Speaker: NSObject, ObservableObject {
     /// One line to say. A progress line goes the same way as an answer, and the answer replaces it.
     struct Line {
-        enum Kind { case answer, sample }
+        enum Kind { case answer, progress, sample }
         let id: Int, text: String, language: String, kind: Kind
     }
 
@@ -17,6 +17,8 @@ import Foundation
 
     /// True from the moment a line is queued, also while a cloud voice is still loading, until its sound ends or fails.
     @Published private(set) var isSpeaking = false
+    /// Sound is really coming out. While a cloud voice still loads, the microphone can hear the owner, also "stop".
+    var isAudible: Bool { isSpeaking && (spoken != nil || sounded) }
     @Published var settings: SpokenReplies {
         didSet { if !previewOnly, settings != oldValue { UserDefaults.standard.set(settings.encoded(), forKey: SpokenReplies.key) } }
     }
@@ -35,6 +37,8 @@ import Foundation
 
     private let synth = AVSpeechSynthesizer()
     private var line: Line?, count = 0
+    /// Answers that wait until the current one has been said.
+    private var next: [Line] = []
     /// The system utterance that belongs to the current line.
     private var spoken: ObjectIdentifier?
     private var task: Task<Void, Never>?, watchdog: Task<Void, Never>?
@@ -45,7 +49,7 @@ import Foundation
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 15
         c.urlCache = nil
-        return URLSession(configuration: c)
+        return URLSession(configuration: c, delegate: SameServer(), delegateQueue: nil)
     }()
     private static let format = AVAudioFormat(standardFormatWithSampleRate: Double(SpokenWire.rate), channels: 1)!
 
@@ -68,13 +72,16 @@ import Foundation
 
     func say(_ text: String, language: String) { start(text, language: language, kind: .answer) }
 
+    /// "On it." and the like. The answer replaces it.
+    func sayProgress(_ text: String, language: String) { start(text, language: language, kind: .progress) }
+
     /// A short line in the speech language, in the chosen voice. Runs whatever `when` says.
     func preview() { start(VoiceRanking.sample(SpeechLanguage.current.id), language: SpeechLanguage.current.id, kind: .sample) }
 
     func stop() {
-        count += 1; line = nil
+        count += 1; line = nil; next.removeAll()
         endCloud()
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        if spoken != nil || synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
         spoken = nil
         isSpeaking = false
     }
@@ -82,10 +89,19 @@ import Foundation
     private func start(_ text: String, language: String, kind: Line.Kind) {
         guard !previewOnly else { return }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == .answer, line?.kind == .answer {
+            guard !words.isEmpty else { return }
+            count += 1
+            next.append(Line(id: count, text: words, language: language, kind: kind))
+            return
+        }
         stop()
         guard !words.isEmpty else { return }
         count += 1
-        let now = Line(id: count, text: words, language: language, kind: kind)
+        begin(Line(id: count, text: words, language: language, kind: kind))
+    }
+
+    private func begin(_ now: Line) {
         line = now
         isSpeaking = true
         switch settings.voice.effective(privateMode: privateMode) {
@@ -109,6 +125,8 @@ import Foundation
     private func finished(_ id: Int) {
         guard line?.id == id else { return }
         line = nil; spoken = nil
+        endCloud()
+        if !next.isEmpty { return begin(next.removeFirst()) }
         isSpeaking = false
         stopEngine()
     }
@@ -169,14 +187,14 @@ import Foundation
             } catch let e as URLError where e.code == .cancelled {
             } catch {
                 let why = error is URLError ? "\(company) could not be reached (\((error as! URLError).code.rawValue))." : VoiceWire.scrub(KeyHelp.scrub(error.localizedDescription, key: key), key: key ?? "")
-                await self?.fallBack(id, why)
+                await self?.broke(id, why)
             }
         }
     }
 
     /// Plays samples for the current line. False once the line is gone, so the stream stops.
     private func play(_ samples: [Float], _ id: Int) -> Bool {
-        guard line?.id == id, let player else { return false }
+        guard line?.id == id, spoken == nil, let player else { return false }
         guard !samples.isEmpty else { return true }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(samples.count)), let to = buffer.floatChannelData?[0] else { return true }
         buffer.frameLength = AVAudioFrameCount(samples.count)
@@ -191,21 +209,30 @@ import Foundation
     }
 
     private func played(_ id: Int) {
-        guard line?.id == id else { return }
+        guard line?.id == id, spoken == nil else { return }
         pending -= 1
         if streamEnded, pending <= 0 { finished(id) }
     }
 
     private func ended(_ id: Int) {
-        guard line?.id == id else { return }
+        guard line?.id == id, spoken == nil else { return }
         streamEnded = true
         if !sounded { return fallBack(id, "\(settings.voice.company) sent no sound.") }
         if pending <= 0 { finished(id) }
     }
 
+    /// The stream failed. Words that already sounded are not said again.
+    private func broke(_ id: Int, _ why: String) {
+        guard line?.id == id, spoken == nil else { return }
+        guard sounded else { return fallBack(id, why) }
+        problem = why
+        streamEnded = true
+        if pending <= 0 { finished(id) }
+    }
+
     /// The cloud voice failed: say the same line with the Mac voice and keep the reason.
     private func fallBack(_ id: Int, _ why: String) {
-        guard let l = line, l.id == id else { return }
+        guard let l = line, l.id == id, spoken == nil else { return }
         problem = why
         endCloud()
         system(l, voice: nil)
@@ -215,7 +242,7 @@ import Foundation
         task?.cancel(); task = nil
         watchdog?.cancel(); watchdog = nil
         player?.stop()
-        pending = 0; streamEnded = false
+        pending = 0; streamEnded = false; sounded = false
     }
 
     private func prepareEngine(rate: Double) throws {
@@ -287,6 +314,7 @@ import Foundation
     func loadCloudVoices() {
         guard !previewOnly else { return }
         let voice = settings.voice
+        guard voice.effective(privateMode: privateMode) == voice else { listLine = "Private mode is on, so this voice service is not asked."; return }
         let request: URLRequest, key: String?
         do {
             switch voice {
@@ -333,5 +361,12 @@ extension Speaker: AVSpeechSynthesizerDelegate {
             guard let self, self.spoken == u, let id = self.line?.id else { return }
             self.finished(id)
         }
+    }
+}
+
+/// The text and the key go only to the server the owner chose. A redirect to another one is refused, so the reply is said by the Mac voice.
+private final class SameServer: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_: URLSession, task: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(SpokenWire.sameServer(task.originalRequest?.url, newRequest.url) ? newRequest : nil)
     }
 }
