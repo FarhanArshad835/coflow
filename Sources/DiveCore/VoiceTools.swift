@@ -476,6 +476,9 @@ public struct VoiceGate: Sendable {
 
     /// Every word that carries meaning, and every number, comes from the owner's words. One word more could carry something read on the screen to a website.
     public static func traces(_ text: String, owner: String) -> Bool {
+        // The text goes out as it is, so it holds no invisible marks, no look-alike letters and no more words than the owner said.
+        if text.unicodeScalars.contains(where: { [.format, .control].contains($0.properties.generalCategory) }) || text.split(whereSeparator: \.isWhitespace).contains(where: { mixedScripts(String($0)) }) { return false }
+        if words(text).count > words(owner).count { return false }
         let digits = Set(matches(#"\d+"#, in: plain(text)))
         return tokens(text).subtracting(digits).isSubset(of: tokens(owner)) && digits.isSubset(of: spoken(owner).numbers)
     }
