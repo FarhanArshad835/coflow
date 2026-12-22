@@ -91,6 +91,8 @@ import SwiftUI
     /// Settings changes: the name and, for switches and choices, the new value.
     private static func watch(_ engine: Engine) {
         func onOff(_ b: Bool) -> String { b ? "on" : "off" }
+        // Only the kind, such as "combination". Never which keys.
+        engine.talkKey.$chosen.dropFirst().removeDuplicates().sink { changed("talk_key", $0.kind) }.store(in: &bag)
         engine.$asks.dropFirst().removeDuplicates().sink { changed("asks", $0 ? "ask" : "never") }.store(in: &bag)
         engine.$handsFree.dropFirst().removeDuplicates().sink { changed("hands_free", onOff($0)) }.store(in: &bag)
         engine.$nameOnly.dropFirst().removeDuplicates().sink { changed("name_only", onOff($0)) }.store(in: &bag)

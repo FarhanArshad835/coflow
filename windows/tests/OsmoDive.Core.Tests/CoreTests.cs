@@ -293,6 +293,16 @@ public class CoreTests
         Assert.True(Step.Names("click 5 \"Anna Lee: Lunch\"", new Target("row", "Anna Lee: Lunch on Friday?")));
         Assert.True(Step.Names("click 5 \"+\"", new Target("button", "+")));
         Assert.False(Step.Names("click 5 \"+\"", new Target("button", "-")));
+        Assert.True(Step.Names("click 7 \"row Anna Lee\"", new Target("row", "Anna Lee, Dinner Friday, 10:42")));
+        Assert.True(Step.Names("click 3 \"button Reply\"", new Target("button", "Reply")));
+        Assert.False(Step.Names("click 3 \"button Reply\"", new Target("button", "Archive")));
+        Assert.False(Step.Names("click 3 \"row Reply\"", new Target("button", "Archive")));
+        // A role-word name that is exactly another control's name means that other control.
+        var notes = new Target("row", "Notes"); var rowNotes = new Target("button", "Row Notes");
+        Assert.True(Step.Names("click 1 \"row Notes\"", notes));
+        Assert.False(Step.Names("click 1 \"row Notes\"", notes, new[] { notes, rowNotes }));
+        Assert.True(Step.Names("click 2 \"row Notes\"", rowNotes, new[] { notes, rowNotes }));
+        Assert.True(Step.Names("click 1 \"row Notes\"", notes, new[] { notes, new Target("button", "Notes app") }));
     }
 
     [Fact]
@@ -434,5 +444,19 @@ public class CoreTests
         foreach (var said in new[] { "Control W.", "Control-W", "ctrl+w", "press Control-W", "Command W" })
             Assert.Equal(Steps(new Step.Key(new[] { "ctrl", "w" })), r.Match(said, 0));
         foreach (var other in new[] { "control", "control panel", "shift" }) Assert.Null(r.Match(other, 0));
+    }
+
+    [Fact]
+    public void OnePipedLineBecomesItsSteps()
+    {
+        // A real Haiku reply from the Calculator bench (2026-12-21): the whole plan on one line.
+        const string piped = "click 11 \"All Clear\" | click 18 \"4\" | click 19 \"5\" | click 25 \"Add\" | click 20 \"6\" | click 29 \"Equals\" | done";
+        var bits = Step.Pieces(piped);
+        Assert.Equal(7, bits.Count);
+        Assert.Equal("click 11 \"All Clear\"", bits[0]);
+        Assert.All(bits, b => Assert.NotNull(Step.Parse(b)));
+        Assert.IsType<Step.Done>(Step.Parse(bits[^1]));
+        foreach (var whole in new[] { "type 3 \"rock | pop\"", "Clear it | then add", "click 11 \"All Clear\" | then the sum", "done" })
+            Assert.Equal([whole], Step.Pieces(whole));
     }
 }
