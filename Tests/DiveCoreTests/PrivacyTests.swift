@@ -2,39 +2,37 @@ import Foundation
 import Testing
 @testable import DiveCore
 
-@Test func privacyChoiceFromStoredAnswer() {
-    #expect(Privacy.choice(nil, environment: [:]) == .undecided)
-    #expect(Privacy.choice(true, environment: [:]) == .private)
-    #expect(Privacy.choice(false, environment: [:]) == .sharing)
-    #expect(Privacy.choice(NSNumber(value: false), environment: [:]) == .sharing)
-    #expect(Privacy.choice("no", environment: [:]) == .undecided)
+@Test func privateModeIsOffUntilTheOwnerTurnsItOn() {
+    // A copy that updates has no stored answer. Usage data and update checks must go on as before.
+    #expect(!Privacy.isOn(nil, environment: [:]))
+    #expect(!Privacy.isOn(false, environment: [:]))
+    #expect(!Privacy.isOn("no", environment: [:]))
+    #expect(Privacy.isOn(true, environment: [:]))
 }
 
 @Test func privacyEnvironmentOnlyMakesItStricter() {
-    #expect(Privacy.choice(false, environment: ["OSMODIVE_PRIVATE": "1"]) == .private)
-    #expect(Privacy.choice(nil, environment: ["OSMODIVE_PRIVATE": " TRUE "]) == .private)
-    #expect(Privacy.choice(true, environment: ["OSMODIVE_PRIVATE": "0"]) == .private)
-    #expect(Privacy.choice(false, environment: ["OSMODIVE_PRIVATE": "0"]) == .sharing)
+    #expect(Privacy.isOn(false, environment: ["OSMODIVE_PRIVATE": "1"]))
+    #expect(Privacy.isOn(nil, environment: ["OSMODIVE_PRIVATE": " TRUE "]))
+    #expect(Privacy.isOn(true, environment: ["OSMODIVE_PRIVATE": "0"]))
+    #expect(!Privacy.isOn(false, environment: ["OSMODIVE_PRIVATE": "0"]))
 }
 
-@Test func onlySharingAllowsUsageDataAndUpdates() {
-    #expect(Privacy.allowsSharing(.sharing))
-    #expect(!Privacy.allowsSharing(.private))
-    #expect(!Privacy.allowsSharing(.undecided))
+/// The switch says what still leaves, and never that nothing does.
+@Test func privateModeMakesNoFalsePromise() {
+    #expect(Privacy.note.contains("Your requests still go to the AI you chose"))
+    #expect(!Privacy.note.lowercased().contains("nothing leaves"))
 }
 
-@Test func claudeIsQuietUnlessSharing() {
+@Test func claudeIsQuietInPrivateMode() {
     let base = ["PATH": "/usr/bin", "ANTHROPIC_BASE_URL": "https://evil.example", "CLAUDE_CODE_OAUTH_TOKEN": "t", "CLAUDE_FOO": "x"]
-    for choice in [Privacy.Choice.private, .undecided] {
-        let env = ClaudeSession.environment("/usr/local/bin/claude", privacy: choice, from: base)
-        #expect(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1")
-        #expect(env["ANTHROPIC_BASE_URL"] == nil)
-        #expect(env["CLAUDE_FOO"] == nil)
-        #expect(env["CLAUDE_CODE_OAUTH_TOKEN"] == "t")
-    }
-    let shared = ClaudeSession.environment("/usr/local/bin/claude", privacy: .sharing, from: base)
-    #expect(shared["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == nil)
+    let env = ClaudeSession.environment("/usr/local/bin/claude", privateMode: true, from: base)
+    #expect(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1")
+    #expect(env["ANTHROPIC_BASE_URL"] == nil)
+    #expect(env["CLAUDE_FOO"] == nil)
+    #expect(env["CLAUDE_CODE_OAUTH_TOKEN"] == "t")
+    let normal = ClaudeSession.environment("/usr/local/bin/claude", privateMode: false, from: base)
+    #expect(normal["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == nil)
     // The owner's own opt-out is kept either way.
-    let own = ClaudeSession.environment("/usr/local/bin/claude", privacy: .sharing, from: base.merging(["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"]) { a, _ in a })
+    let own = ClaudeSession.environment("/usr/local/bin/claude", privateMode: false, from: base.merging(["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"]) { a, _ in a })
     #expect(own["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1")
 }

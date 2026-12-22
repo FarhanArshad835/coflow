@@ -2,25 +2,12 @@
 # Builds OsmoDive, quits the running copy, installs it in /Applications and opens it.
 set -e
 cd "${0:A:h}/.."
-# Private mode, asked once: nothing leaves this Mac except requests to your AI.
-# OSMODIVE_PRIVATE=1 or 0 answers without asking, also over an earlier answer. With no answer and no terminal,
-# the app asks on its first launch.
-domain=local.skydive-lab.dive
-if [ -n "${OSMODIVE_PRIVATE-}" ] || ! defaults read "$domain" privateMode >/dev/null 2>&1; then
-  answer="${OSMODIVE_PRIVATE-}"
-  if [ -z "$answer" ] && [ -t 0 ]; then
-    print "Private mode keeps everything on this Mac except your requests to the AI you choose:"
-    print "no anonymous usage data and no update checks. You can change it later under General."
-    read "answer?Turn on private mode? [Y/n] " || answer=""
-    answer="${answer:-y}"
-  fi
-  case "${answer:l}" in
-    y|yes|1|true|on) defaults write "$domain" privateMode -bool YES; print "Private mode is on." ;;
-    n|no|0|false|off) defaults write "$domain" privateMode -bool NO; print "Private mode is off: anonymous usage data and update checks are on." ;;
-    "") ;;
-    *) print "Not a yes or no, so nothing is decided yet: OsmoDive asks when it opens, and nothing is sent until then." ;;
-  esac
-fi
+# Private mode is a switch in the app under General. OSMODIVE_PRIVATE=1 or 0 sets it from here. It is never asked about,
+# because the Update button runs this script too.
+case "${${OSMODIVE_PRIVATE-}:l}" in
+  1|true|yes|on) defaults write local.skydive-lab.dive privateMode -bool YES ;;
+  0|false|no|off) defaults write local.skydive-lab.dive privateMode -bool NO ;;
+esac
 export DIVE_SIGN_IDENTITY="${DIVE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')}"
 Support/build-app
 pkill -f '^/Applications/(Osmo ?)?Dive\.app/Contents/MacOS/Dive' || true

@@ -10,8 +10,8 @@ import SwiftUI
     private static let defaults = UserDefaults.standard
     /// The settings switch. On unless the owner turns it off.
     static var optedIn: Bool { defaults.object(forKey: "analytics") as? Bool ?? true }
-    /// The switch counts only after the owner chose to share in private mode's question.
-    static var sharing: Bool { optedIn && Privacy.allowsSharing(Privacy.current) }
+    /// Private mode stops usage data whatever this switch says.
+    static var sharing: Bool { optedIn && !Privacy.current }
     /// OSMODIVE_NO_ANALYTICS or DO_NOT_TRACK is set, so the switch has no effect.
     static let blockedByEnvironment = !Analytics.allowed(optedIn: true)
     nonisolated static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Dive/analytics")
@@ -20,7 +20,7 @@ import SwiftUI
     nonisolated static let key = (Bundle.main.object(forInfoDictionaryKey: "OsmoDivePostHogKey") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? Analytics.projectKey
     nonisolated static let recorder = AnalyticsRecorder(folder: folder, key: key, platform: "macos", version: version,
                                                         optedIn: !testing && (UserDefaults.standard.object(forKey: "analytics") as? Bool ?? true)
-                                                            && Privacy.allowsSharing(Privacy.current))
+                                                            && !Privacy.current)
     /// The first-launch line shows until the window has been seen once.
     static var showNotice = false
     private static var bag = Set<AnyCancellable>()
@@ -156,10 +156,10 @@ struct UsageToggle: View {
     @State private var on = Usage.optedIn
     @ObservedObject private var privacy = PrivacyMode.shared
     var body: some View {
-        let locked = Usage.blockedByEnvironment || !privacy.sharing
+        let locked = Usage.blockedByEnvironment || privacy.isOn
         SettingRow(Analytics.toggleTitle, symbol: "chart.bar.fill", tint: .blue,
                    detail: Usage.blockedByEnvironment ? "Off: OSMODIVE_NO_ANALYTICS or DO_NOT_TRACK is set."
-                         : !privacy.sharing ? "Off in private mode." : Analytics.toggleNote) {
+                         : privacy.isOn ? "Off in private mode." : Analytics.toggleNote) {
             Toggle(Analytics.toggleTitle, isOn: Binding(get: { on && !locked }, set: { on = $0; Usage.setOptedIn($0) }))
                 .toggleStyle(.switch).labelsHidden().controlSize(.small).disabled(locked)
         }

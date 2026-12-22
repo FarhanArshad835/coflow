@@ -20,8 +20,8 @@ import SwiftUI
             if enabled { check() } else { available = nil }
         }
     }
-    /// The switch, and private mode's answer: no request to GitHub until the owner chose to share.
-    var allowed: Bool { enabled && Privacy.allowsSharing(Privacy.current) }
+    /// The switch, and private mode: no request to GitHub while it is on.
+    var allowed: Bool { enabled && !Privacy.current }
     private var lastCheck: Date?
     private var timer: Timer?
     private var bag = Set<AnyCancellable>()
@@ -134,9 +134,9 @@ struct UpdateToggle: View {
     @ObservedObject private var privacy = PrivacyMode.shared
     var body: some View {
         ToggleRow(title: "Check for updates", symbol: "arrow.triangle.2.circlepath", tint: .green,
-                  detail: privacy.sharing ? "Once a day, OsmoDive asks GitHub for the newest version."
-                                          : "Off in private mode. Update by hand: git pull && Support/install.",
-                  isOn: Binding(get: { updater.enabled && privacy.sharing }, set: { updater.enabled = $0 }))
-            .disabled(!privacy.sharing)
+                  detail: privacy.isOn ? "Off in private mode. Update by hand: git pull && Support/install."
+                                       : "Once a day, OsmoDive asks GitHub for the newest version.",
+                  isOn: Binding(get: { updater.enabled && !privacy.isOn }, set: { updater.enabled = $0 }))
+            .disabled(privacy.isOn)
     }
 }
