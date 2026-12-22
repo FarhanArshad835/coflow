@@ -1,6 +1,6 @@
 # Voice: connect a speech-to-speech model
 
-OsmoDive's own voice is the default: speech becomes text on your Mac (NVIDIA Parakeet or Apple's speech recognition), your chosen AI plans, and OsmoDive speaks its own short answers in hands-free.
+OsmoDive's own voice is the default: speech becomes text on your Mac (NVIDIA Parakeet or Apple's speech recognition), your chosen AI plans, and OsmoDive speaks its own short answers in hands-free, in the voice chosen under [Spoken replies](#spoken-replies).
 
 You can instead connect a speech-to-speech model with your own key:
 
@@ -55,6 +55,25 @@ While a conversation is on, your microphone sound goes to that provider. So do t
 3. Paste the rules from `VoiceTools.instructions` into the agent's prompt, or let OsmoDive send them as context when the conversation starts (it does).
 4. Copy the agent ID into OsmoDive. For a private agent, also paste an API key. OsmoDive then asks ElevenLabs for a signed address that is good for 15 minutes.
 
+## Spoken replies
+
+OsmoDive's own short answers are spoken by the voice chosen under Listening > Spoken replies. This is separate from a connected conversation, which always speaks in its provider's voice.
+
+| Voice | Where the text goes | Notes |
+|---|---|---|
+| Mac voice (default) | Stays on this Mac | Automatic picks the best installed voice for the speech language: Personal Voice only when chosen, then Premium, Enhanced, Basic, the exact locale first. Joke voices, Eloquence voices and Siri voices (which apps cannot use) are hidden. |
+| ElevenLabs | ElevenLabs | `POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream?output_format=pcm_24000` with `xi-api-key`, model `eleven_flash_v2_5`. Voices from `GET /v2/voices?page_size=100`, or paste a voice ID. Same keychain key as the ElevenLabs connector. Speed is applied on this Mac, so your voice settings at ElevenLabs stay as they are. |
+| Own server | That server; stays on this Mac at localhost | `POST {address}/audio/speech` with `model`, `input`, `voice`, `response_format: "pcm"` (24 kHz, 16-bit, mono) and `speed`. Optional Bearer key, saved under the server's host. Voices from `GET {address}/audio/voices`. Kokoro-FastAPI: `http://localhost:8880/v1`, model `kokoro`, voice `af_heart`. OpenRouter: `https://openrouter.ai/api/v1`. |
+
+OpenAI itself is not offered as a speech voice: its speech endpoint is due to shut down on 2027-01-06.
+
+- Sound plays as it streams, so the first words come early. A new reply stops the one being spoken; any key or "stop" silences it at once and cancels the request.
+- Any failure, or no sound within 4 seconds, says the line with the Mac voice and shows the reason in the settings.
+- Replies are cut at about 600 characters. The text and keys are never logged, and keys are taken out of error lines.
+- Private mode: a cloud voice gives way to the Mac voice. A server at localhost still speaks.
+
+Built in `Sources/DiveCore/SpokenReplies.swift` (settings, voice ranking, requests, answer checks, PCM reading; unit tested), `Sources/Dive/Speech/Speaker.swift` (playback with `AVSpeechSynthesizer` or `AVAudioEngine`) and `Sources/Dive/Speech/SpokenRepliesSettings.swift`. No paid call has been made: ElevenLabs and OpenRouter speech are untested with a real account.
+
 ## Limits
 
 - Gemini Live ends audio-only sessions after about 15 minutes, and after 2 minutes with no sound at all. Start talking again after that.
@@ -88,4 +107,6 @@ Checked on 2026-12-21.
 - Gemini Live session limits: https://firebase.google.com/docs/ai-logic/live-api/limits-and-specs
 - ElevenLabs Agents WebSocket (all client and server messages): https://elevenlabs.io/docs/eleven-agents/api-reference/eleven-agents/websocket
 - ElevenLabs client tools (Client type, Wait for response, case-sensitive names): https://elevenlabs.io/docs/eleven-agents/customization/tools/client-tools.md
+- ElevenLabs streaming text to speech and voice list: https://elevenlabs.io/docs/api-reference/text-to-speech/stream and https://elevenlabs.io/docs/api-reference/voices/search
+- Kokoro-FastAPI (OpenAI speech format, `/v1/audio/voices`): https://github.com/remsky/Kokoro-FastAPI
 - ElevenLabs signed URLs (`get-signed-url`, `xi-api-key`, 15 minutes): https://elevenlabs.io/docs/eleven-agents/customization/authentication
