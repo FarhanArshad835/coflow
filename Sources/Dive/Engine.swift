@@ -1142,11 +1142,11 @@ private final class NoBrain: Brain {
         return shot
     }
 
-    /// After an action, wait until two reads agree. `early` gets the first good read, see `Settle`.
+    /// After an action, wait until two reads agree. `early` gets the first read that shows a change, see `Settle`.
     private func settled(after before: Shot, early: ((Shot) -> Void)? = nil) async throws -> Shot {
         let began = ContinuousClock.now
         defer { mark.settle += began.duration(to: .now).ms; mark.settles += 1 }
-        return try await Settle.wait(readMS: before.ms, look: { try await look() }, same: Self.same, changed: { !Self.same(before, $0) && $0.hasPage },
+        return try await Settle.wait(readMS: before.ms, look: { try await look() }, same: Self.same, changed: { !$0.items.isEmpty && $0.hasPage && !Self.same(before, $0) },
                                      sleep: { try await sleepMS($0) }, now: { began.duration(to: .now).ms }, early: early)
     }
     private static func same(_ a: Shot, _ b: Shot) -> Bool { a.pid == b.pid && a.targets == b.targets && !b.items.isEmpty }
@@ -1414,9 +1414,9 @@ private final class NoBrain: Brain {
             // Nothing was done since the last scan, so one read is enough.
             if moved {
                 // Plain rounds only. Anything that adds to the next turn after this wait would make an early one wrong.
-                let plain = !reading && seeing == nil && !listing && windows == nil && panel == nil && slips == 0 && brain !== strong
-                let free = fast === spare || lease(not: brain) !== brain
-                shot = try await settled(after: shot, early: plain && free && budget.ready ? { read in
+                let plain = !reading && seeing == nil && !listing && windows == nil && panel == nil && slips == 0 && brain !== strong && budget.ready
+                let free = plain && (fast === spare || lease(not: brain) !== brain)
+                shot = try await settled(after: shot, early: free ? { read in
                     let turn = ask(for: read, picture: nil)
                     next = (turn, read, brain, brain.lines(for: turn), .now)
                 } : nil)

@@ -38,9 +38,12 @@ private final class FakeScreen {
 @Test func aScreenThatHasNotChangedYetWaitsForTheNormalRead() async throws {
     let late = try await FakeScreen(scan: 40, changes: [90]).run(early: true)
     #expect(late.early == 1 && late.asked == 140 && late.settled == 250)
-    // Nothing changed at all: the turn still goes out, but only at the normal read.
+    // Nothing changed: no early turn, so nothing is wasted.
     let still = try await FakeScreen(scan: 40, changes: []).run(early: true)
-    #expect(still.early == 0 && still.asked == 140 && still.end == 0)
+    #expect(still.early == nil && still.settled == 250 && still.end == 0)
+    // A slow window goes out on the first read that shows it.
+    let slow = try await FakeScreen(scan: 40, changes: [200]).run(early: true)
+    #expect(slow.early == 1 && slow.asked == 250 && slow.settled == 360)
 }
 
 @Test func aPageThatGoesOnLoadingGivesAnotherResult() async throws {
@@ -169,6 +172,14 @@ func realConnection(_ address: String) async throws {
         got = try await first(other.lines(for: turn("New \(i)")), since: t)
         dropped.append(got.0); #expect(got.1.hasPrefix("click 2"))
     }
+    // A dropped turn that still waits in line is never sent.
+    let sent = main.turns, running = main.lines(for: turn("One"))
+    var queued: AsyncThrowingStream<String, Error>? = main.lines(for: turn("Two"))
+    _ = queued; queued = nil
+    let last = main.lines(for: turn("Three"))
+    let one = try await first(running, since: .now).1, three = try await first(last, since: .now).1
+    #expect(one.hasPrefix("click 2") && three.hasPrefix("click 2"))
+    #expect(main.turns == sent + 2)
     func mid(_ a: [Double]) -> Int { Int(a.sorted()[a.count / 2]) }
     print("LIVE first step after the first good read, median of 5: plain \(mid(plain)) ms, early \(mid(early)) ms, dropped \(mid(dropped)) ms | \(plain.map(Int.init)) \(early.map(Int.init)) \(dropped.map(Int.init))")
 }

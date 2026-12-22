@@ -99,7 +99,7 @@ By default OsmoDive turns your speech into text on your Mac and speaks its own a
 - **Go back:** "go back to that", "is the download finished?". It returns to the app and window of that request and reads how it stands now. On a website it returns to the window, which may show another page by then.
 - **If it ignores you:** start with "OsmoDive" or "Dive".
 
-It starts before you finish the sentence: "Open Spotify and..." opens Spotify while you say the rest. Everything else waits for your last word, unless Instant mode is on. While you talk the AI may already plan. With a plan or an API key, those early plans count as usage (up to three per request with Claude or ChatGPT, one with an API key, none with a local model). In a request with several rounds it also starts the next round while the screen settles. If the screen turns out different, that answer is dropped, and it still counts as usage (at most two per request with Claude or ChatGPT, one with an API key, none with a local model).
+It starts before you finish the sentence: "Open Spotify and..." opens Spotify while you say the rest. Everything else waits for your last word, unless Instant mode is on. While you talk the AI may already plan. With a plan or an API key, those early plans count as usage (up to three per request with Claude or ChatGPT, one with an API key, none with a local model). In a request with several rounds it also starts the next round while the new screen settles. If the screen turns out different, that answer is dropped, and it still counts as usage (at most two per request with Claude or ChatGPT, one with an API key, none with a local model).
 
 With an API key it opens the connection to your AI server when you start to talk. That is an empty request: it holds no key, no words and nothing from the screen.
 
@@ -179,7 +179,7 @@ Private mode is one switch under General > Privacy that stops OsmoDive's own bac
 - **No update checks:** OsmoDive stops asking GitHub for new versions, so update by hand with `git pull && Support/install`.
 - **A quieter Claude Code:** OsmoDive starts it with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which turns off its telemetry, error reports and auto-updater. Changing the switch stops a running request and restarts the AI.
 
-**What still leaves your Mac:** everything in [What leaves your Mac](#what-leaves-your-mac). Your requests, with the names of controls on screen, still go to the AI you chose, and your audio still goes to a voice model if you connected one. Set up buttons still download what they install, and links open in your browser. Codex, for the ChatGPT choice, has its own settings for what it sends.
+**What still leaves your Mac:** everything in [What leaves your Mac](#what-leaves-your-mac). Your requests, with the names of controls on screen, still go to the AI you chose, the empty request that opens its connection still goes out when you use an API key, and your audio still goes to a voice model if you connected one. Set up buttons still download what they install, and links open in your browser. Codex, for the ChatGPT choice, has its own settings for what it sends.
 
 To set it from Terminal, run `OSMODIVE_PRIVATE=1 Support/install`, or `OSMODIVE_PRIVATE=0` to turn it off. The Windows app does not have private mode yet.
 

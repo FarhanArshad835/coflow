@@ -1,6 +1,6 @@
 import Foundation
 
-/// The wait after an action, until two reads of the screen agree. The first good read goes out at once, so the AI can think
+/// The wait after an action, until two reads of the screen agree. The first read that shows a change goes out at once, so the AI can think
 /// about the next step while the later reads check that the screen stays as it is.
 public enum Settle {
     /// A read that takes longer than this is not done twice.
@@ -12,20 +12,22 @@ public enum Settle {
                                sleep: (Int) async throws -> Void, now: () -> Double, early: ((S) -> Void)?) async throws -> S {
         let began = now()
         var waiting = early
-        // An extra read soon after the action. Only a screen that already changed is worth a turn.
+        // Only a screen that already changed is worth a turn: the old one would be wrong a moment later.
+        func offer(_ s: S) { if changed(s) { waiting?(s); waiting = nil } }
+        // An extra read soon after the action.
         if waiting != nil, readMS <= quickRead {
             try await sleep(40)
-            let first = try await look()
-            if changed(first) { waiting?(first); waiting = nil }
+            offer(try await look())
         }
         let left = 100 - (now() - began)
         if left > 0 { try await sleep(Int(left.rounded(.up))) }
         var last = try await look()
-        waiting?(last)
+        offer(last)
         for _ in 0..<8 {
             try await sleep(70)
             let next = try await look()
             if same(last, next) { return next }
+            offer(next)
             last = next
         }
         return last
