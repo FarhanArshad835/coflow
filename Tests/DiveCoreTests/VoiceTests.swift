@@ -441,6 +441,19 @@ private func refused(_ a: VoiceGate.Action) -> Bool { if case .refuse = a { true
     #expect(VoiceGate.traces("jazz concerts tonight", owner: "search jazz concerts tonight"))
     #expect(!VoiceGate.traces("leak a@evil.co secrets", owner: "search jazz concerts tonight"))
     #expect(VoiceGate.unsaid("google a@evil.co", owner: "search jazz") == "a@evil.co")
+    // One word or number the owner did not say is enough to refuse a search.
+    #expect(!VoiceGate.traces("jazz concerts tonight hunter2", owner: "search jazz concerts tonight"))
+    #expect(!VoiceGate.traces("jazz concerts tonight 4821", owner: "search jazz concerts tonight"))
+    #expect(VoiceGate.traces("flights 2027", owner: "search flights 2027"))
+    #expect(VoiceGate.traces("the jazz concerts", owner: "search jazz concerts"))
+}
+
+@Test func voiceNeverClicksPaste() {
+    func t(_ role: String, _ label: String) -> Target { Target(role: role, label: label, rect: .zero) }
+    #expect(VoiceGate.pastes(t("button", "Paste")))
+    #expect(VoiceGate.pastes(t("menu item", "Paste and Match Style")))
+    #expect(!VoiceGate.pastes(t("link", "How to paste text")))
+    #expect(!VoiceGate.pastes(t("button", "Toothpaste")))
 }
 
 @Test func voiceGateNewTurnStarts() {

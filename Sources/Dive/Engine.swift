@@ -1233,7 +1233,7 @@ private final class NoBrain: Brain {
             }
             if began.duration(to: .now) > .seconds(1200) { throw DiveError("That took over 20 minutes, so I stopped.") }
             let picture = pictures ? job.picture : nil
-            let turn = Prompt.turn(app: shot.app, targets: shot.targets, request: request, history: Prompt.recent(history), openMic: handsFree && !named, text: text, pointing: pointing, talk: recent, others: jobs.filter { o in o !== job && !job.after.contains { $0 === o } }.map { "#\($0.id) \(Prompt.quote($0.text, 160)) (now: \(Prompt.quote($0.line, 80)))" },
+            let turn = Prompt.turn(app: shot.app, targets: shot.targets, request: request, history: Prompt.recent(history), openMic: handsFree && !named, text: text, pointing: pointing, talk: recent, others: job.owner != nil ? [] : jobs.filter { o in o !== job && !job.after.contains { $0 === o } }.map { "#\($0.id) \(Prompt.quote($0.text, 160)) (now: \(Prompt.quote($0.line, 80)))" },
                                    windows: windows, screens: windows == nil ? [] : Look.screens(), pictures: pictures && job.looks < Glimpse.most, picture: picture)
             pointing = ""
             if let windows { job.places = windows }
@@ -1324,6 +1324,10 @@ private final class NoBrain: Brain {
                         history.append("the click on row \(Prompt.quote(row.label, 40)) changed nothing: it may only be selected. If it is open already, write done. Else open it another way, such as a link of that name or key return")
                     } else { ended = true }
                 case .look: again = true
+                case .take where job.owner != nil:
+                    // Only the owner can change their other requests, never a voice model.
+                    history.append("failed: a voice request cannot take over another request")
+                    job.deciding = nil; again = true
                 case .take(let n):
                     // Only before this request has done anything itself.
                     if mark.steps == 0, let old = jobs.first(where: { $0.id == n && $0 !== job }) { history.append(take(old)); if testing { seenKeys.append("#\(job.id) took #\(n)") } } else { history.append("failed: request #\(n) is not running any more, so use back \(n) if it is about that") }
@@ -1420,6 +1424,10 @@ private final class NoBrain: Brain {
     // MARK: acting
 
     private func gate(_ step: Step, _ target: Target?, _ focus: Target?, _ bundle: String, detail: String? = nil) async throws {
+        // A click on Paste types whatever is on the clipboard, the same as the paste keys.
+        if job.owner != nil, let target, VoiceGate.pastes(target) {
+            throw DiveError("I did not click “\(target.label.prefix(40))” for a voice request. Say the text itself.")
+        }
         let raw = Safety.check(step, target: target, focus: focus, bundle: bundle)
         var verdict = Safety.detailed(raw, detail)
         let app = job.home?.name ?? "this app"
