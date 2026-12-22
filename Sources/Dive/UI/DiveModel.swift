@@ -42,6 +42,8 @@ import SwiftUI
     func toggleVoice()
     /// A key for this voice provider is in the keychain.
     func voiceKeySaved(_ provider: VoiceProvider) -> Bool
+    /// Spoken replies: when, which voice, how fast.
+    var speaker: Speaker { get }
 }
 
 extension DiveModel {
@@ -80,6 +82,12 @@ extension Engine: DiveModel {
     @Published var instant = false
     @Published var simultaneous = true
     let speechSetup = SpeechSetup()
+    /// Basic voices only, as on a Mac where no Premium voice was downloaded.
+    var speaker = Speaker(preview: SpokenReplies(), voices: [
+        SystemVoice(id: "com.apple.voice.compact.en-US.Samantha", name: "Samantha", language: "en-US", quality: .compact),
+        SystemVoice(id: "com.apple.voice.compact.en-GB.Daniel", name: "Daniel", language: "en-GB", quality: .compact),
+        SystemVoice(id: "com.apple.voice.compact.cs-CZ.Zuzana", name: "Zuzana", language: "cs-CZ", quality: .compact),
+    ])
     func toggleVoice() {}
     func voiceKeySaved(_ provider: VoiceProvider) -> Bool { false }
     func switchHandsFree(_ on: Bool) { handsFree = on }

@@ -1,0 +1,5 @@
+#!/bin/zsh
+# Support/keeps-permissions <installed app> <new app>: succeeds when macOS will see the new app as the same app, so every
+# permission stays. It asks what macOS asks: does the new app meet the signature rule of the old one?
+rule="$(codesign -d -r- "$1" 2>/dev/null | sed -n 's/^\(# \)\{0,1\}designated => //p')"
+[ -n "$rule" ] && codesign --verify -R="$rule" "$2" 2>/dev/null

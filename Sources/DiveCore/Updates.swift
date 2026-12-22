@@ -145,9 +145,10 @@ public enum Updates {
 
     /// The permissions to ask macOS for again. A build signed with another certificate than the one before is a new app to
     /// macOS: its old row stays in System Settings, switched on, and does nothing until someone removes it by hand.
-    /// Only the installed app does this, and only once per build, so a switch the owner turned off is not asked about twice.
-    public static func stalePermissions(path: String, build: String, lastBuild: String?, trusted: Bool, pictures: Bool, sees: Bool) -> [String] {
-        guard path == "/Applications/OsmoDive.app", build != lastBuild else { return [] }
+    /// With the same certificate nothing is ever cleared, also when macOS answers "not allowed" for a moment after an update.
+    /// Only the installed app does this, and only once per change, so a switch the owner turned off is not asked about twice.
+    public static func stalePermissions(path: String, signerChanged: Bool, trusted: Bool, pictures: Bool, sees: Bool) -> [String] {
+        guard path == "/Applications/OsmoDive.app", signerChanged else { return [] }
         return (trusted ? [] : ["Accessibility"]) + (pictures && !sees ? ["ScreenCapture"] : [])
     }
 

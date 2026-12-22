@@ -100,7 +100,8 @@ private final class NoBrain: Brain {
     private var waiting: [String] = []
     private var awakeToken: NSObjectProtocol?
     private var lastUse = ContinuousClock.now
-    private let speaker = AVSpeechSynthesizer()
+    /// Spoken replies. Replaces the line it is saying with a new one.
+    let speaker = Speaker()
     private(set) lazy var mic = OpenMic(parakeet)
 
     let voice = Voice(), parakeet = Parakeet(), speechSetup = SpeechSetup()
@@ -288,13 +289,14 @@ private final class NoBrain: Brain {
 
     // MARK: talking
 
-    func keyDown() {
+    /// `microphone` is off only in the test that plays recorded words into the held key.
+    func keyDown(microphone: Bool = true) {
         guard AXIsProcessTrusted() else { return finish("Turn on OsmoDive in System Settings, Privacy & Security, Accessibility") }
         if handsFree { return }
         fresh()
         if question == nil {
             // Requests that are running go on. Only a slow scroll for reading ends here.
-            endGlide(); speaker.stopSpeaking(at: .immediate)
+            endGlide(); speaker.stop()
             if !running { stepAside() }
             begin()
             // Head start: read the screen while the owner is still talking.
@@ -304,7 +306,7 @@ private final class NoBrain: Brain {
         listening = true
         fast.wake()
         watchEyes()
-        voice.start(holdToTalk: true, appleOnly: question != nil)
+        if microphone { voice.start(holdToTalk: true, appleOnly: question != nil) } else { parakeet.begin() }
         guard question == nil else { return }
         Task { [weak self, id = ahead.id] in
             while let self, self.listening, self.ahead.id == id {
@@ -346,7 +348,7 @@ private final class NoBrain: Brain {
         if running, handsFree, !speaker.isSpeaking, !said.open { holdStill(text) }
         defer { if instant { instantly(text, paused: paused) } }
         guard !running, hands == nil, question == nil, waiting.isEmpty, ahead.touches == touches else { ahead.miss = ahead.touches == touches ? "busy" : "touched"; return }
-        if handsFree, speaker.isSpeaking, !mic.echoCancelled { ahead.miss = "speaking"; return }
+        if handsFree, speaker.isAudible, !mic.echoCancelled { ahead.miss = "speaking"; return }
         fast.wake()
         let named = OpenTalk.direct(text), text = named ?? text
         let key = text.searchKey, same = paused || key == ahead.last
@@ -358,6 +360,7 @@ private final class NoBrain: Brain {
                   lead.closed || paused || (!apps.grows(lead.name) && lead.name.count > 3), fence.isEmpty || fence.contains(bundle),
                   Safety.checkOpen(app: url.deletingPathExtension().lastPathComponent, bundle: bundle, alias: lead.name, request: text) == .allow else { break }
             if ahead.did.isEmpty { stepAside() }
+            if testing { acts.append((.now, "opening \(lead.name)")) }
             ahead.did.append("opened \(lead.name)"); ahead.names.append(lead.name.searchKey)
             if ahead.at == nil { ahead.at = .now }
             early?.cancel(); early = nil
@@ -405,12 +408,21 @@ private final class NoBrain: Brain {
     private func instantly(_ text: String, paused: Bool) {
         // With other requests running, new words may change them. That stays as it is.
         guard !said.hushed, question == nil, waiting.isEmpty, ahead.touches == touches, jobs.allSatisfy({ said.talking($0.live) }) else { return }
-        if handsFree, speaker.isSpeaking, !mic.echoCancelled { return }
+        if handsFree, speaker.isAudible, !mic.echoCancelled { return }
         let named = OpenTalk.direct(text), words = named ?? text
         var paused = paused
-        // Holding the key gives no pause. The same words for half a second are one.
-        if !handsFree { if words != lastWords { lastWords = words; wordsSince = .now } else if wordsSince.duration(to: .now) >= .milliseconds(500) { paused = true } }
-        for c in clauses.feed(words, paused: paused) {
+        var ends = Clauses.pauseEnds
+        // Holding the key gives no pause. The same words for a moment are one, whatever punctuation each read guesses.
+        if !handsFree {
+            let key = words.searchKey
+            if key != lastWords { lastWords = key; wordsSince = .now; if testing { peeks.append((.now, words)) } }
+            let still = wordsSince.duration(to: .now)
+            paused = still >= .milliseconds(400)
+            ends = still >= .milliseconds(800) ? Clauses.longHoldEnds : Clauses.holdEnds
+        }
+        let ready = clauses.feed(words, paused: paused, ends: ends)
+        said.grow(clauses.growing)
+        for c in ready {
             guard jobs.count < Self.most else { break }
             if !said.open, !running { stepAside() }
             guard let id = said.part() else { return }
@@ -604,7 +616,7 @@ private final class NoBrain: Brain {
         defer { dropLive() }
         guard handsFree else { return }
         // Without echo cancelling, Dive would answer its own voice.
-        if speaker.isSpeaking, !mic.echoCancelled { return }
+        if speaker.isAudible, !mic.echoCancelled { return }
         // The owner stopped everything part way through these words.
         if said.hushed { return }
         if question != nil { if OpenTalk.refuses(text) { reply(false) }; return }
@@ -640,6 +652,15 @@ private final class NoBrain: Brain {
     /// The app in front, or Notification Center while this request works in it.
     private func current() -> Front? { panel ?? Front.current() }
 
+    /// Test mode only: the key goes up after recorded words. The same order as `voice.onPhrase` and `onHoldFinished`.
+    func testKeyUp() async -> String {
+        released = .now
+        let words = await parakeet.finish() ?? ""
+        if !words.isEmpty { handle(words) }
+        voice.onHoldFinished()
+        return words
+    }
+
     func keyUp() {
         guard listening else { return }
         released = .now
@@ -650,6 +671,8 @@ private final class NoBrain: Brain {
     func touched(escape: Bool) {
         touches += 1
         if question != nil { if escape { reply(false) }; return }
+        // The work is done and only the reply still sounds. Other keys are the owner carrying on while they listen.
+        if escape, !running, speaker.isSpeaking { speaker.stop(); if !listening { return } }
         guard running || listening, ContinuousClock.now > grace else { return }
         // Nothing has happened yet, so a click is the owner carrying on, not taking over.
         if handsFree, running, !escape, jobs.allSatisfy({ $0.mark.steps == 0 }) { return }
@@ -678,7 +701,7 @@ private final class NoBrain: Brain {
         jobs = []; refresh()
         said.stop(); parts = []
         begin()
-        waiting.removeAll(); speaker.stopSpeaking(at: .immediate)
+        waiting.removeAll(); speaker.stop()
         early?.cancel(); early = nil
         voice.stop(); listening = false
         reply(false)
@@ -835,7 +858,28 @@ private final class NoBrain: Brain {
                 catch { if !Task.isCancelled { if error is ModelRejected { self.aiProblem = error.localizedDescription }; j.failed = true; self.mark.failed = true; self.mark.why = Self.reason(error); self.mark.kind = String(describing: type(of: error)); self.log(); self.ended(j, error.localizedDescription) } }
             }
         }
+        if speaker.settings.speaksProgress(handsFree: handsFree) { talkAlong(j) }
         return j
+    }
+
+    /// Short lines while a slow request runs. They run beside the work, so no step ever waits for them.
+    private func talkAlong(_ j: Job) {
+        Task { [weak self] in
+            var n = 0
+            while n < ProgressLine.waits.count {
+                try? await sleepMS(100)
+                guard let self, !j.ended, !j.mark.said, !j.mark.ignored, j.task?.isCancelled == false else { return }
+                let seconds = j.released.duration(to: .now).ms / 1000, acted = j.mark.first != nil
+                // It acted in time, so the first line is not needed.
+                if n == 0, acted { n = 1; continue }
+                guard ProgressLine.due(n, seconds: seconds, acted: acted, named: j.direct || !self.handsFree, heard: j.mark.brain != nil) else { continue }
+                // Without echo cancelling, "stop" would not be heard while it speaks. Never talk over the owner, a question or another request.
+                guard self.speaker.settings.speaksProgress(handsFree: self.handsFree), !self.handsFree || self.mic.echoCancelled,
+                      self.jobs.count == 1, self.question == nil, !self.listening, self.quietUntil < .now, !self.speaker.isSpeaking else { continue }
+                self.speaker.sayProgress(ProgressLine.text(n, request: j.text, language: self.language.id), language: self.language.id)
+                n += 1
+            }
+        }
     }
 
     private func ended(_ j: Job, _ failure: String? = nil) {
@@ -1005,7 +1049,7 @@ private final class NoBrain: Brain {
         // Remember the window now. Another request can bring its own to the front a moment later.
         let first = await here()
         if job.start == nil { job.start = first?.bundle }
-        switch job.earlier.isEmpty ? router.match(text, now: ProcessInfo.processInfo.systemUptime) : nil {
+        switch job.earlier.isEmpty ? router.match(text, now: ProcessInfo.processInfo.systemUptime) ?? Sites.inApp(text, bundle: first?.bundle ?? "").map({ .steps([$0]) }) : nil {
         case .stop: show("Stopped"); return
         case .steps(let steps):
             if case .open(let name)? = steps.first, apps.find(name) == nil { break }
@@ -1371,11 +1415,7 @@ private final class NoBrain: Brain {
                 case .note(let words): history.append("note: \(Prompt.quote(words, 600))")
                 case .say(let words):
                     show(words); mark.said = true
-                    if handsFree {
-                        let line = AVSpeechUtterance(string: words)
-                        line.voice = AVSpeechSynthesisVoice(language: language.id)
-                        speaker.speak(line)
-                    }
+                    if speaker.settings.when.speaks(handsFree: handsFree) { speaker.say(words, language: language.id) }
                 default:
                     // Opening something does not use the control list, so a change of app must not skip it.
                     let free: Bool = switch step { case .open, .web, .notifications, .back, .window: true; default: false }
@@ -1581,7 +1621,7 @@ private final class NoBrain: Brain {
             case .back: break
             case .window(let n) where job.places.indices.contains(n - 1) && fence.contains(NSRunningApplication(processIdentifier: job.places[n - 1].pid)?.bundleIdentifier ?? ""): break
             case .open(let name) where apps.find(name).flatMap { Bundle(url: $0.url)?.bundleIdentifier }.map(fence.contains) == true: break
-            case .click(let n) where shot?.targets.indices.contains(n - 1) == true && shot!.targets[n - 1].label.range(of: playing ? "(?i)lost|erase|remove|notify|delete|share|save|follow" : "(?i)\\bplay\\b|lost|erase|remove|notify|direction|delete|share", options: .regularExpression) != nil:
+            case .click(let n) where shot?.targets.indices.contains(n - 1) == true && !shot!.targets[n - 1].isField && shot!.targets[n - 1].label.range(of: playing ? "(?i)lost|erase|remove|notify|delete|share|save|follow" : "(?i)\\bplay\\b|lost|erase|remove|notify|direction|delete|share", options: .regularExpression) != nil:
                 throw DiveError("Test stopped: that button changes something.")
             default: guard fence.contains(front.bundle) else { throw DiveError("Test stopped: another app is in front.") }
             }
@@ -1730,7 +1770,8 @@ private final class NoBrain: Brain {
                 if !VoiceGate.traces(query, owner: owner) { throw DiveError("I did not search for that, because you did not say it.") }
             }
             guard let page else { throw Miss("I can't open that site.") }
-            try await settle(Safety.checkWeb(site, query, request: words))
+            // A search that stays inside the app in front needs no app name. Its words must still be the owner's.
+            try await settle(Safety.checkWeb(site, query, request: Sites.own(front.bundle) == site ? words + " " + site : words))
             try Task.checkCancellation()
             opened = nil; panel = nil
             mark.acted(since: job.released)
@@ -1778,7 +1819,14 @@ private final class NoBrain: Brain {
         var miss = ""
         mutating func acted(since t: ContinuousClock.Instant) { steps += 1; if first == nil { first = t.duration(to: .now).ms } }
     }
-    private var mark: Mark { get { job.mark } set { job.mark = newValue } }
+    private var mark: Mark { get { job.mark } set {
+        if testing, newValue.first != nil, newValue.steps == job.mark.steps + 1 { acts.append((.now, planned.last ?? request)) }
+        job.mark = newValue
+    } }
+    /// Test mode only: when each step was done.
+    var acts: [(at: ContinuousClock.Instant, what: String)] = []
+    /// Test mode only: the words read while the key is held, when they changed.
+    var peeks: [(at: ContinuousClock.Instant, words: String)] = []
 
     /// Times only. Nothing that was said or shown is written to disk.
     private func log() {
