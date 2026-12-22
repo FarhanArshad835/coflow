@@ -31,6 +31,10 @@ import SwiftUI
     /// What a double tap of right Option does, shown under Hands-free. A voice provider can change it
     /// (for example to start a voice conversation) by giving Engine its own `doubleTapHint`.
     var doubleTapHint: String { get }
+    /// Instant mode: each finished part starts while the owner says the rest. Off at first.
+    var instant: Bool { get set }
+    /// Separate tasks joined by "also" run at the same time. On at first.
+    var simultaneous: Bool { get set }
 }
 
 extension DiveModel {
@@ -56,6 +60,8 @@ extension Engine: DiveModel {
     @Published var speechReady = true
     @Published var ai = ModelChoice(.claude)
     @Published var aiProblem: String?
+    @Published var instant = false
+    @Published var simultaneous = true
     let speechSetup = SpeechSetup()
     func switchHandsFree(_ on: Bool) { handsFree = on }
     func setEyes(_ on: Bool) { eyes = on }

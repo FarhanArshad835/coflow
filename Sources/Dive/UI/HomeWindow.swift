@@ -298,8 +298,8 @@ struct SpeechRow<M: DiveModel>: View {
 
 // MARK: - Listening
 
-/// Open slots: Instant mode and the Voice connector choice (Gemini Live, ElevenLabs, OpenAI Realtime)
-/// go here as new rows or a "Voice" `SettingsSection`.
+/// Speech, hands-free, Instant mode and eye tracking.
+/// Open slot: the Voice connector choice (Gemini Live, ElevenLabs, OpenAI Realtime) goes here as a "Voice" `SettingsSection`.
 private struct ListeningPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     var body: some View {
@@ -314,6 +314,11 @@ private struct ListeningPage<M: DiveModel>: View {
             RowDivider()
             ToggleRow(title: "Only listen after “OsmoDive”", symbol: "text.bubble.fill", tint: .indigo,
                       detail: "Ignores talk that does not start with its name. “Stop” always works.", isOn: $engine.nameOnly)
+        }
+        SettingsSection("While you talk", footer: "Works when you hold right ⌥ and in hands-free.") {
+            ToggleRow(title: "Instant mode", symbol: "bolt.fill", tint: .yellow,
+                      detail: "Each finished part starts while you say the rest. Sending, deleting and paying wait until you finish.",
+                      badge: "Beta", isOn: $engine.instant)
         }
         SettingsSection("Eye tracking") {
             SettingRow("Eye tracking", symbol: "eye.fill", tint: .teal, detail: "Say “open this” and look at it. Uses the camera while OsmoDive listens. Camera pictures stay on this Mac.", badge: "Experimental") {
@@ -345,7 +350,6 @@ private struct AIPage<M: DiveModel>: View {
 
 // MARK: - Actions
 
-/// Open slot: Simultaneous mode goes in the "Requests" section as a `ToggleRow`.
 private struct ActionsPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     let permissions: Permissions
@@ -375,6 +379,10 @@ private struct ActionsPage<M: DiveModel>: View {
             SettingRow("Stop any time", symbol: "stop.fill", tint: .red, detail: "Click anything or press any key. Escape also answers No.") {
                 Keycap("esc")
             }
+            RowDivider()
+            ToggleRow(title: "Simultaneous tasks", symbol: "square.stack.3d.up.fill", tint: .dive,
+                      detail: "Tasks joined by “also”, “at the same time” or “meanwhile” run at once, up to three.",
+                      isOn: $engine.simultaneous)
         }
     }
 }
