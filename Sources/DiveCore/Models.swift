@@ -47,7 +47,7 @@ public struct ModelChoice: Codable, Equatable, Sendable {
     public func brains(folder: URL, apps: [String], key: String?) throws -> (fast: Brain, spare: Brain, strong: Brain) {
         switch kind {
         case .claude:
-            // Empty means the tested default. The owner can pick Sonnet for the quick lanes in the OsmoDive window.
+            // Empty means the tested default. The owner can pick Haiku for the quick lanes in the OsmoDive window.
             let pick = model.trimmingCharacters(in: .whitespaces), hard = strong.trimmingCharacters(in: .whitespaces)
             let quick = pick.isEmpty ? ClaudeSession.quickModel : pick
             return (ClaudeSession(model: quick, quick: true, folder: folder, apps: apps),

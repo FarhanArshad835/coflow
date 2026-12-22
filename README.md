@@ -8,7 +8,7 @@
 
 [![Skydive, but free: OsmoDive demo video. Open source, runs on Claude.](docs/images/osmodive-video.jpg)](https://youtu.be/fehJJVGhUUU)
 
-Control your Mac by talking. Hold **right Option**, say what you want, let go. Or switch on hands-free and just talk.
+Control your Mac by talking. Hold **right Option** (or a shortcut you choose), say what you want, let go. Or switch on hands-free and just talk.
 
 "Open Notes and write a shopping list." "Where are my AirPods?" "Keep scrolling." "I don't like this one, show me something else."
 
@@ -52,8 +52,8 @@ Pick it in the OsmoDive window under "AI Model". On first start OsmoDive checks 
 
 | Choice | What you need | Cost | State |
 |---|---|---|---|
-| Claude plan | [Claude Code](https://code.claude.com), signed in | Counts toward your plan | Tested. Quick requests use Haiku 5.5, hard ones Opus 5.5. You can pick Sonnet 5.5 for quick requests |
-| Claude API key (fast) | An Anthropic API key | Billed per token to your Anthropic account, not your plan | Beta, not tested with a real key. Talks to Anthropic directly and keeps OsmoDive's rules in Anthropic's prompt cache |
+| Claude plan | [Claude Code](https://code.claude.com), signed in | Counts toward your plan | Tested. Quick requests use Sonnet 5.5, hard ones Opus 5.5. You can pick Haiku 5.5 for quick requests, but it is less exact |
+| Claude API key (fast) | An Anthropic API key | Billed per token to your Anthropic account, not your plan | Beta, not tested with a real key. Quick requests use Sonnet 5.5, hard ones Opus 5.5. Haiku 5.5 is a choice, but it is less exact. Talks to Anthropic directly and keeps OsmoDive's rules in Anthropic's prompt cache |
 | ChatGPT plan | [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT (`codex login`) | Counts toward your plan | Beta. Pick a recommended model, or one under "Other models" (they work but may be slower). Tested on a ChatGPT Go plan with Codex 0.179 |
 | Local model | [Ollama](https://ollama.com) or LM Studio, running on this Mac | Free | Beta, not tested with a real model |
 | API key | Any server with the OpenAI chat format: OpenAI, OpenRouter, Gemini and others | You pay per request | Beta, not tested with a real account |
@@ -61,8 +61,7 @@ Pick it in the OsmoDive window under "AI Model". On first start OsmoDive checks 
 - OsmoDive never reads your Claude or ChatGPT sign-in. It starts the official command line program, which handles that itself. To see if you are signed in it runs `claude auth status` and `codex login status`.
 - Codex runs with its shell, apps, web search, MCP servers and every other optional feature switched off. If the shell or another known tool stays on, OsmoDive does not start it.
 - API keys are saved in your macOS keychain, one per server. "Get a Key" opens the key page for OpenAI, OpenRouter, Gemini or Anthropic. "Paste" fills the key from your clipboard if it looks like one. "Test" checks it with free calls, such as the model list, never a paid request.
-- With a Claude API key, OsmoDive sends one small request when it starts or when you switch to it, so the rules are cached before you speak. That request is billed too, at about a cent or less. It does not repeat while OsmoDive sits idle.
-- Since this update, quick requests on the Claude plan use Haiku 5.5 for speed. OsmoDive shows this once. To go back, pick Sonnet 5.5 under "Quick model" in AI model.
+- With a Claude API key, OsmoDive sends one small request when it starts or when you switch to it, so the rules are cached before you speak. That request is billed too, at about 2 cents with Sonnet 5.5 and less with Haiku 5.5. It does not repeat while OsmoDive sits idle.
 - Want another model? "Copy Setup Prompt" copies a prompt for Claude Code, Codex or any AI. Paste it there and it walks you through the setup. It tells your AI never to ask for your key: you paste the key into OsmoDive only.
 - Your AI provider's terms apply. Check that yours allows this use of your plan.
 - A small local model will follow the steps less well than a large one.
@@ -72,6 +71,7 @@ Pick it in the OsmoDive window under "AI Model". On first start OsmoDive checks 
 - **Several at once:** start a second or third request while the first one runs. They think at the same time and take turns with the mouse and keyboard. A request for an app that is busy waits. Say "also", "at the same time" or "meanwhile" between separate tasks, such as "send Anna a message and also start a timer for 10 minutes", and they run side by side in the same way, unless one needs the other ("send it", "that one"). Without those words, one request stays one request.
 - **Instant mode:** off at first. Switch it on in the OsmoDive window. Parts you have finished start while you say the rest. In "open Mail, check the inbox, then open Notes", it opens Mail and checks the inbox before you finish. A part is finished when the next one starts with "then", "and then", "also", a comma or a full stop and a command word, or "and" with a new command. A short pause finishes only a short command such as "close this window" or "mute". The part you are still saying waits until you finish. Each part waits for the one before it. A message ("text Anna...", "reply to Tom...") is one part up to "also". Sending, deleting, paying, Return, and anything it would ask about wait until you finish. "Actually", "no" or "stop" holds every part. If you stop part way, or it does not hear your last words, the parts stop.
 - **Stop:** say "stop", or click or press any key. That ends every running request. "Stop listening" ends hands-free.
+- **Your own shortcut:** in the OsmoDive window, open "Listening" and press "Record", then the keys you want. It can be right Option, right Command, right Control, the Globe key, an F-key, or a key with modifiers such as Control+Option+Space. Holding and tapping twice work the same with each. "Reset" brings back right Option. OsmoDive refuses keys you type with and common shortcuts such as Command+C, and says why. It cannot always tell that another app uses the same keys. If both react, pick another one.
 - **Point:** say "this" or "here" with the pointer on something, or look at it with eye tracking on.
 - **Eye tracking (experimental):** rough, an area of the screen rather than a point. Press "Set up again" and follow the dots for about 40 seconds. It then learns from where you click. "Show a ring where I look" shows its guess.
 - **Windows by place:** "close the app above Claude", "go to the window on the left". It works from the places of your open windows and needs no picture.
@@ -79,7 +79,7 @@ Pick it in the OsmoDive window under "AI Model". On first start OsmoDive checks 
 - **Long jobs:** one request can take up to 60 rounds or 20 minutes. It looks at the screen after each round and keeps notes between apps.
 - **Follow-ups:** "no, the other one" works. It remembers the last eight things you asked, what came of them and where, until you quit the app. This stays in memory and is never written to disk.
 - **Interrupt it:** speak while it works and it stops clicking and typing until it knows what you mean. "No, the other one" or "make it blue" changes the running request, and it keeps the steps that were right. A separate wish runs next to it. "Stop" ends everything, and what you say next can correct the stopped request. In hands-free, other voices in the room can hold it still for up to about 10 seconds.
-- **Only after its name:** in hands-free, switch on "Only listen after OsmoDive". Then it ignores all talk that does not start with "OsmoDive". You can also say the name, wait, and then say what you want. "Stop" works without the name. Holding right Option never needs the name.
+- **Only after its name:** in hands-free, switch on "Only listen after OsmoDive". Then it ignores all talk that does not start with "OsmoDive". You can also say the name, wait, and then say what you want. "Stop" works without the name. Holding the talk shortcut never needs the name.
 - **Go back:** "go back to that", "is the download finished?". It returns to the app and window of that request and reads how it stands now. On a website it returns to the window, which may show another page by then.
 - **If it ignores you:** start with "OsmoDive" or "Dive".
 
@@ -129,7 +129,7 @@ When it is off, the events still waiting are deleted and nothing more is sent.
 | `osmodive_speech_engine` | `engine`, `install_seconds`, `load_ms` | The speech model is installed or loaded |
 | `osmodive_task` | `outcome` (finished, failed or cancelled), `steps` (how many actions), `total_ms`, `first_response_ms` (time to the first action), `error_kind` (the error's type name, such as Miss), `lane` (instant, live, plan or strong) | A request ends |
 | `osmodive_error` | `error_type` (the exception's type name), `frames` (up to six function names from the top of the stack, with no file paths), `source` (crash, ui, task, exception or unclean_exit), `fatal` | Something fails that should not |
-| `osmodive_settings_changed` | `setting` (its name), `value` (only for a switch or a choice, such as on, off, never or rightctrl) | You change a setting |
+| `osmodive_settings_changed` | `setting` (its name), `value` (only for a switch or a choice, such as on, off, never or rightctrl; for a shortcut you record only its kind, such as combination, never the keys) | You change a setting |
 
 Error messages are never sent, only type names, because a message can quote a window or a file.
 

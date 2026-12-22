@@ -17,6 +17,8 @@ import SwiftUI
     var pictures: Bool { get }
     func setPictures(_ on: Bool)
     var speechSetup: SpeechSetup { get }
+    /// The shortcut the owner holds to talk.
+    var talkKey: TalkKey { get }
     /// The Parakeet model is on disk.
     var speechInstalled: Bool { get }
     /// The Parakeet helper answered.
@@ -36,7 +38,7 @@ import SwiftUI
 }
 
 extension DiveModel {
-    var doubleTapHint: String { "Double-tap right ⌥ to switch hands-free on or off from anywhere." }
+    var doubleTapHint: String { "Double-tap \(talkKey.shortcut.short) to switch hands-free on or off from anywhere." }
 }
 
 extension Engine: DiveModel {
@@ -47,6 +49,7 @@ extension Engine: DiveModel {
 
 /// Fixed values for the pictures made by --render-ui.
 @MainActor final class PreviewModel: DiveModel {
+    let talkKey = TalkKey()
     @Published var handsFree = false
     @Published var nameOnly = false
     @Published var asks = true

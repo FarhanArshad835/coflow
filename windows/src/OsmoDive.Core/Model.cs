@@ -187,7 +187,7 @@ public static class Keys
         // Mac habits map to their Windows twin, so a model that writes cmd+s still works.
         ["cmd"] = "ctrl", ["command"] = "ctrl", ["control"] = "ctrl", ["option"] = "alt", ["opt"] = "alt",
         ["windows"] = "win", ["super"] = "win", ["meta"] = "win",
-        ["enter"] = "return", ["esc"] = "escape", ["backspace"] = "delete", ["spacebar"] = "space", ["plus"] = "=", ["minus"] = "-",
+        ["enter"] = "return", ["esc"] = "escape", ["backspace"] = "delete", ["spacebar"] = "space", ["plus"] = "=", ["minus"] = "-", ["equal"] = "=", ["equals"] = "=",
         ["del"] = "forwarddelete", ["pgup"] = "pageup", ["pgdn"] = "pagedown",
     };
 
@@ -201,8 +201,15 @@ public static class Keys
         return set;
     }
 
+    /// <summary>A sign on its own means the sign, as on a calculator: "key +" is shift and =, never the = key.</summary>
+    private static readonly Dictionary<string, string[]> Signs = new()
+    {
+        ["+"] = new[] { "shift", "=" }, ["plus"] = new[] { "shift", "=" }, ["*"] = new[] { "shift", "8" }, ["asterisk"] = new[] { "shift", "8" },
+    };
+
     public static List<string>? Parse(string raw)
     {
+        if (Signs.TryGetValue(raw.Trim().ToLowerInvariant(), out var sign)) return sign.ToList();
         var text = raw.ToLowerInvariant();
         foreach (var (a, b) in new[] { ("page up", "pageup"), ("page down", "pagedown"), ("+", " ") }) text = text.Replace(a, b);
         var keys = Text.Split(text, ' ').Select(k => Alias.TryGetValue(k, out var v) ? v : k).ToList();

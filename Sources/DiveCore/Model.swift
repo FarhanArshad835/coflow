@@ -145,18 +145,62 @@ public enum Step: Equatable, Sendable {
 
     /// The control a name means on a new screen. Only one clear match counts: an exact name first, then the start of a label.
     /// Text goes only into fields. Anything else, or two matches, is nil and the AI looks again.
-    public static func find(_ name: String, in targets: [Target], typing: Bool) -> Int? {
+    /// `rows` says which row each control sits in, see `opener`.
+    public static func find(_ name: String, in targets: [Target], typing: Bool, rows: [Int?] = []) -> Int? {
+        let all = matches(name, in: targets, typing: typing, rows: rows)
+        return all.count == 1 ? all[0] : nil
+    }
+
+    /// The name fits more than one control, such as an artist in the sidebar and in the results. Waiting will not settle that: only the AI can choose.
+    public static func several(_ name: String, in targets: [Target], typing: Bool, rows: [Int?] = []) -> Bool { matches(name, in: targets, typing: typing, rows: rows).count > 1 }
+
+    /// Whether to end the search for a name that has no single match. `still`: two reads in a row were the same. `changed`: this is a new screen.
+    /// `waited`: 450 ms went by. A new, still screen that shows the name more than once ends it at once.
+    public static func stopLooking(several: Bool, still: Bool, changed: Bool, waited: Bool) -> Bool { still && (waited || (several && changed)) }
+
+    /// A click on a list row often only selects it. When the row holds a link of its own name, or one single button that starts with it and says more,
+    /// that control is what opens the thing. A row with no name of its own is called after its first button, such as Star, so the same name on a button does not count.
+    /// `rows[i]` is the index of the row that control `i` sits in, nil when it is in none.
+    /// Nil when `i` is not a row, when nothing in it has its name, or when a click there would need a question.
+    public static func opener(_ i: Int, in targets: [Target], rows: [Int?]) -> Int? {
+        guard targets.indices.contains(i), targets[i].role == "row", rows.count == targets.count else { return nil }
+        let name = Router.key(targets[i].label), inside = targets.indices.filter { rows[$0] == i }
+        guard !name.isEmpty else { return nil }
+        func fit(_ j: Int, exact: Bool = true) -> Bool {
+            let label = Router.key(targets[j].label)
+            return ((exact && label == name) || label.hasPrefix(name + " ")) && Safety.check(.click(j + 1), target: targets[j], focus: nil, bundle: "none") == .allow
+        }
+        let links = inside.filter { targets[$0].role == "link" && fit($0) }, buttons = inside.filter { targets[$0].role == "button" }
+        return links.first { Router.key(targets[$0].label) == name } ?? links.first ?? (buttons.count == 1 && fit(buttons[0], exact: false) ? buttons[0] : nil)
+    }
+
+    /// The owner wants something to open, so a last click that changed nothing has not done the job. "Select" and "click" ask for no more than the click.
+    public static func opens(_ request: String) -> Bool {
+        request.range(of: #"(?i)\b(open|show|go to|go back to|take me|bring up|pull up|switch to|play|start|launch|view)\b"#, options: .regularExpression) != nil
+    }
+
+    /// The owner wants the row itself, for a copy, a move or a delete.
+    public static func selects(_ request: String) -> Bool { request.range(of: #"(?i)\b(select|highlight)\b"#, options: .regularExpression) != nil }
+
+    /// Whether the screen answered a click on a row. A row that only became selected leaves the list as it was, apart from a button or two
+    /// that show up under the pointer. `before` and `now` are the controls of the same window.
+    public static func reacted(_ row: Target, before: [Target], now: [Target]) -> Bool {
+        func names(_ all: [Target]) -> Set<String> { Set(all.map { "\($0.role) \($0.label) \($0.checked.map { $0 ? "on" : "off" } ?? "")" }) }
+        let old = names(before), new = names(now)
+        return !now.contains { $0.role == row.role && $0.label == row.label } || old.symmetricDifference(new).count > 2
+    }
+
+    private static func matches(_ name: String, in targets: [Target], typing: Bool, rows: [Int?]) -> [Int] {
         let pool = targets.indices.filter { typing ? targets[$0].isField : targets[$0].role != "window button" }
         let wanted = Router.key(name)
-        guard !wanted.isEmpty else { return nil }
+        guard !wanted.isEmpty else { return [] }
         let exact = pool.filter { i in
             let label = Router.key(targets[i].label), role = Router.key(targets[i].role)
             return !label.isEmpty && (label == wanted || role + " " + label == wanted)
         }
-        if exact.count == 1 { return exact[0] }
-        if exact.count > 1 { return nil }
-        let loose = pool.filter { !targets[$0].label.isEmpty && fits(name, targets[$0]) }
-        return loose.count == 1 ? loose[0] : nil
+        let all = exact.isEmpty ? pool.filter { !targets[$0].label.isEmpty && fits(name, targets[$0]) } : exact
+        // A row and the control in it that opens it are one thing, not two.
+        return typing ? all : Set(all.map { opener($0, in: targets, rows: rows) ?? $0 }).sorted()
     }
 
     /// Whether a name match on a re-scan is the new control, not one the old screen had.
@@ -168,6 +212,14 @@ public enum Step: Equatable, Sendable {
 
     /// A re-scan may land in another app only when the last step meant to open it.
     public static func sameApp(was: Int32, now: Int32, expected: Bool) -> Bool { was == now || expected }
+
+    /// A web step of the same request already put these words in the search field. Typing them again adds them to it ("RadioheadRadiohead").
+    /// Message bodies and pages (textarea) and password fields are never meant. `field` is where the text would go.
+    public static func retypes(_ step: Step, into field: Target?, searched: [String]) -> Bool {
+        guard case .type(_, let text) = step, let field, field.role == "field" || field.role == "search" else { return false }
+        let words = Router.key(text)
+        return !words.isEmpty && searched.contains { Router.key($0) == words }
+    }
 
     /// Two quoted strings, such as "To" "anna@example.com".
     static func pair(_ s: String) -> (String, String)? {
@@ -203,9 +255,12 @@ public enum Keys {
     ]
     public static let modifiers = ["cmd", "ctrl", "option", "shift"]
     private static let alias = ["command": "cmd", "control": "ctrl", "alt": "option", "enter": "return", "esc": "escape",
-                                "backspace": "delete", "spacebar": "space", "plus": "=", "minus": "-"]
+                                "backspace": "delete", "spacebar": "space", "plus": "=", "minus": "-", "equal": "=", "equals": "="]
+    /// A sign on its own means the sign, as on a calculator: "key +" is shift and =, never the = key.
+    private static let signs: [String: [String]] = ["+": ["shift", "="], "plus": ["shift", "="], "*": ["shift", "8"], "asterisk": ["shift", "8"]]
 
     public static func parse(_ raw: String) -> [String]? {
+        if let sign = signs[raw.lowercased().trimmingCharacters(in: .whitespaces)] { return sign }
         var text = raw.lowercased()
         for (a, b) in [("page up", "pageup"), ("page down", "pagedown"), ("+", " ")] {
             text = text.replacingOccurrences(of: a, with: b)
@@ -241,6 +296,9 @@ public enum Prompt {
     - Words come from speech recognition and can be misheard: "airports" may be AirPods.
     - The list shows only what is on screen now. If the thing is not listed, it may be further down: scroll down 25, then look, and repeat until you find it or the steps say the page did not move. Only that note means the end: a list that looks the same does not, so keep scrolling and use read. To answer from, sum up or compare a long page, use scroll down 25 then read, and repeat the same way; text you already read stays in the list. scroll down end goes to the end of the page. scroll down slowly is for an owner who wants to read while it moves; it runs until they say stop.
     - Work like a person at the Mac: do a step, look at the result, and go on until the whole request is finished. If one way fails, try another way.
+    - Go the way a person would. When the owner names a place in an app (a playlist, tab, mailbox, folder, section or setting, such as Liked Songs, Talk, Sent, Downloads or Wi-Fi), click the listed control with that name at once. A listed name beats a search. "Show me", "go to" and "take me to" a place are commands: after the click write done. "This page", "this article" or "this song" is the one open now: work on it, never search for it again.
+    - When the named place is not listed, go where a person would find it: the sidebar, a tab row or a menu in the menu bar. Use a shortcut only when you know it for that app (Spotify Liked Songs: key option+shift+s). Open or scroll there, then look. After a few such tries, say in one short sentence what you could not find, then done.
+    - When the owner asked a question, answer as say "..." and then done. Plain words in the output are never shown.
     - Long jobs are fine: you get up to 60 turns for one request. With more than three parts, first write note "plan: 1 ..., 2 ..., 3 ..." and work through it. Each turn shows only the screen now, so before you leave a page or app, put what you need later (names, numbers, addresses) in a note. Write done only when every part is finished, then say in one short sentence what was done and what was not.
     - notifications opens Notification Center. Then use read to see what is there. Say the important ones shortly, by app. Never open or clear one unless asked.
     - The recent conversation numbers the last requests. back 12 returns to the app and window where request #12 ended, also hours later. "Go back to that", "is it finished?", "check the status of the download": pick the request they mean, write back with its number, then read, then say how it stands now in one short sentence. Never say the old state from memory, and never do the old request again unless asked.

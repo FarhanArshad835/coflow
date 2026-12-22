@@ -31,9 +31,9 @@ public struct ModelRejected: LocalizedError, Equatable {
 /// tools, no MCP servers and no settings: it can only return text.
 public final class ClaudeSession: Brain, @unchecked Sendable {
     public typealias Reply = AsyncThrowingStream<String, Error>.Continuation
-    /// The quick lanes. On 93 offline test requests with these rules, Haiku 5.5 and Sonnet 5.5 each planned 92 right,
-    /// and Haiku wrote its first step about 30 percent sooner (680 ms against 970 ms, median).
-    public static let quickModel = "claude-haiku-5-5", strongModel = "claude-opus-5-5"
+    /// The quick lanes. Haiku 5.5 can write its first step sooner, but on the on-screen bench (2026-12-21) it took two rounds for each
+    /// sum that Sonnet 5.5 did in one, and got one wrong. Offline it planned 19 of 30 sums right, Sonnet 30 of 30.
+    public static let quickModel = "claude-sonnet-5-5", strongModel = "claude-opus-5-5"
     let model: String
     private let quick: Bool
     private let folder: URL
