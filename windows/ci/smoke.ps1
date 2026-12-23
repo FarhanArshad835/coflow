@@ -1,10 +1,10 @@
-# Starts the published OsmoDive.exe on a real Windows runner and checks it stays up.
+# Starts the published Coflow.exe on a real Windows runner and checks it stays up.
 # Proves: the app launches, survives 20 s of idle, keeps one instance, writes no crash log,
 # and a second launch exits on its own. Saves a desktop screenshot for review.
-param([string]$Exe = "out/win-x64/OsmoDive.exe", [string]$Shots = "out/smoke")
+param([string]$Exe = "out/win-x64/Coflow.exe", [string]$Shots = "out/smoke")
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force -Path $Shots | Out-Null
-$logDir = Join-Path $env:LOCALAPPDATA "OsmoDive\logs"
+$logDir = Join-Path $env:LOCALAPPDATA "Coflow\logs"
 
 function Save-Shot($name) {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -19,7 +19,7 @@ function Save-Shot($name) {
 $p = Start-Process -FilePath $Exe -PassThru
 Start-Sleep -Seconds 20
 Save-Shot "after-start"
-if ($p.HasExited) { throw "OsmoDive exited during start (code $($p.ExitCode))" }
+if ($p.HasExited) { throw "Coflow exited during start (code $($p.ExitCode))" }
 
 $second = Start-Process -FilePath $Exe -PassThru
 if (-not $second.WaitForExit(15000)) { throw "A second launch did not hand over to the first and exit" }
