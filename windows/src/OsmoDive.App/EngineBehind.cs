@@ -81,6 +81,7 @@ internal sealed partial class Engine
             case Step.Scroll s:
             {
                 NotBlocked(front);
+                j.Field = null;
                 var area = Eyes.WindowArea(front.Hwnd);
                 Same(front);
                 j.Acted();
@@ -113,6 +114,38 @@ internal sealed partial class Engine
             default: return (false, null);
         }
     }
+
+    /// <summary>
+    /// For the checks: one step in a window behind the owner's, through every usual gate and without the AI. "@Name" stands
+    /// for the number of the control with that name, "?" for the field that a step without a number would take.
+    /// </summary>
+    internal async Task<string> TryBehind(nint window, string line)
+    {
+        var j = new Job(++count, line) { Quiet = true, Behind = window, Touched = true, Field = tried };
+        job = j;
+        try
+        {
+            Behind.Unfold(window);
+            var shot = await Look(j);
+            var at = System.Text.RegularExpressions.Regex.Match(line, "@([^\"]+?)\\s*(?=\"|$)");
+            if (at.Success)
+            {
+                var i = shot.Items.ToList().FindIndex(x => x.Target.Label.StartsWith(at.Groups[1].Value, StringComparison.OrdinalIgnoreCase));
+                if (i < 0) return $"not there: {at.Groups[1].Value} among {string.Join(", ", shot.Targets.Select(t => t.Label).TakeLast(40))}";
+                line = line.Replace(at.Value, (i + 1) + (line.Contains('"') ? " " : ""));
+            }
+            line = line.Replace(" ? ", " ");
+            if (Step.Parse(line) is not { } step) return "not a step: " + line;
+            if (step is Step.Pick pick) (step, shot) = await Picked(j, pick.Name, shot);
+            var did = await Perform(j, step, shot) ?? "needs a new look";
+            await Settled(j);
+            return did;
+        }
+        catch (Miss m) { return "miss: " + m.Text; }
+        catch (DiveError e) { return "refused: " + e.Message; }
+        finally { tried = j.Field; if (job == j) job = null; }
+    }
+    private Item? tried;
 
     /// <summary>The request goes on in this window.</summary>
     private static void Work(Job j, nint hwnd)
@@ -166,10 +199,38 @@ internal sealed partial class Engine
         // Enter at the end sends or moves on, so it stays a key.
         var body = t.Text.TrimEnd('\n'); var enters = t.Text.Length - body.Length;
         var start = await Task.Run(() => screen.TextOf(it.Element), token);
-        var set = body.Length > 0 && await Task.Run(() => Behind.Stay(front.Hwnd, () => screen.SetText(it.Element, body, now.Role == "search")), token);
-        if (!set && body.Length > 0) await Task.Run(() => Behind.Text(front.Hwnd, body, () => { token.ThrowIfCancellationRequested(); if (!Native.IsWindow(front.Hwnd)) throw new Miss("That window is gone."); }), token);
-        await Task.Delay(60, token);
-        var end = await Task.Run(() => screen.TextOf(it.Element), token);
+        void Ok() { token.ThrowIfCancellationRequested(); if (!Native.IsWindow(front.Hwnd)) throw new Miss("That window is gone."); }
+        Task<bool> Set(string text, bool replace) => Task.Run(() => Behind.Stay(front.Hwnd, () => screen.SetText(it.Element, text, replace)), token);
+        Task Letters(string text) => Task.Run(() => Behind.Text(front.Hwnd, text, Ok), token);
+        async Task<string?> Shown()
+        {
+            string? shown = null;
+            for (int n = 0; n < 8; n++) { await Task.Delay(60, token); shown = await Task.Run(() => screen.TextOf(it.Element), token); if (shown is null || shown != start) break; }
+            return shown;
+        }
+        var web = await Task.Run(() => screen.IsWeb(it.Element), token);
+        string? end = start;
+        if (body.Length > 0)
+        {
+            // Pages listen for letters: chat boxes miss text that is only put there, and a length limit counts letters only.
+            if (web && body.Length <= 500 && !body.Contains('\n'))
+            {
+                if (now.Role == "search" && !string.IsNullOrEmpty(start)) { await Set("", true); start = ""; }
+                await Task.Run(() => Behind.Key(front.Hwnd, 0x23), token);
+                await Letters(body);
+                end = await Shown();
+                if (end is not null && end == start) { await Set(body, false); end = await Shown(); }
+            }
+            else
+            {
+                // A line break as a key would send a chat message half way, so this text goes in whole.
+                var set = await Set(body, now.Role == "search");
+                // One letter and Backspace tell the page about it.
+                if (set && web) { await Letters(" "); await Task.Run(() => Behind.Key(front.Hwnd, 0x08), token); }
+                else if (!set && (!web || !body.Contains('\n'))) await Letters(body);
+                end = await Shown();
+            }
+        }
         if (body.Length > 0 && end is not null && !end.Contains(Screen.Even(body), StringComparison.Ordinal))
             return end == start ? $"typed {chars} characters, but the field does not show them: it may not take text in the background" : $"typed {chars} characters, but the field does not show them as written: read it and correct it";
         for (int i = 0; i < enters; i++) await Task.Run(() => Behind.Key(front.Hwnd, 0x0D), token);

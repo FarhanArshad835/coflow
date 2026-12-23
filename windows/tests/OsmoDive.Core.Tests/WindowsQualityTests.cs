@@ -118,6 +118,24 @@ public class WindowsQualityTests
         Assert.False(Launch.IsRobot(null));
     }
 
+    [Theory]
+    [InlineData("open brave", "brave")]
+    [InlineData("Open Brave.", "Brave")]
+    [InlineData("please open up brave", "brave")]
+    [InlineData("can you open the brave app for me?", "brave")]
+    [InlineData("launch brave", "brave")]
+    [InlineData("start brave now", "brave")]
+    [InlineData("open brave browser", "brave browser")]
+    public void ManyWaysToOpenAnApp(string said, string app) =>
+        Assert.Equal(new Step.Open(app), Assert.Single(Assert.IsType<Local.Steps>(new Router().Match(said, 0)).Items));
+
+    [Theory]
+    [InlineData("open brave and search shoes")]
+    [InlineData("start a timer for 5 minutes")]
+    [InlineData("open the file on my desktop")]
+    [InlineData("launch")]
+    public void LongerTasksGoToTheModel(string said) => Assert.Null(new Router().Match(said, 0));
+
     [Fact]
     public void NotificationsKeyByBuild()
     {
