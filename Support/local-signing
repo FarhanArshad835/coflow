@@ -1,0 +1,44 @@
+#!/bin/zsh
+# Makes one signing certificate for this Mac, once, and prints its SHA-1 and its keychain file, one per line.
+# macOS ties Accessibility and the other permissions to the certificate that signed an app. Without a certificate
+# every build looks like a new app and loses them. Support/install runs this when there is no Apple Development certificate.
+# The certificate is self-signed and is trusted for nothing. It lives in its own keychain file with its own random
+# password, only this user can read both, and your login keychain is not touched. Delete the folder to remove it.
+set -e
+umask 077
+folder="${OSMODIVE_SIGNING_DIR:-$HOME/Library/Application Support/OsmoDive/signing}"
+keychain="$folder/osmodive.keychain-db"
+if [ ! -f "$folder/sha1" ]; then
+  mkdir -p "$folder"; chmod 700 "$folder"; rm -f "$folder"/{password,osmodive.keychain-db,new.cnf,new.key,new.crt,new.p12}
+  openssl=/usr/bin/openssl   # the one in macOS: its .p12 files open in every version of `security`
+  $openssl rand -hex 24 > "$folder/password"
+  password="$(<"$folder/password")"
+  cat > "$folder/new.cnf" <<'CNF'
+[req]
+distinguished_name = name
+x509_extensions = signing
+prompt = no
+[name]
+CN = OsmoDive on this Mac
+[signing]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+CNF
+  $openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 7300 -config "$folder/new.cnf" -keyout "$folder/new.key" -out "$folder/new.crt" 2>/dev/null
+  $openssl pkcs12 -export -inkey "$folder/new.key" -in "$folder/new.crt" -name "OsmoDive on this Mac" -out "$folder/new.p12" -passout "file:$folder/password"
+  security create-keychain -p "$password" "$keychain"
+  security set-keychain-settings "$keychain"
+  security unlock-keychain -p "$password" "$keychain"
+  security import "$folder/new.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign >/dev/null
+  security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null 2>&1
+  # Other apps do not need to see it.
+  others=("${(@f)$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')}")
+  if [ -n "${(M)others:#*osmodive.keychain-db}" ]; then security list-keychains -d user -s "${(@)others:#*osmodive.keychain-db}"; fi
+  sha1="$($openssl x509 -in "$folder/new.crt" -noout -fingerprint -sha1 | sed -e 's/.*=//' -e 's/://g')"
+  rm -f "$folder"/new.*
+  print -r -- "$sha1" > "$folder/sha1"   # last: without it the next run starts again
+fi
+security unlock-keychain -p "$(<"$folder/password")" "$keychain"
+print -r -- "$(<"$folder/sha1")"
+print -r -- "$keychain"

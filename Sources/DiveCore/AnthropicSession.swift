@@ -20,7 +20,7 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
     }
 
     private let url: URL, model: String, key: String, strong: Bool, system: String
-    private let net: URLSession
+    private let net: URLSession, door = Preconnect()
     private let lock = NSLock()
     private var work: [UUID: Task<Void, Never>] = [:]
     private var warmed = false
@@ -43,7 +43,9 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
     /// so it costs only the cache write. Later the owner's own requests keep the cache fresh, so an idle Mac costs nothing.
     public func warm() {
         lock.lock(); let first = !warmed; warmed = true; lock.unlock()
-        guard first, var r = try? request(Self.body(model: model, system: system, turn: "App: none\nTargets:\n(none)\nRequest: reply done", picture: nil, strong: strong, stream: false))
+        guard first else { return }
+        door.used()
+        guard var r = try? request(Self.body(model: model, system: system, turn: "App: none\nTargets:\n(none)\nRequest: reply done", picture: nil, strong: strong, stream: false))
         else { return }
         r.timeoutInterval = 20
         let net = net, model = model
@@ -55,6 +57,8 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
             } catch { Self.note("anthropic warm failed: \((error as? URLError)?.code.rawValue ?? -1)") }
         }
     }
+
+    public func wake() { door.open(url, net) }
 
     public func stop() { lock.lock(); let all = work.values; work = [:]; lock.unlock(); all.forEach { $0.cancel() } }
 
@@ -95,7 +99,9 @@ public final class AnthropicSession: Brain, @unchecked Sendable {
 
     private func once(_ turn: String, _ picture: Glimpse?, _ say: (String) -> Void) async throws {
         let r = try request(Self.body(model: model, system: system, turn: turn, picture: picture, strong: strong, stream: true))
+        door.used()
         let (bytes, answer) = try await net.bytes(for: r)
+        defer { door.used() }
         try Self.check((answer as? HTTPURLResponse)?.statusCode ?? 0, model: model)
         var events = MessageEvents()
         for try await line in bytes.lines {

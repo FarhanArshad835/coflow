@@ -298,7 +298,7 @@ struct SpeechRow<M: DiveModel>: View {
 
 // MARK: - Listening
 
-/// Speech, hands-free, Instant mode, the Voice connector (Gemini Live, ElevenLabs, OpenAI Realtime) and eye tracking.
+/// Speech, hands-free, Instant mode, the Voice connector (Gemini Live, ElevenLabs, OpenAI Realtime), spoken replies and eye tracking.
 private struct ListeningPage<M: DiveModel>: View {
     @ObservedObject var engine: M
     var body: some View {
@@ -317,10 +317,11 @@ private struct ListeningPage<M: DiveModel>: View {
         }
         SettingsSection("While you talk", footer: "Works when you hold right ⌥ and in hands-free.") {
             ToggleRow(title: "Instant mode", symbol: "bolt.fill", tint: .yellow,
-                      detail: "Each finished part starts while you say the rest. Sending, deleting and paying wait until you finish.",
+                      detail: "It acts while you still talk. Sending, deleting and paying wait until you finish.",
                       badge: "Beta", isOn: $engine.instant)
         }
         VoiceSettings(engine: engine)
+        SpokenRepliesSettings(engine: engine)
         SettingsSection("Eye tracking") {
             SettingRow("Eye tracking", symbol: "eye.fill", tint: .teal, detail: "Say “open this” and look at it. Uses the camera while OsmoDive listens. Camera pictures stay on this Mac.", badge: "Experimental") {
                 Toggle("Eye tracking", isOn: Binding(get: { engine.eyes }, set: { engine.setEyes($0) })).toggleStyle(.switch).labelsHidden().controlSize(.small)
@@ -392,10 +393,14 @@ private struct ActionsPage<M: DiveModel>: View {
 
 private struct GeneralPage: View {
     let trusted: Bool
+    @AppStorage(MenuBarOnly.key) private var menuBarOnly = false
     var body: some View {
-        PageHeader(title: "General", line: "Updates, privacy and permissions.")
+        PageHeader(title: "General", line: "Menu bar, updates, privacy and permissions.")
+        SettingsSection("Menu bar") {
+            ToggleRow(title: MenuBarOnly.title, symbol: "menubar.rectangle", tint: .dive, detail: MenuBarOnly.note, isOn: $menuBarOnly)
+        }
         SettingsSection("Updates") { UpdateToggle() }
-        SettingsSection("Privacy") { UsageToggle() }
+        SettingsSection("Privacy") { PrivacyToggle(); UsageToggle() }
         SettingsSection("Permissions") {
             SettingRow("Accessibility", symbol: "accessibility", tint: .blue, detail: trusted ? "On. OsmoDive can click and type." : "Off. OsmoDive cannot click or type yet.") {
                 Button("Open Settings") { openAccessibilitySettings() }

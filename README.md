@@ -44,14 +44,17 @@ Support/install
 
 On Apple silicon, OsmoDive then offers Parakeet speech (recommended, about 2.5 GB) on the Home page of its window. Click "Set Up" and keep the app open. It installs on its own, with no Homebrew needed, and starts Parakeet when it finishes. Until then holding right Option uses Apple's speech recognition. You can also run `Support/setup-speech` in this folder.
 
-Then allow three things when macOS asks: **Accessibility** (to read controls and click), **Microphone** and **Speech Recognition**. Eye tracking also asks for the camera, and "Look at pictures" for **Screen & System Audio Recording**. Both only if you turn them on. macOS wants OsmoDive reopened after you allow pictures, and may ask you again from time to time. Without an Apple Development certificate (free with an Apple ID in Xcode), `Support/install` signs the app ad hoc, so macOS asks again after each new build.
+Then allow three things when macOS asks: **Accessibility** (to read controls and click), **Microphone** and **Speech Recognition**. Eye tracking also asks for the camera, and "Look at pictures" for **Screen & System Audio Recording**. Both only if you turn them on. macOS wants OsmoDive reopened after you allow pictures, and may ask you again from time to time. Updates keep these permissions, because `Support/install` signs every build with the same certificate: your Apple Development certificate if you have one, or one it makes for this Mac and keeps in `~/Library/Application Support/OsmoDive/signing`. An Apple certificate is the stronger choice: a program that already runs as you could read the password of the one made for this Mac and sign an app that macOS takes for OsmoDive. If you installed 0.7.0 or earlier without an Apple certificate, macOS asks one last time after the next update.
+
+## Menu bar only
+Turn on "Menu bar only" under General to keep OsmoDive out of the Dock. It then starts without a window, and holding the talk key works as usual. "Show OsmoDive" in the menu bar menu, or opening the app again, brings the window and the Dock icon back until you close the window. The window still opens at start while Accessibility is off. The switch is off by default.
 
 ## Updating
 OsmoDive asks GitHub for the newest release when it starts and once a day. Only that request is made, with no sign-in and nothing about you. When a newer version is out, the OsmoDive window and the menu bar icon show "Update available" with an Update button.
 
 - **Update** opens Terminal and runs `git pull --ff-only` and `Support/install` in the clone you installed from, then OsmoDive opens again.
 - **If the clone has your own changes,** is on another branch or has moved, Update opens the [releases page](https://github.com/shreyvaughn/osmodive/releases) instead. Update it by hand with `git pull && Support/install`.
-- **To switch it off,** turn off "Check for updates" in the OsmoDive window.
+- **To switch it off,** turn off "Check for updates" in the OsmoDive window, or turn on [private mode](#private-mode).
 
 Each release comes from the `VERSION` file. When a change to it reaches `main`, CI tags it and publishes a GitHub Release with the Windows zips.
 
@@ -90,10 +93,21 @@ By default OsmoDive turns your speech into text on your Mac and speaks its own a
 - Holding right Option still uses OsmoDive's own speech. So does hands-free.
 - Keys are saved in your macOS keychain.
 
+### Spoken replies
+OsmoDive says its short answers out loud. Under Listening > Spoken replies you choose when (off, in hands-free, which is the default, or always), the voice, and the speed. Play Sample lets you hear it.
+
+**Talk while it works** is off by default. Switch it on and OsmoDive says a short line such as "On it" when a request needs more than 1.5 seconds, and "Still working on it" on long ones. The lines are fixed, so they need no extra AI turn, and the work goes on while it speaks. In hands-free it stays quiet when the microphone has no echo cancelling, so "stop" is always heard.
+
+- **A Mac voice** is the default. Automatic picks the best one installed for your language. Premium voices sound far better and are a free download: System Settings > Accessibility > Read & Speak (Spoken Content on older macOS) > System voice > Manage Voices. With a Personal Voice made on this Mac, click Allow and it joins the list.
+- **ElevenLabs** speaks with any of your ElevenLabs voices, including cloned ones. It uses the same ElevenLabs key as the Voice connector. ElevenLabs bills you.
+- **Your own server** with the OpenAI speech format, such as [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) on this Mac (`http://localhost:8880/v1`, model `kokoro`, voice `af_heart`) or OpenRouter. Plain `http` works only for localhost.
+
+With ElevenLabs, or a server that is not on this Mac, the text OsmoDive speaks goes to that company. If a cloud voice fails or sends no sound within 4 seconds, the Mac voice says the line and the settings show why. In private mode a cloud voice is not used: the Mac voice speaks instead. A server at localhost still works. The connected speech-to-speech conversation keeps its own voice.
+
 ## Use it
 - **Talk:** hold right Option, or tap it twice for hands-free. Letting go ends a request. In hands-free, a short pause ends it.
 - **Several at once:** start a second or third request while the first one runs. They think at the same time and take turns with the mouse and keyboard. A request for an app that is busy waits. Say "also", "at the same time" or "meanwhile" between separate tasks, such as "send Anna a message and also start a timer for 10 minutes", and they run side by side in the same way, unless one needs the other ("send it", "that one"). Without those words, one request stays one request.
-- **Instant mode:** off at first. Switch it on in the OsmoDive window. Parts you have finished start while you say the rest. In "open Mail, check the inbox, then open Notes", it opens Mail and checks the inbox before you finish. A part is finished when the next one starts with "then", "and then", "also", a comma or a full stop and a command word, or "and" with a new command. A short pause finishes only a short command such as "close this window" or "mute". The part you are still saying waits until you finish. Each part waits for the one before it. A message ("text Anna...", "reply to Tom...") is one part up to "also". Sending, deleting, paying, Return, and anything it would ask about wait until you finish. "Actually", "no" or "stop" holds every part. If you stop part way, or it does not hear your last words, the parts stop.
+- **Instant mode:** off at first. Switch it on in the OsmoDive window. Parts you have finished start while you say the rest. In "open Mail, check the inbox, then open Notes", it opens Mail and checks the inbox before you finish. A part is finished when the next one starts with "then", "and then", "also", a comma or a full stop and a command word, or "and" with a new command. In hands-free, a short pause finishes only a short command such as "close this window" or "mute". While you hold the key, a breath of about half a second finishes "zoom in" or "switch to Mail" too, and about one second finishes "click Save", "search for Coldplay" or "play the first song", so it acts before you let go. If you then add words to that part ("search for Pink... Floyd"), it holds still and carries on with the full words. A part that was already done is not undone: it tells you, and does what you said in the end. "Search for Coldplay" with Spotify in front uses no AI. The part you are still saying waits until you finish. Each part waits for the one before it. A message ("text Anna...", "reply to Tom...") is one part up to "also". Sending, deleting, paying, Return, and anything it would ask about wait until you finish. "Actually", "no" or "stop" holds every part. If you stop part way, or it does not hear your last words, the parts stop.
 - **Stop:** say "stop", or click or press any key. That ends every running request. "Stop listening" ends hands-free.
 - **Your own shortcut:** in the OsmoDive window, open "Listening" and press "Record", then the keys you want. It can be right Option, right Command, right Control, the Globe key, an F-key, or a key with modifiers such as Control+Option+Space. Holding and tapping twice work the same with each. "Reset" brings back right Option. OsmoDive refuses keys you type with and common shortcuts such as Command+C, and says why. It cannot always tell that another app uses the same keys. If both react, pick another one.
 - **Point:** say "this" or "here" with the pointer on something, or look at it with eye tracking on.
@@ -107,7 +121,9 @@ By default OsmoDive turns your speech into text on your Mac and speaks its own a
 - **Go back:** "go back to that", "is the download finished?". It returns to the app and window of that request and reads how it stands now. On a website it returns to the window, which may show another page by then.
 - **If it ignores you:** start with "OsmoDive" or "Dive".
 
-It starts before you finish the sentence: "Open Spotify and..." opens Spotify while you say the rest. Everything else waits for your last word, unless Instant mode is on. While you talk the AI may already plan. With a plan or an API key, those early plans count as usage (up to three per request with Claude or ChatGPT, one with an API key, none with a local model).
+It starts before you finish the sentence: "Open Spotify and..." opens Spotify while you say the rest. Everything else waits for your last word, unless Instant mode is on. While you talk the AI may already plan. With a plan or an API key, those early plans count as usage (up to three per request with Claude or ChatGPT, one with an API key, none with a local model). In a request with several rounds it also starts the next round while the new screen settles. If the screen turns out different, that answer is dropped, and it still counts as usage (at most two per request with Claude or ChatGPT, one with an API key, none with a local model).
+
+With an API key it opens the connection to your AI server when you start to talk. That is an empty request: it holds no key, no words and nothing from the screen.
 
 Hands-free is off at launch. It switches off when the screen locks or sleeps, and after 30 quiet minutes. It lets go of the microphone while another app records.
 
@@ -118,7 +134,7 @@ OsmoDive listens in English unless you pick another language under Listening > L
 - **Live words while you talk come from macOS.** Only English comes installed for dictation on the Mac. Add your language under System Settings > Keyboard > Dictation and the words show while you speak. Until then, Parakeet writes the whole request when you let go of right Option.
 - **Safety in every language at once.** Buttons that send, pay, delete, buy, install or sign out ask first in English, Czech, Slovak, German, Polish, French, Spanish, Italian, Portuguese and Dutch, whatever language you speak, because apps show buttons in the language of your Mac. The lists are in `Sources/DiveCore/Words.swift`; additions are welcome.
 - **What you say counts in English and your language.** Spoken stop, stop listening, yes and no work in both. Other languages' words never count, so a Spanish "para" on TV does not stop an English speaker's work, and English behaves exactly as before. A spoken yes only ever answers while you hold right Option. Lone short words are the hardest thing for Parakeet v3, so "Stop" is the surest way to stop in any language.
-- The AI answers in the language you speak. Spoken replies in hands-free use a macOS voice for your language.
+- The AI answers in the language you speak. Spoken replies use the best installed macOS voice for your language, or the voice you chose under Spoken replies.
 - More languages Parakeet v3 hears (Danish, Greek, Swedish, Ukrainian and others) can join with their words in `Words.swift`.
 
 ## Built-in voice commands
@@ -172,17 +188,30 @@ Simple commands send nothing. For everything else, your chosen AI gets:
 - the names and places of your open windows, when you talk about where something is
 - a picture of one window or the whole screen, only with "Look at pictures" on and only when a request needs to see. It can hold anything visible there, such as messages. OsmoDive leaves its own window and known password apps out, and never saves a picture to disk
 
+With ElevenLabs or a server that is not on this Mac as the voice for spoken replies (off at first), that company gets the text OsmoDive speaks, such as "Opened Notes" or a short answer about your screen. The Mac voice and a server at localhost keep it on your Mac.
+
 With a connected voice model (off at first), that company also gets your voice while the conversation is on, the requests its model passes on and, when the model asks, the name of the app in front with the names of its controls and its visible text.
 
 In hands-free, talk that is not a command also goes to the AI, which is told to ignore it. With "Only listen after OsmoDive" on, talk without the name stays on your Mac. Anything said near the microphone could also lead to a picture while "Look at pictures" is on. Audio leaves the Mac only with a connected voice model. Camera pictures never leave the Mac. With a local model and OsmoDive's own voice, this list goes only to that model on your Mac. Websites and searches you ask for open in your browser as usual.
 
 OsmoDive has no account and no server of its own. Timings are written to `~/Library/Logs/Dive/timings.jsonl` on your Mac, without your words. Anonymous usage data, with nothing from the list above, is described in [Privacy and analytics](#privacy-and-analytics).
 
+## Private mode
+Private mode is one switch under General > Privacy that stops OsmoDive's own background traffic on the Mac. It is off until you turn it on. While it is on:
+
+- **No usage data:** OsmoDive sends no anonymous usage data and deletes the random install ID.
+- **No update checks:** OsmoDive stops asking GitHub for new versions, so update by hand with `git pull && Support/install`.
+- **A quieter Claude Code:** OsmoDive starts it with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which turns off its telemetry, error reports and auto-updater. Changing the switch stops a running request and restarts the AI.
+
+**What still leaves your Mac:** everything in [What leaves your Mac](#what-leaves-your-mac). Your requests, with the names of controls on screen, still go to the AI you chose, the empty request that opens its connection still goes out when you use an API key, and your audio still goes to a voice model if you connected one. Spoken replies use the Mac voice instead of a cloud voice; a speech server at localhost still works. Set up buttons still download what they install, and links open in your browser. Codex, for the ChatGPT choice, has its own settings for what it sends.
+
+To set it from Terminal, run `OSMODIVE_PRIVATE=1 Support/install`, or `OSMODIVE_PRIVATE=0` to turn it off. The Windows app does not have private mode yet.
+
 ## Privacy and analytics
 OsmoDive sends anonymous usage data so we can see what breaks, what is slow and which features people use. It is on by default, and one switch turns it off. It never sends what you said or typed, your speech, your screen or what is on it, the names of apps you open, window titles or file paths.
 
 **How to turn it off:**
-- Mac: in the OsmoDive window, switch off "Share anonymous usage data".
+- Mac: in the OsmoDive window, switch off "Share anonymous usage data", or turn on [private mode](#private-mode).
 - Windows: in settings, set "Share anonymous usage data" to Off.
 - Anywhere: set the environment variable `OSMODIVE_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. Either one overrides the switch.
 
@@ -232,7 +261,7 @@ The full comparison with Freefall, Opensky, TipTour and other open source Skydiv
 1. Key down: the app scans the front window while you talk (`Screen.swift`).
 2. Speech becomes text on the Mac (`Speech/`). Apple shows live words and NVIDIA Parakeet decides the final text.
 3. `Router.swift` runs simple commands with no AI call.
-4. Anything else goes to the AI as a numbered list of control names. It answers with one step per line, and each step runs as it arrives.
+4. Anything else goes to the AI as a numbered list of control names. It answers with one step per line, and each step runs as it arrives. If it needs another look, the next turn starts on the first good read of the new screen and is used only if two later reads agree (`NextTurn.swift`).
 5. When names are not enough, the AI can ask for a picture (`Look.swift`), if you allow it.
 6. `Safety.swift` checks every step.
 

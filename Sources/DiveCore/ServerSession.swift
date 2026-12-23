@@ -4,7 +4,7 @@ import Foundation
 /// Each request stands alone, so one object can answer several at once.
 public final class ServerSession: Brain, @unchecked Sendable {
     private let server: URL, url: URL, model: String, key: String?, local: Bool, system: String
-    private let net: URLSession
+    private let net: URLSession, door = Preconnect()
     private let lock = NSLock()
     private var work: [UUID: Task<Void, Never>] = [:]
     /// Found on the first request to a local server.
@@ -60,6 +60,8 @@ public final class ServerSession: Brain, @unchecked Sendable {
             }
         }
     }
+
+    public func wake() { if !local { door.open(server, net) } }
 
     public func stop() { lock.lock(); let all = work.values; work = [:]; lock.unlock(); all.forEach { $0.cancel() } }
 
@@ -129,7 +131,9 @@ public final class ServerSession: Brain, @unchecked Sendable {
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let key, !key.isEmpty { r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         r.httpBody = try JSONSerialization.data(withJSONObject: body(turn, picture, kind, warm: warm))
+        door.used()
         let (bytes, answer) = try await net.bytes(for: r)
+        defer { door.used() }
         // The server's own words are not shown: they can repeat part of a key.
         switch (answer as? HTTPURLResponse)?.statusCode ?? 0 {
         case 200: break

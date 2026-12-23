@@ -45,6 +45,20 @@ import SwiftUI
             ("window-listening-all-on", window(model { $0.handsFree = true; $0.nameOnly = true; $0.eyes = true; $0.showEyes = true; $0.instant = true }, .listening, height: 900)),
             ("window-listening-czech", window(model { $0.language = SpeechLanguage.saved("cs-CZ") }, .listening, height: 760)),
             ("window-listening-no-speech", window(model { $0.speechInstalled = false; $0.speechReady = false }, .listening)),
+            ("window-spoken-basic-voices", window(model(), .listening, height: 1500)),
+            ("window-spoken-premium-voices", window(model { $0.speaker = Speaker(preview: SpokenReplies(when: .always, voice: .system("com.apple.voice.premium.en-US.Ava")), voices: [
+                SystemVoice(id: "personal.1", name: "My Voice", language: "en-US", quality: .premium, personal: true),
+                SystemVoice(id: "com.apple.voice.premium.en-US.Ava", name: "Ava", language: "en-US", quality: .premium),
+                SystemVoice(id: "com.apple.voice.enhanced.en-US.Evan", name: "Evan", language: "en-US", quality: .enhanced),
+                SystemVoice(id: "com.apple.voice.compact.en-US.Samantha", name: "Samantha", language: "en-US", quality: .compact),
+            ], personal: .allowed) }, .listening, height: 1500)),
+            ("window-spoken-elevenlabs", window(model {
+                $0.speaker = Speaker(preview: SpokenReplies(voice: .elevenlabs(voice: "abc123"), speed: .faster), voices: [], problem: "No sound from ElevenLabs within 4 seconds.")
+                $0.speaker.setPreview(cloudVoices: [CloudVoice(id: "abc123", name: "My clone", category: "cloned"), CloudVoice(id: "def456", name: "George", category: "premade")], listLine: "2 voices")
+            }, .listening, height: 1600)),
+            ("window-spoken-kokoro", window(model { $0.speaker = Speaker(preview: SpokenReplies(voice: SpokenSettingsLinks.kokoro), voices: [], privateMode: true) }, .listening, height: 1600)),
+            ("window-spoken-server-private", window(model { $0.speaker = Speaker(preview: SpokenReplies(voice: .server(address: "https://openrouter.ai/api/v1", model: "openai/gpt-speech", voice: "alloy")), voices: [], privateMode: true) }, .listening, height: 1600)),
+            ("window-spoken-off", window(model { $0.speaker = Speaker(preview: SpokenReplies(when: .off), voices: []) }, .listening, height: 1400)),
             ("window-ai-claude", window(model(), .ai)),
             ("window-ai-claude-key", ai(.claudeKey(), found, height: 1000) { $0.key = "sk-ant-api03-000000000000000000"; $0.check = KeyCheck(ok: true, line: "The key works and the model is there.") }),
             ("window-ai-chatgpt-rejected", window(model { $0.ai = ModelChoice(.chatgpt, model: "gpt-4.1-nano"); $0.aiProblem = ModelRejected(model: "gpt-4.1-nano").localizedDescription }, .ai, height: 860, connections: Connections(claude: .ready, chatgpt: .ready, local: nil))),

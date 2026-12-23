@@ -7,9 +7,12 @@ public protocol Brain: AnyObject {
     func stop()
     /// Drops a picture that is still part of the conversation.
     func forget()
+    /// The owner starts to talk: get a sleeping connection ready. Free, and safe to call often.
+    func wake()
 }
 public extension Brain {
     func forget() {}
+    func wake() {}
     func lines(for turn: String) -> AsyncThrowingStream<String, Error> { lines(for: turn, picture: nil) }
 }
 
@@ -43,14 +46,14 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
     private var input: FileHandle?
     private var buffer = Data()
     private var text = ""
-    private var turns = 0
+    private(set) var turns = 0
     private var turnID = 0
     private var answers = 0
     private var lastWord = ContinuousClock.now
     private var reply: Reply?
     private var busy = false
     private var pictured = false, stale = false
-    private var waiting: [(String, Glimpse?, Reply)] = []
+    private var waiting: [(String, Glimpse?, Reply, UUID)] = []
 
     public init(model: String, quick: Bool, folder: URL, apps: [String] = []) {
         self.model = model; self.quick = quick; self.folder = folder; system = Prompt.instructions(apps: apps)
@@ -66,9 +69,12 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
 
     /// The owner's plan login only. API keys and other Claude settings stay out, so no request is billed to a key.
     /// A login kept in another folder, or a long-lived plan token, still works. An npm install finds its node.
-    static func environment(_ path: String) -> [String: String] {
-        let keep: Set<String> = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]
-        var env = ProcessInfo.processInfo.environment.filter { keep.contains($0.key) || (!$0.key.hasPrefix("CLAUDE") && !$0.key.hasPrefix("ANTHROPIC")) }
+    /// The owner's own opt-out of Claude Code's non-essential traffic is kept, and private mode turns it on.
+    static func environment(_ path: String, privateMode: Bool = Privacy.current,
+                            from base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        let keep: Set<String> = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
+        var env = base.filter { keep.contains($0.key) || (!$0.key.hasPrefix("CLAUDE") && !$0.key.hasPrefix("ANTHROPIC")) }
+        if privateMode { env.merge(Privacy.quietClaude) { _, quiet in quiet } }
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().deletingLastPathComponent().path
         env["PATH"] = "\((path as NSString).deletingLastPathComponent):\(real):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         return env
@@ -82,7 +88,13 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
 
     public func lines(for turn: String, picture: Glimpse?) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { out in
-            queue.async { self.waiting.append((turn, picture, out)); self.next() }
+            let id = UUID()
+            // A turn nobody waits for any more is not sent. One that already runs ends by itself.
+            out.onTermination = { [weak self] end in
+                guard case .cancelled = end, let self else { return }
+                self.queue.async { self.waiting.removeAll { $0.3 == id } }
+            }
+            queue.async { self.waiting.append((turn, picture, out, id)); self.next() }
         }
     }
 
@@ -106,7 +118,7 @@ public final class ClaudeSession: Brain, @unchecked Sendable {
 
     private func next() {
         guard !busy, !waiting.isEmpty else { return }
-        let (turn, picture, out) = waiting.removeFirst()
+        let (turn, picture, out, _) = waiting.removeFirst()
         do { try start() } catch { out.finish(throwing: error); return next() }
         busy = true; text = ""; turns += 1; reply = out
         turnID += 1; answers = 0; lastWord = .now

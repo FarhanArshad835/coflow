@@ -59,7 +59,16 @@ public enum Clauses {
     private static let fixesAfterStop: Set<String> = ["no", "not", "nope", "stop", "cancel", "instead", "wait", "sorry", "rather"]
     /// A pause ends a command with these. A search or a message can go on after a breath, and opening is done by `Live`.
     /// "Go back", "turn on" and "switch to" can go on after a breath, so they are not here.
-    static let pauseEnds: Set<String> = ["close", "quit", "mute", "unmute", "pause", "resume", "skip", "scroll", "minimize", "maximize", "hide", "save", "undo", "copy", "paste"]
+    public static let pauseEnds: Set<String> = ["close", "quit", "mute", "unmute", "pause", "resume", "skip", "scroll", "minimize", "maximize", "hide", "save", "undo", "copy", "paste"]
+    /// While the talk key is held, a short pause also ends these: they only move around, and anything risky still waits for the end.
+    public static let holdEnds: Set<String> = pauseEnds.union(["switch", "go", "zoom"])
+    /// With a longer pause also these. A breath in "search for Coldplay on Spotify" or "click the blue button" is not the end.
+    public static let longHoldEnds: Set<String> = holdEnds.union(["click", "tap", "select", "choose", "search", "google", "find", "look", "play", "show", "check", "read", "press"])
+    /// "Go back" and "look up" can still get their object, so these need one more word.
+    private static let needMore: Set<String> = ["go", "look", "show", "switch"]
+    /// After "search for Coldplay and", one of these with a word like "the" starts a new command: "and play the first song".
+    private static let onResult: Set<String> = ["play", "click", "select", "read", "show", "tell", "save", "copy", "download"]
+    private static let pointsAt: Set<String> = ["the", "it", "its", "their", "his", "her", "this", "that", "them", "me", "first"]
     /// Done with no more words.
     private static let bare: Set<String> = ["undo", "save", "pause", "resume", "skip", "mute", "unmute", "paste", "copy"]
 
@@ -124,8 +133,9 @@ public enum Clauses {
         return !x.isEmpty && x == y && verbs.contains(x[0])
     }
 
-    /// `paused`: the owner stopped talking for a moment, which can close the last command too.
-    public static func split(_ text: String, paused: Bool = false) -> [Clause] {
+    /// `paused`: the owner stopped talking for a moment, which can close the last command too, when it starts with one of `ends`.
+    /// `done`: the commands that already started, in order. "And" after one of those starts a new command: "click 7", a pause, "and click 8".
+    public static func split(_ text: String, paused: Bool = false, ends: Set<String> = pauseEnds, done: [String] = []) -> [Clause] {
         let w = words(text)
         guard !w.isEmpty else { return [] }
         var out: [Clause] = []
@@ -140,7 +150,8 @@ public enum Clauses {
         }
         var i = 0
         while i < w.count {
-            if i > from, let (next, kind, skip) = boundary(w, i, from: from, verb: verb, dictates: dictates, paused: paused) {
+            if i > from, let (next, kind, skip) = boundary(w, i, from: from, verb: verb, dictates: dictates, paused: paused)
+                ?? (dictates || out.count >= done.count ? nil : after(w, i, done[out.count] == key(String(text[w[from].raw.lowerBound..<w[i - 1].raw.upperBound])))) {
                 close(i, .words)
                 from = i + skip; joiner = kind; i = from
                 verb = kind == .correction ? nil : w[next].key
@@ -158,10 +169,16 @@ public enum Clauses {
         }
         // The last command is closed only by a pause, and only when nothing more can belong to it.
         let last = w.count - 1
-        let ends = paused && !dictates && verb.map(pauseEnds.contains) == true && OpenTalk.pause(after: w[last].key) < 1
-            && (last > from || bare.contains(w[last].key))
+        let whole = verb.map { v in last > from + (!pauseEnds.contains(v) && needMore.contains(v) ? 1 : 0) || bare.contains(w[last].key) } ?? false
+        let ends = paused && !dictates && verb.map(ends.contains) == true && OpenTalk.pause(after: w[last].key) < 1 && whole
         close(w.count, ends ? .pause : nil)
         return out
+    }
+
+    /// "And" straight after a command that already started, with a whole command after it.
+    private static func after(_ w: [Word], _ i: Int, _ started: Bool) -> (Int, Joiner, Int)? {
+        guard started, w[i].key == "and", let v = command(w, i + 1), v + 1 < w.count || bare.contains(w[v].key) else { return nil }
+        return (v, .and, v - i)
     }
 
     /// Whether a new command starts at word `i`. Returns the command word, the kind of join, and how many joining words to skip.
@@ -188,6 +205,12 @@ public enum Clauses {
         // "And" needs a whole command on both sides: "open Mail and reply to Anna", never "find and open it".
         if w[i].key == "and", !dictates, i - own >= 2, let v = command(w, i + 1), !content.contains(w[v].key), !named.contains(verb ?? "") || apps.contains(w[v].key),
            v + 1 < w.count || bare.contains(w[v].key) { return (v, .and, v - i) }
+        // "Open Calculator and click seven": the app opens first, whatever comes after. "Open the first mail and click reply" needs one plan.
+        if w[i].key == "and", !dictates, verb == "open" || verb == "launch", 2...3 ~= i - own, !pointsAt.contains(w[own + 1].key), !["a", "an", "my"].contains(w[own + 1].key),
+           let v = command(w, i + 1), ["click", "select", "scroll"].contains(w[v].key), v + 1 < w.count { return (v, .and, v - i) }
+        if w[i].key == "and", !dictates, i - own >= 2, ["search", "find", "look", "google"].contains(verb ?? ""), !w[from..<i].contains(where: { $0.key == "how" }),
+           let v = command(w, i + 1), onResult.contains(w[v].key),
+           v + 1 < w.count, pointsAt.contains(w[v + 1].key) { return (v, .and, v - i) }
         if stop, let v = command(w, i), need.contains(w[v].key) { return (v, .sentence, v - i) }
         if comma, !dictates, let v = command(w, i), !content.contains(w[v].key) { return (v, .comma, v - i) }
         return nil
@@ -212,23 +235,35 @@ public enum Clauses {
         }
     }
 
+    /// Words between two commands. They do not change the one before them.
+    static let joining: Set<String> = ["and", "then", "also", "next", "after", "please"]
+
     /// Follows the words while the owner talks and says which commands can start now, in order.
     public struct Tracker: Sendable {
         /// Keys of the commands already started or handled, in order.
         public private(set) var started: [String] = []
         /// A correction or "stop" was heard, or the words changed under a started command. Nothing more starts.
         public private(set) var held = false
+        /// More words follow the last command that a pause started, so they may change it. It holds still until they turn out to be a new command.
+        public private(set) var growing = false
         private var last: [String] = []
         public init() {}
 
         /// The closed commands that are new and the same as in the words before, so a misheard word is not acted on.
-        public mutating func feed(_ text: String, paused: Bool) -> [Clause] {
-            let all = Clauses.split(text, paused: paused)
+        public mutating func feed(_ text: String, paused: Bool, ends: Set<String> = Clauses.pauseEnds) -> [Clause] {
+            let all = Clauses.split(text, paused: paused, ends: ends, done: started)
             let closed = all.filter(\.closed), keys = closed.map(\.key)
             defer { last = keys }
             if all.contains(where: \.corrects) { held = true }
-            if !keys.starts(with: started) { held = true }
-            guard !held else { return [] }
+            growing = false
+            if !keys.starts(with: started) {
+                // The last command that started is open again because the owner talks on.
+                if let tail = all.last, !tail.closed, let s = started.last, keys == Array(started.dropLast()), tail.key == s || tail.key.hasPrefix(s + " ") {
+                    let more = tail.key.dropFirst(s.count).split(separator: " ").map(String.init)
+                    growing = !more.allSatisfy(Clauses.joining.contains)
+                } else { held = true }
+            }
+            guard !held, !growing, keys.count >= started.count else { return [] }
             var ready: [Clause] = []
             for (n, c) in closed.enumerated().dropFirst(started.count) {
                 let stable = c.closer == .pause || (last.count > n && last[n] == c.key)
@@ -296,7 +331,7 @@ public enum Clauses {
         // Words that are not a request do not match the parts, so they stop and nothing new starts.
         case .ignore, .off: e.drop = running; return e
         }
-        let final = split(said, paused: true)
+        let final = split(said, paused: true, done: started.map(\.key))
         if let last = final.last, OpenTalk.kind(last.text) == .stop { e.halt = true; return e }
         // Match final commands to started parts by their words, in order, so an extra command first does not shift the rest.
         var next = 0, unmatched: [Int] = [], matchedAt: [Int: Int] = [:]
@@ -334,12 +369,14 @@ public struct Utterance: Sendable {
     public private(set) var open = false
     /// A correction was heard: the parts hold still until the end.
     public private(set) var held = false
+    /// The words may still change the last part, so the parts hold still for now.
+    public private(set) var growing = false
     /// The owner stopped everything part way through. Nothing more starts from these words.
     public private(set) var hushed = false
     public init() {}
 
     /// New words begin. True when the last request never ended cleanly, so its parts must stop.
-    public mutating func begin() -> Bool { defer { open = false; held = false; hushed = false }; return open }
+    public mutating func begin() -> Bool { defer { open = false; held = false; growing = false; hushed = false }; return open }
     /// The id a new part shares, or nil after a stop.
     public mutating func part() -> Int? {
         guard !hushed else { return nil }
@@ -347,13 +384,14 @@ public struct Utterance: Sendable {
         return id
     }
     public mutating func hold() { if open { held = true } }
-    public mutating func stop() { open = false; held = false; hushed = true }
+    public mutating func grow(_ on: Bool) { growing = open && on }
+    public mutating func stop() { open = false; held = false; growing = false; hushed = true }
     /// The end of talk, clean or not. True when parts were started from these words.
-    public mutating func end() -> Bool { defer { open = false; held = false }; return open }
+    public mutating func end() -> Bool { defer { open = false; held = false; growing = false }; return open }
     /// A part of this request while it is still being said.
     public func talking(_ part: Int?) -> Bool { open && part != nil && part == id }
     /// Whether this part may click and type now. Nil for requests that are not a part being said.
-    public func acts(_ part: Int?) -> Bool? { talking(part) ? !held : nil }
+    public func acts(_ part: Int?) -> Bool? { talking(part) ? !held && !growing : nil }
     /// Whether this step of this part waits for the clean end.
     public func waits(_ part: Int?, _ step: Step, _ verdict: Verdict) -> Bool { talking(part) && Clauses.waits(step, verdict) }
 }

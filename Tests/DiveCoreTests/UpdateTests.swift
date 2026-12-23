@@ -110,3 +110,18 @@ private let sample = """
     #expect(out.contains("OsmoDive is up to date"))
     #expect(Updates.terminalScript(clone: "/a/it's", page: Updates.releases).contains("cd '/a/it'\\''s' ||"))
 }
+
+@Test func permissionRowsAreClearedOnlyWhenTheSignatureChanged() {
+    func stale(_ path: String = "/Applications/OsmoDive.app", changed: Bool = true, trusted: Bool = false, pictures: Bool = true, sees: Bool = false) -> [String] {
+        Updates.stalePermissions(path: path, signerChanged: changed, trusted: trusted, pictures: pictures, sees: sees)
+    }
+    // An update with the same certificate touches nothing, whatever macOS answers at the start.
+    for trusted in [true, false] { for sees in [true, false] { #expect(stale(changed: false, trusted: trusted, sees: sees).isEmpty) } }
+    #expect(stale() == ["Accessibility", "ScreenCapture"])
+    // Working permissions are never touched.
+    #expect(stale(trusted: true, sees: true).isEmpty)
+    #expect(stale(trusted: true) == ["ScreenCapture"])
+    #expect(stale(pictures: false) == ["Accessibility"])
+    // A test copy never touches the installed app's permissions.
+    #expect(stale("/Users/me/osmodive/.build/OsmoDive.app").isEmpty)
+}

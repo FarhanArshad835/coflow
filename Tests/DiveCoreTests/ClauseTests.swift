@@ -365,3 +365,80 @@ private func closed(_ s: String) -> [String] { Clauses.split(s).filter(\.closed)
     let d = w.part()
     #expect(d != c && !w.talking(c) && w.talking(d))
 }
+
+/// While the talk key is held, a breath ends the last command too, so it runs before the key goes up.
+@Test func actsWhileTheKeyIsHeld() {
+    func feed(_ t: inout Clauses.Tracker, _ text: String, _ ends: Set<String>?) -> [String] {
+        let c = t.feed(text, paused: ends != nil, ends: ends ?? Clauses.pauseEnds)
+        c.forEach { t.start($0) }
+        return c.map(\.text)
+    }
+    // A short breath is enough to switch apps, not to click or search. A longer one is. "Go back" may still get "to the inbox".
+    var t = Clauses.Tracker()
+    #expect(feed(&t, "go back", Clauses.longHoldEnds).isEmpty)
+    #expect(feed(&t, "switch to Mail", Clauses.holdEnds) == ["switch to Mail"])
+    for said in ["click the blue", "search for Coldplay", "play the first song"] {
+        var t = Clauses.Tracker()
+        #expect(feed(&t, said, Clauses.holdEnds).isEmpty, "\(said)")
+        #expect(feed(&t, said, Clauses.longHoldEnds) == [said])
+    }
+    // Hands-free keeps its own rule, and messages, typing and unfinished words never end with a breath.
+    for said in ["click Save", "search for Coldplay"] { #expect(Clauses.split(said, paused: true).last?.closed == false, "\(said)") }
+    for said in ["text Anna I'm late", "type hello there", "reply to Tom sure", "send it", "delete this", "buy it", "click", "go", "show me", "search for", "click on the"] {
+        #expect(Clauses.split(said, paused: true, ends: Clauses.longHoldEnds).last?.closed == false, "\(said)")
+    }
+    // The next command after a breath starts too, and the end of talk runs nothing twice.
+    t = Clauses.Tracker()
+    #expect(feed(&t, "click seven", Clauses.longHoldEnds) == ["click seven"])
+    #expect(feed(&t, "click seven and", nil).isEmpty && !t.growing && !t.held)
+    #expect(feed(&t, "click seven and click eight", nil).isEmpty && !t.growing && !t.held)
+    #expect(feed(&t, "click seven and click eight", Clauses.longHoldEnds) == ["click eight"])
+    #expect(Clauses.ending(started: t.started.map { ($0, false) }, said: "Click seven, and click eight.").rest == nil)
+}
+
+/// Words added to a command that already started: it holds still, and the full words take it over.
+@Test func startedCommandGetsMoreWords() {
+    var t = Clauses.Tracker()
+    for c in t.feed("search for Pink", paused: true, ends: Clauses.longHoldEnds) { t.start(c) }
+    #expect(t.started.count == 1)
+    #expect(t.feed("search for Pink Floyd", paused: false, ends: Clauses.holdEnds).isEmpty && t.growing && !t.held)
+    let e = Clauses.ending(started: t.started.map { ($0, false) }, said: "search for Pink Floyd")
+    #expect(e.redirect == 0 && e.rest == "search for Pink Floyd" && e.drop.isEmpty)
+    // The words went on to a new command after all.
+    #expect(t.feed("search for Pink", paused: false).isEmpty && !t.growing)
+    // A change of mind holds everything until the end.
+    _ = t.feed("search for Pink actually, no", paused: false)
+    #expect(t.held)
+    var u = Utterance()
+    let part = u.part()
+    u.grow(true)
+    #expect(u.acts(part) == false)
+    u.grow(false)
+    #expect(u.acts(part) == true)
+}
+
+/// "And play the first song" is a new command after a search. A title or a how-to question stays whole.
+@Test func splitsWhatToDoWithResults() {
+    #expect(parts("search for Coldplay and play the first song") == ["search for Coldplay", "play the first song"])
+    for said in ["search for rock and roll", "search for show and tell ideas", "search for how to save and download the video", "find Tom and Jerry"] {
+        #expect(parts(said).count == 1, "\(said): \(parts(said))")
+    }
+}
+
+/// Naming an app and then clicking in it: the app opens while the rest is said.
+@Test func openingAnAppIsItsOwnPart() {
+    #expect(parts("open Calculator and click nine") == ["open Calculator", "click nine"])
+    #expect(parts("open Safari and scroll down") == ["open Safari", "scroll down"])
+    for said in ["open it and click Save", "open the first email and click reply", "open Notes and type hello", "open my inbox and select all"] {
+        #expect(parts(said).count == 1, "\(said): \(parts(said))")
+    }
+}
+
+@Test func searchesInTheAppInFront() {
+    #expect(Sites.inApp("Search for Daft Punk.", bundle: "com.spotify.client") == .web("spotify", "Daft Punk"))
+    #expect(Sites.inApp("search Coldplay", bundle: "com.spotify.client") == .web("spotify", "Coldplay"))
+    #expect(Sites.inApp("search for Daft Punk", bundle: "com.apple.Notes") == nil)
+    for said in ["search", "search for", "search for that song", "search for jazz in my library", "search for Coldplay and play the first song", "play Coldplay", "find my playlist"] {
+        #expect(Sites.inApp(said, bundle: "com.spotify.client") == nil, "\(said)")
+    }
+}

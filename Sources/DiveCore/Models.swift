@@ -13,6 +13,8 @@ public struct ModelChoice: Codable, Equatable, Sendable {
         self.kind = kind; self.address = address; self.model = model; self.strong = strong
     }
 
+    /// Next turns a request may start early and throw away. A local model answers one at a time, so there it would only be in the way.
+    public var earlyTurns: Int { switch kind { case .claude, .chatgpt: 2; case .api: 1; case .local: 0 } }
     /// Plans started while the owner is still talking. Each one costs usage, or slows a local model down.
     public var earlyPlans: Int { switch kind { case .claude, .chatgpt: 3; case .api: 1; case .local: 0 } }
 

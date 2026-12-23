@@ -212,7 +212,12 @@ private func fakeCodex(_ mode: String) throws -> (path: String, folder: URL) {
         if name == "initialize": send(id=i, result={})
         elif name == "account/read": send(id=i, result={"account": {"type": "apiKey" if mode == "key" else "chatgpt"}})
         elif name == "thread/start":
-            if mode == "slow": import time; time.sleep(0.5)
+            if mode == "slow":   # the test says when the thread is ready, so a busy computer changes nothing
+                import time
+                go = os.path.join(os.path.dirname(os.path.abspath(__file__)), "go")
+                for _ in range(1000):
+                    if os.path.exists(go): break
+                    time.sleep(0.01)
             send(id=i, result={"thread": {"id": "t1"}, "approvalPolicy": "never", "sandbox": {"type": "dangerFullAccess" if mode == "open" else "readOnly"}})
         elif name == "turn/start":
             open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "asked"), "w").close()
@@ -279,6 +284,8 @@ private func ask(_ mode: String) async throws -> (lines: [String], error: String
     #expect(FileManager.default.fileExists(atPath: started))
     try await Task.sleep(for: .milliseconds(200))
     plan.cancel()
+    _ = await plan.value
+    try Data().write(to: fake.folder.appendingPathComponent("go"))
     try await Task.sleep(for: .milliseconds(900))
     #expect(!FileManager.default.fileExists(atPath: asked))
     s.stop()
