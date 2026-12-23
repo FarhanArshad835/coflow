@@ -812,7 +812,7 @@ internal sealed partial class Engine
         IReadOnlyList<Target> listed = Array.Empty<Target>();
         int repeats = 0, slips = 0;
         var found = new List<string>(); var onlyFound = false; var reviews = 0; string? answer = null; var checkingAnswer = false; var onScreen = j.OnScreen; var lookups = 0;
-        var learned = new List<(string Key, List<string> Lines)>(); var clean = true;
+        var learned = new List<(string Key, List<string> Lines)>(); var clean = true; bool reported = false, rechecked = false;
         var began = Stopwatch.StartNew();
         for (int round = 0; round < 200; round++)
         {
@@ -1037,16 +1037,34 @@ internal sealed partial class Engine
             // The owner has the result already. One look, or one more read of the facts, makes sure it is right: actions, texts,
             // answers and pictures alike. Only opening something, scrolling or an answer from general knowledge has nothing to compare.
             var did1 = written.Select(Step.Parse).Any(x => x is not (null or Step.Open or Step.Web or Step.Scroll or Step.Say or Step.Done or Step.Note or Step.Learn or Step.Look or Step.Read));
-            var told = answer is not null && reviews == 0 && (text.Count > 0 || found.Count > 0);
+            // An answer written after looking at the result is checked already: in 35 such checks none changed it. One written in the
+            // same turn as a step was not seen yet, so that still gets a check (5 of 11 put something right).
+            var told = answer is not null && reviews == 0 && acted > 0 && (text.Count > 0 || found.Count > 0);
             if (!again && reviews < 3 && remembered is null && ((acted > 0 && (did1 || acted > 1 || !clean)) || told))
             {
                 reviews++; again = true; checkingAnswer = acted == 0;
+                // The check needs the page as it is now. Reading it here saves a turn that would only ask to read.
+                if (j.Quiet) { reading = true; text.Clear(); }
                 history.Add("you wrote done. Now check your own work strictly, whatever kind of work it was. Take the request apart: every thing the owner asked for, every condition, number, name and place. Compare each with what the screen, picture and text show now, never with what you meant to do"
                     + (answer is null ? "" : $". You answered {Prompt.Quote(answer, 300)}: check every fact and sum in it")
-                    + ". If all is right, write only done" + (clean ? "" : ", with one learn line before it if you found out how to do what failed")
+                    + (j.Quiet ? ". The owner did not watch this window: if all is right, write say with what you did and what the page shows now, in a few words, then done" : ". If all is right, write only done") + (clean ? "" : ", with one learn line before it if you found out how to do what failed")
                     + ". If something is wrong or missing, first write note \"wrong: ...\", then only the steps that put it right, or say with the corrected answer. Undo with key ctrl+z where that helps. Never repeat a step that worked, and never send, pay or delete a second time"
                     + (Safety.IsDrawing(shot.Front.Exe) ? ". In a picture, a colour that ran over the wrong area and a part that cannot be seen are mistakes" : ""));
                 Trace?.Invoke("  CHECKING own work");
+            }
+            // In the background nobody saw it happen. A request that ends without a word leaves the last step, such as Typing, on the pill.
+            if (!again && j.Quiet && !j.Mark.Said && !reported)
+            {
+                reported = true; again = true; checkingAnswer = true; reading = true; text.Clear();
+                history.Add("the owner did not watch this window, so tell them: write say with what you did and what the page shows now, in a few words, or what did not work, then done. Write no other step");
+            }
+            // The page may have changed by itself since the last look, as when a session runs out. An answer from before would be out of date.
+            if (!again && j.Quiet && !rechecked && await Task.Run(() => screen.Scan(shot.Front), token) is { } now
+                && (Native.Title(shot.Front.Hwnd) != titleNow || !now.Targets.Select(t => t.Label).SequenceEqual(shot.Targets.Select(t => t.Label))))
+            {
+                rechecked = true; again = true; reading = true; text.Clear();
+                history.Add("the page changed after your last look, by itself or because of a step. Check what it shows now; if your answer or the work is not right any more, say so and put it right, then done");
+                Trace?.Invoke("  CHANGED since the last look");
             }
             if (!again) { finished = true; break; }
             var wait = Stopwatch.StartNew();

@@ -165,6 +165,11 @@ internal sealed partial class Engine
     internal Task<List<string>> WordsBehind(nint window) => Task.Run(() => Front.Of(window) is { } f ? screen.Words(f) : new List<string>());
 
     /// <summary>For the checks: a whole request with the AI in a window behind the owner's. Returns what it said or why it stopped.</summary>
+    /// <summary>For the checks: steps acted on since the engine started.</summary>
+    internal int StepsDone => stepsDone;
+    internal int TurnsDone => turnsDone;
+    private int stepsDone, turnsDone;
+
     internal async Task<string> RunBehind(nint window, string text)
     {
         var j = new Job(++count, text) { Quiet = true, Behind = window, Touched = true };
@@ -175,7 +180,7 @@ internal sealed partial class Engine
         catch (Miss m) { return "miss: " + m.Text; }
         catch (DiveError e) { return "stopped: " + e.Message; }
         catch (OperationCanceledException) { return "took over 50 seconds"; }
-        finally { j.Ended = true; if (job == j) job = null; }
+        finally { stepsDone += j.Mark.Steps; turnsDone += j.Mark.Rounds; j.Ended = true; if (job == j) job = null; }
     }
 
     /// <summary>The request goes on in this window.</summary>
@@ -248,7 +253,9 @@ internal sealed partial class Engine
         var chars = new System.Globalization.StringInfo(t.Text).LengthInTextElements;
         // Enter at the end sends or moves on, so it stays a key.
         var body = t.Text.TrimEnd('\n'); var enters = t.Text.Length - body.Length;
-        var start = await Task.Run(() => screen.TextOf(it.Element), token);
+        // Some empty web fields give their own label as their text. That is no text: taken as text, it hid a field that took no letters.
+        string? Value(string? read) => read is not null && now.Label.Length > 0 && read == Screen.Even(now.Label) ? "" : read;
+        var start = Value(await Task.Run(() => screen.TextOf(it.Element), token));
         void Ok() { token.ThrowIfCancellationRequested(); if (!Native.IsWindow(front.Hwnd)) throw new Miss("That window is gone."); }
         Task<bool> Set(string text, bool replace) => Task.Run(() => Behind.Stay(front.Hwnd, () => screen.SetText(it.Element, text, replace)), token);
         Task Letters(string text) => Task.Run(() => Behind.Text(front.Hwnd, text, Ok), token);
@@ -260,10 +267,11 @@ internal sealed partial class Engine
             for (int n = 0; n < 16; n++)
             {
                 await Task.Delay(60, token);
-                shown = await Task.Run(() => screen.TextOf(it.Element), token);
+                shown = Value(await Task.Run(() => screen.TextOf(it.Element), token));
                 if (shown is null || (shown.Contains(Screen.Even(body), StringComparison.Ordinal) && (!replace || shown == Screen.Even(body)))) break;
                 same = shown == last ? same + 1 : 0; last = shown;
-                if (same >= (shown == start ? 8 : 4)) break;
+                // Letters that have not come yet must not look like a field that took none: putting the text there whole would get past a length limit.
+                if (same >= (shown == start ? 25 : 4)) break;
             }
             return shown;
         }
@@ -282,9 +290,24 @@ internal sealed partial class Engine
                     await Task.Run(() => Behind.Key(front.Hwnd, 0x23), token);
                     await Task.Delay(120, token);
                 }
+                bool Focused() { try { return it.Element.Properties.HasKeyboardFocus.ValueOrDefault; } catch (Exception) { return false; } }
+                var focus1 = await Task.Run(Focused, token);
                 await Letters(body);
                 end = await Shown();
-                if (end is not null && end != Screen.Even(body) && (end == start || replace)) { await Set(body, replace || now.Role == "search"); end = await Shown(); }
+                Trace?.Invoke($"  TYPE web start={start?.Length} focused={focus1} after letters={end?.Length}");
+                // Nothing came yet: a busy PC can be slow, so the letters go once more. Only a field that takes no letters at all gets the text put in
+                // whole, which can pass a length limit.
+                if (end is not null && end == start) { await PressBehind(j, it, after, front); var focus2 = await Task.Run(Focused, token); await Letters(body); end = await Shown(); Trace?.Invoke($"  TYPE again focused={focus2} after letters={end?.Length}"); }
+                // Replacing: the old words must be gone. Under load the selection can fail, and the words then go on the end.
+                if (replace && end is not null && end != Screen.Even(body) && end.Contains(Screen.Even(body), StringComparison.Ordinal))
+                {
+                    var put = await Set(body, true); end = await Shown();
+                    Trace?.Invoke($"  TYPE replace again set={put} exact={end == Screen.Even(body)}");
+                }
+                // A field that held text and shows the same again may simply be full: putting the text there whole would pass its limit.
+                // Nothing at all came. Old text that is only the start of the new text may be a full field: then it is not forced in.
+                var cut = !string.IsNullOrEmpty(start) && Screen.Even(body).StartsWith(start, StringComparison.Ordinal);
+                if (end is not null && end == (start ?? "") && !cut) { var put = await Set(body, replace || now.Role == "search" || !string.IsNullOrEmpty(start)); end = await Shown(); Trace?.Invoke($"  TYPE set={put} after={end?.Length}"); }
             }
             else
             {
@@ -297,6 +320,7 @@ internal sealed partial class Engine
             }
         }
         if (body.Length > 0 && end is null && await Task.Run(() => screen.Current(it.Element), token) is null) { j.Field = null; return $"typed {chars} characters, but that field is gone now, so look whether they arrived"; }
+        if (body.Length > 0 && replace && end is not null && end != Screen.Even(body) && end.Contains(Screen.Even(body), StringComparison.Ordinal)) return $"typed {chars} characters, but the old text is still there too: read it and correct it";
         if (body.Length > 0 && end is not null && !end.Contains(Screen.Even(body), StringComparison.Ordinal))
             return end == start ? $"typed {chars} characters, but the field does not show them: it may not take text in the background" : $"typed {chars} characters, but the field does not show them as written: read it and correct it";
         for (int i = 0; i < enters; i++) await Task.Run(() => Behind.Key(front.Hwnd, 0x0D), token);

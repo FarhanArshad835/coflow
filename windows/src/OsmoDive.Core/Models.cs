@@ -98,8 +98,9 @@ public sealed record ModelChoice
         switch (Kind)
         {
             case ModelKind.Claude:
-                return (new ClaudeSession("claude-sonnet-5-5", true, folder, apps),
-                        new ClaudeSession("claude-sonnet-5-5", true, folder, apps),
+                // The owner's choice (23 Dec 2026): Opus 5.5 for every step, effort low. The first two answer without thinking.
+                return (new ClaudeSession("claude-opus-5-5", true, folder, apps),
+                        new ClaudeSession("claude-opus-5-5", true, folder, apps),
                         new ClaudeSession("claude-opus-5-5", false, folder, apps));
             case ModelKind.ChatGpt:
                 // CodexSession is not ported to Windows.
