@@ -121,9 +121,9 @@ public sealed class Router
         if (Chord(low) is { } chord) return Local.One(new Step.Key(chord));
         if (Rest("press") is { } key && Keys.Parse(Unhyphen(Strip(key.ToLowerInvariant(), "^the "))) is { } pressed) return Local.One(new Step.Key(pressed));
         if (Sites.Match(text) is { } web) return Local.One(web);
-        if (Rest("open") is { } name)
+        if ((Rest("open up") ?? Rest("open") ?? Rest("launch") ?? Rest("start")) is { } name)
         {
-            var app = Strip(name, @"(?i)^(the|my) | (app|application)$");
+            var app = Strip(Strip(name, @"(?i) (for me|now|again)$"), @"(?i)^(the|my) | (app|application|program)$");
             if (Core.Text.Split(app, ' ').Count > 4 || Tasky(app) ||
                 new[] { "it", "this", "tab", "window", "new tab", "a new tab" }.Contains(app.ToLowerInvariant())) return null;
             return Local.One(new Step.Open(app));

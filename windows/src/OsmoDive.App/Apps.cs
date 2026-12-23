@@ -132,7 +132,9 @@ internal sealed class Apps
         var key = Router.Key(spoken).Replace(" folder", "");
         if (index.TryGetValue(Alias.TryGetValue(key, out var a) ? a : key, out var hit)) return (hit, true);
         var close = index.Where(p => p.Key.StartsWith(key + " ", StringComparison.Ordinal)).Select(p => p.Value).Distinct().ToList();
-        return close.Count == 1 ? (close[0], false) : null;
+        if (close.Count == 1) return (close[0], false);
+        // "Brave browser" is Brave. A name that really ends so, such as Tor Browser, was found above.
+        return key.EndsWith(" browser", StringComparison.Ordinal) ? Find(key[..^8]) : null;
     }
 
     /// <summary>

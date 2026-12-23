@@ -1,0 +1,19 @@
+<!doctype html><meta charset=utf-8><title>E</title><body style="font:18px sans-serif;height:5000px;margin:8px">
+<input id=pre aria-label="Prefilled" value="Hi"> <input id=uni aria-label="Unicode"> <input id=max aria-label="Short" maxlength=5> <input id=ro aria-label="Fixed" readonly value="no">
+<input id=pw type=password aria-label="Secret"> <input id=num type=number aria-label="Amount"> <input id=react aria-label="Framework"> <input id=find type=search aria-label="Search box" value="old words">
+<textarea id=multi aria-label="Notes"></textarea><div id=rich contenteditable role=textbox aria-multiline=true aria-label="Rich text" style="border:1px solid;min-height:28px;width:300px"></div>
+<form id=form><input id=q aria-label="Query"><button>Go</button></form>
+<select id=sel aria-label="Colour"><option>Red<option>Green<option>Blue</select>
+<div id=menu role=button tabindex=0 aria-label="Open menu" style="width:120px;background:#ddd">menu</div><div id=items hidden><div role=menuitem tabindex=0 id=mi>Second item</div></div>
+<button id=twice1>Same</button><button id=twice2>Same</button> <button disabled>Dead</button> <button id=late>Appear</button> <button id=al>Alert</button>
+<iframe id=fr title=frame style="width:320px;height:46px" srcdoc="<input aria-label='Inside frame' oninput=&quot;parent.set('frame',this.value)&quot;>"></iframe>
+<button id=down style="position:absolute;top:4900px;left:10px">At the bottom</button>
+<script>const s={};window.set=(k,v)=>{s[k]=String(v).length>200?'length '+v.length:v;document.title='E '+JSON.stringify(s)};const $=i=>document.getElementById(i);
+for(const i of ['pre','uni','max','pw','num','find','multi'])$(i).oninput=e=>set(i,e.target.value);
+$('rich').oninput=e=>set('rich',e.target.innerText.trim());
+// Like React: the script owns the value and puts back anything it did not hear about.
+let own='';$('react').addEventListener('input',e=>{own=e.target.value;set('react',own)});setInterval(()=>{if($('react').value!==own)$('react').value=own},30);
+$('form').onsubmit=e=>{e.preventDefault();set('sent',$('q').value)};$('sel').onchange=e=>set('sel',e.target.value);
+$('menu').onmousedown=()=>{$('items').hidden=false;set('menu',1)};$('mi').onclick=()=>set('item',1);$('twice1').onclick=()=>set('same',1);$('twice2').onclick=()=>set('same',2);
+$('late').onclick=()=>setTimeout(()=>{const b=document.createElement('button');b.textContent='New one';b.onclick=()=>set('late',1);$('late').after(b)},500);
+$('al').onclick=()=>{alert('Really?');set('alerted',1)};$('down').onclick=()=>set('bottom',1);addEventListener('scroll',()=>set('y',Math.round(scrollY)));set('ok',1)</script>

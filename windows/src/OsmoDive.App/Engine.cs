@@ -577,9 +577,10 @@ internal sealed partial class Engine
         {
             case Local.Stop: Show(j, "Stopped"); return;
             case Local.Steps s:
-                if (s.Items[0] is Step.Open o && apps!.Find(o.Name) is null) break;
+                // "Start music" is only about an app when one has exactly that name, and never about the Music folder.
+                if (s.Items[0] is Step.Open o && (apps!.Find(o.Name) is not { } known || ((!known.Exact || known.Entry.Kind == "folder") && !Router.Clean(j.Text).StartsWith("open", StringComparison.OrdinalIgnoreCase)))) break;
                 // Later: slow scrolling. The AI scrolls by lines instead.
-                if (s.Items[0] is Step.Glide) break;
+                if (s.Items[0] is Step.Glide { ToEnd: false }) break;
                 j.Mark.Lane = "instant";
                 if (s.Items[0] is Step.Web { Query: "" } w && apps!.Find(w.Site) is { Exact: true }) { await Perform(j, new Step.Open(w.Site), null); return; }
                 for (int n = 0; n < s.Items.Count; n++)
@@ -1268,6 +1269,17 @@ internal sealed partial class Engine
         {
             case Step.Look or Step.Read or Step.See or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
             // Later: slow scrolling, going back to an earlier request and windows by place.
+            case Step.Glide { ToEnd: true } g:
+            {
+                // A page that loads more as it goes counts as endless after a while.
+                var clock = Stopwatch.StartNew();
+                while (clock.ElapsedMilliseconds < 8000)
+                {
+                    if (await Perform(j, new Step.Scroll(g.Down ? 300 : -300), null) is not { } went) return null;
+                    if (went.Contains("did not move", StringComparison.Ordinal)) return g.Down ? "scrolled to the end" : "scrolled to the top";
+                }
+                return "scrolled for 8 seconds and the page still goes on";
+            }
             case Step.Glide: throw new Miss(NotYet("slow scrolling") + ": use scroll down 25");
             case Step.Back b: throw new Miss(NotYet($"back {b.Id}"));
         }
