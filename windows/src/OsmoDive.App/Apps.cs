@@ -139,10 +139,10 @@ internal sealed class Apps
     /// Opens or brings forward the app, and returns once it is in front (or after three seconds). Returns at once when
     /// the app is already the front app.
     /// </summary>
-    /// <returns>The window that came to the front and whether it is a new one, or null when that is not known.</returns>
-    public async Task<(nint Window, bool New)?> Open(AppEntry e, CancellationToken token)
+    /// <returns>Whether the app is in front, its window, and whether that window is a new one.</returns>
+    public async Task<Opening> Open(AppEntry e, CancellationToken token)
     {
-        if (Front.Current() is { } current && Launch.AlreadyFront(e.Kind, e.Exe, current.Exe)) return (current.Hwnd, false);
+        if (Front.Current() is { } current && Launch.AlreadyFront(e.Kind, e.Exe, current.Exe)) return new(Came.Front, current.Hwnd, false);
         var before = Native.GetForegroundWindow();
         var had = Windows().ToHashSet();
         int? pid = null;
@@ -155,7 +155,8 @@ internal sealed class Apps
         bool Ours(nint h) => program.Length > 0 && !had.Contains(h) && Front.Of(h) is { } f && string.Equals(f.Exe, program, StringComparison.OrdinalIgnoreCase);
         var clock = Stopwatch.StartNew();
         long raised = 0;
-        nint checkedWindow = 0;
+        nint checkedWindow = 0, theirs = 0;
+        var pushed = false;
         while (clock.ElapsedMilliseconds < 3000)
         {
             token.ThrowIfCancellationRequested();
@@ -164,19 +165,31 @@ internal sealed class Apps
             if (now is not null && now.Hwnd != before && now.Hwnd != checkedWindow)
             {
                 checkedWindow = now.Hwnd;
-                if (Ours(now.Hwnd)) return (now.Hwnd, true);
-                if (Launch.Arrived(e.Kind, e.Exe, pid, now.Exe, pid is null ? Array.Empty<int>() : Lineage(now))) return (now.Hwnd, !had.Contains(now.Hwnd));
+                if (Ours(now.Hwnd)) return new(Came.Front, now.Hwnd, true);
+                if (Launch.Arrived(e.Kind, e.Exe, pid, now.Exe, pid is null ? Array.Empty<int>() : Lineage(now))) return new(Came.Front, now.Hwnd, !had.Contains(now.Hwnd));
             }
             // Windows may start the app behind the front one. Bring its window up once it is there.
             if (clock.ElapsedMilliseconds - raised >= 200)
             {
                 raised = clock.ElapsedMilliseconds;
-                if ((Windows().Where(Ours).Select(h => (nint?)h).FirstOrDefault() ?? Running(e.Exe) ?? Started(pid, had)) is { } w && w != Native.GetForegroundWindow()) Native.Raise(w);
+                if ((Windows().Where(Ours).Select(h => (nint?)h).FirstOrDefault() ?? Running(e.Exe) ?? Started(pid, had)) is { } w)
+                {
+                    theirs = w;
+                    if (w == Native.GetForegroundWindow()) return new(Came.Front, w, !had.Contains(w));
+                    if (!Native.Raise(w) && !pushed && clock.ElapsedMilliseconds >= 1000) { pushed = true; await Native.RaiseHardAsync(w); }
+                }
             }
             await Task.Delay(20, token);
         }
-        return null;
+        if (theirs == 0 || !Native.IsWindow(theirs)) return new(Came.NotSeen, 0, false);
+        // Another window of the same app, such as a dialog, is as good as its main window.
+        if (Front.Current() is { } end && Front.Of(theirs) is { } of && (end.AppPid == of.AppPid || end.Exe.Equals(of.Exe, StringComparison.OrdinalIgnoreCase)))
+            return new(Came.Front, end.Hwnd, !had.Contains(end.Hwnd));
+        return new(Came.Behind, theirs, !had.Contains(theirs));
     }
+
+    /// <summary>What <see cref="Open"/> did. <paramref name="Window"/> is 0 when no window of the app was seen.</summary>
+    public readonly record struct Opening(Came Came, nint Window, bool New);
 
     /// <summary>The open windows of a program with their titles, front to back.</summary>
     public static List<(nint Window, string Title)> WindowsOf(string exe) => exe.Length == 0 ? new()

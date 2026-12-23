@@ -61,9 +61,20 @@ public static class Settling
 /// </summary>
 public sealed record Glance(IReadOnlyList<int> Nodes, bool Whole);
 
+/// <summary>Where the window of an app is after open: in front, there but behind another window, or not seen yet.</summary>
+public enum Came { Front, Behind, NotSeen }
+
 /// <summary>When an app that open started counts as being in front.</summary>
 public static class Launch
 {
+    /// <summary>The record of an open step. It says "opened" only when the window is in front.</summary>
+    public static string Record(Came came, string name) => came switch
+    {
+        Came.Front => "opened " + name,
+        Came.Behind => $"{name} is open, but Windows kept it behind another window. Click it in the taskbar.",
+        _ => $"asked Windows to open {name}, but its window has not shown yet",
+    };
+
     /// <summary>
     /// Programs that only start the real app and then leave: Squirrel's Update.exe (Discord, Slack, Teams classic),
     /// and the Chrome and Edge helpers that start installed web apps. Their window never carries their name.

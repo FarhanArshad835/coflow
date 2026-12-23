@@ -103,7 +103,32 @@ internal static class Program
         }
         if (openMs > limitMs) { r.Fail("apps.open", openMs, $"Notepad came to the front, but after the {limitMs} ms limit"); return front; }
         r.Pass("apps.open", openMs, $"Notepad in front (pid {front.Pid}, \"{front.Title}\", name \"{front.Name}\")");
-        return front;
+        await Reopen(r, apps, entry);
+        return Front.Current() ?? front;
+    }
+
+    /// <summary>An app that runs behind another window must come forward, and Open must tell the truth about it.</summary>
+    private static async Task Reopen(Report r, Apps apps, AppEntry notepad)
+    {
+        using var cover = Process.Start(new ProcessStartInfo("charmap.exe") { UseShellExecute = true });
+        try
+        {
+            var wait = Stopwatch.StartNew();
+            while (wait.ElapsedMilliseconds < 5000 && Front.Current()?.Exe.Equals("charmap.exe", StringComparison.OrdinalIgnoreCase) != true)
+            {
+                if (cover is { HasExited: false }) { cover.Refresh(); Native.Raise(cover.MainWindowHandle); }
+                await Task.Delay(100);
+            }
+            if (Front.Current()?.Exe.Equals("charmap.exe", StringComparison.OrdinalIgnoreCase) != true) { r.Note("apps.reopen not run: no window to cover Notepad with"); return; }
+            var clock = Stopwatch.StartNew();
+            var came = await apps.Open(notepad, new CancellationTokenSource(TimeSpan.FromSeconds(20)).Token);
+            var ms = clock.ElapsedMilliseconds;
+            var inFront = Front.Current()?.Exe.Equals(NotepadExe, StringComparison.OrdinalIgnoreCase) == true;
+            if (inFront && came.Came == Came.Front) r.Pass("apps.reopen", ms, "Notepad came forward from behind another window");
+            else r.Fail("apps.reopen", ms, $"Open said {came.Came}, and {Front.Current()?.Exe ?? "no app"} is in front");
+        }
+        catch (Exception e) { r.Fail("apps.reopen", 0, e.GetType().Name + ": " + e.Message); }
+        finally { try { if (cover is { HasExited: false }) cover.Kill(); } catch (Exception) { } }
     }
 
     // ---- 2. Screen -------------------------------------------------------------------------------------------------
