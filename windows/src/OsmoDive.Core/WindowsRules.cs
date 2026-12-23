@@ -84,6 +84,13 @@ public static class Launch
         "update.exe", "chrome_proxy.exe", "msedge_proxy.exe",
     };
 
+    /// <summary>
+    /// A browser that another program drives (Playwright, Puppeteer, Selenium). It runs next to the owner's own browser under
+    /// the same name, often off the screen. It is never the browser the owner means, and touching it would break that program.
+    /// </summary>
+    public static bool IsRobot(string? commandLine) => commandLine is not null
+        && System.Text.RegularExpressions.Regex.IsMatch(commandLine, @"(?i)(^|\s|"")(--remote-debugging-pipe|--enable-automation|--headless|-marionette|--marionette)(?=$|[\s=""])");
+
     public static bool IsStub(string? exe) => exe is not null && Stubs.Contains(FileName(exe));
 
     /// <summary>The last part of a Windows or URL path. Path.GetFileName does not split on backslashes off Windows, where the tests run.</summary>
