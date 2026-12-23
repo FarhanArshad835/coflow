@@ -42,8 +42,8 @@ jobs:
         run: dotnet test -c Release --no-build
       - name: Publish x64 and ARM64
         run: |
-          dotnet publish src/OsmoDive.App -c Release -r win-x64 --self-contained false -o out/win-x64
-          dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained false -o out/win-arm64
+          dotnet publish src/OsmoDive.App -c Release -r win-x64 --self-contained true -o out/win-x64
+          dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained true -o out/win-arm64
       # The release job below uploads these zips. The updater picks them by exact name (Updates.AssetName).
       - name: Zip x64 and ARM64 for releases
         shell: pwsh
@@ -164,7 +164,7 @@ jobs:
             echo "## Install or update"
             echo
             echo "- **Mac:** OsmoDive builds from its clone, so there is no Mac download. Press Update in the OsmoDive window or menu, or run \`git pull && Support/install\` in your clone."
-            echo "- **Windows:** download the zip for your PC (x64 or ARM64), unpack it and run OsmoDive.exe. It needs the .NET 10 Desktop Runtime. From this version on, Update in the tray menu or in settings installs new versions."
+            echo "- **Windows:** download the zip for your PC (x64 or ARM64), unpack it and run OsmoDive.exe. From this version on, Update in the tray menu or in settings installs new versions."
             echo
             echo "## Changes"
             echo

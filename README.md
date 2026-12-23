@@ -1,5 +1,13 @@
 # OsmoDive: a free, open source alternative to OpenAI Skydive for Mac
 
+> **This is a fork for Windows.** It adds a live view of the screen, self-checking, small programs for long repetitive jobs, and far fewer questions. Install it on any Windows 10 or 11 PC by pasting this into PowerShell:
+>
+> ```
+> irm https://raw.githubusercontent.com/FarhanArshad835/osmodive/main/windows/install.ps1 | iex
+> ```
+>
+> You need Claude Code, signed in. Details: [windows/README.md](windows/README.md). The Mac app here is unchanged from the original, [shreyvaughn/osmodive](https://github.com/shreyvaughn/osmodive) by Shrey Vaughn (MIT). The text below is from the original and is about the Mac.
+
 **Talk to your Mac and AI clicks, types and scrolls for you.** OsmoDive is a voice-controlled computer-use agent for macOS. It runs on the Claude plan you already have, or on a ChatGPT plan, a local model (Ollama, LM Studio) or an API key.
 
 [![CI](https://github.com/shreyvaughn/osmodive/actions/workflows/ci.yml/badge.svg)](https://github.com/shreyvaughn/osmodive/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) ![macOS 13 or later](https://img.shields.io/badge/macOS-13%2B-black?logo=apple) ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-orange?logo=swift)

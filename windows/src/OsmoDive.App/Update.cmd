@@ -17,6 +17,6 @@ if errorlevel 8 goto fail
 start "" "%~3\OsmoDive.exe"
 exit /b 0
 :fail
-start "" "https://github.com/shreyvaughn/osmodive/releases"
+start "" "https://github.com/FarhanArshad835/osmodive/releases"
 start "" "%~3\OsmoDive.exe"
 exit /b 1

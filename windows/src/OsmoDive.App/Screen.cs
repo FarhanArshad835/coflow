@@ -230,6 +230,8 @@ internal sealed class Screen : IDisposable
         ControlType.MenuItem => parent == ControlType.MenuBar ? "menu" : "menuitem",
         // The search role comes from the app or page's own role, never from a label. Safety relies on that.
         ControlType.Edit => i.Password ? "password" : i.Aria is "searchbox" ? "search" : "field",
+        // A box for a number. It is typed into like any other field.
+        ControlType.Spinner => "field",
         ControlType.Document => IsPage(i) ? null : i.Password ? "password" : "textarea",
         ControlType.TabItem => "tab",
         ControlType.ListItem => "listitem",
@@ -272,9 +274,9 @@ internal sealed class Screen : IDisposable
         try
         {
             var f = el.FrameworkAutomationElement;
-            if (role == "checkbox" && el.Patterns.Toggle.IsSupported && f.TryGetPropertyValue<ToggleState>(toggleState, out var t))
+            if (role == "checkbox" && f.TryGetPropertyValue<ToggleState>(toggleState, out var t))
                 return t switch { ToggleState.On => true, ToggleState.Off => false, _ => null };
-            if (role == "radio" && el.Patterns.SelectionItem.IsSupported && f.TryGetPropertyValue<bool>(isSelected, out var on)) return on;
+            if (role == "radio" && f.TryGetPropertyValue<bool>(isSelected, out var on)) return on;
         }
         catch (Exception e) { Failed("checked", e); }
         return null;
@@ -366,6 +368,22 @@ internal sealed class Screen : IDisposable
         return new Target(role, Label(el, info, role), Checked(el, role), info.Box);
     }
 
+    /// <summary>What Windows knows about the control at a point, when it belongs to this app. For a click on a picture.</summary>
+    public Target? Under(PointD at, Front front)
+    {
+        timeouts = 0;
+        try
+        {
+            var el = automation.FromPoint(new System.Drawing.Point((int)Math.Round(at.X), (int)Math.Round(at.Y)));
+            if (el is null || Read(el) is not { } info) return null;
+            var pid = el.Properties.ProcessId.ValueOrDefault;
+            if (pid != front.Pid && pid != front.AppPid) return null;
+            var role = Role(info, ControlType.Unknown) ?? info.Type.ToString().ToLowerInvariant();
+            return new Target(role, Label(el, info, role), Checked(el, role), info.Box);
+        }
+        catch (Exception e) { Native.Log("under", e); return null; }
+    }
+
     public enum Hit { Clear, Covered, OtherApp }
 
     /// <summary>What a real click at this point would hit.</summary>
@@ -435,11 +453,27 @@ internal sealed class Screen : IDisposable
         catch (Exception e) { Native.Log("set value", e); return false; }
     }
 
+    /// <summary>All text in a field, line breaks and spaces evened out. Null when the app does not tell.</summary>
+    public string? TextOf(AutomationElement el)
+    {
+        try
+        {
+            string? all = null;
+            if (el.Patterns.Text.TryGetPattern(out var text)) all = text.DocumentRange.GetText(200_000);
+            else if (el.Patterns.Value.TryGetPattern(out var value)) all = value.Value.ValueOrDefault;
+            return all is null ? null : Even(all);
+        }
+        catch (Exception e) { Native.Log("read back", e); return null; }
+    }
+
+    public static string Even(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ").Trim();
+
     /// <summary>The cursor is in a search field that still holds an earlier search.</summary>
     public bool OldSearch(Front front)
     {
-        if (Focus(front) is not { } f || f.Target.Role != "search") return false;
-        try { return f.Element.Patterns.Value.TryGetPattern(out var v) && (v.Value.ValueOrDefault ?? "").Length > 0; }
+        if (Focus(front) is not { } f) return false;
+        // A number is replaced too: 70 typed behind 20 would be 2070.
+        try { return (f.Target.Role == "search" || Read(f.Element)?.Type == ControlType.Spinner) && f.Element.Patterns.Value.TryGetPattern(out var v) && (v.Value.ValueOrDefault ?? "").Length > 0; }
         catch (Exception e) { Native.Log("old search", e); return false; }
     }
 
@@ -514,6 +548,41 @@ internal sealed class Screen : IDisposable
     }
 
     /// <summary>
+    /// Every piece of text the window shows now, with its place on the screen, in one call to the app. For programs, which must read
+    /// numbers and words exactly instead of guessing them from pixels. Never what is inside text fields.
+    /// </summary>
+    public List<(string Text, RectD Box)> Texts(Front front)
+    {
+        var res = new List<(string, RectD)>();
+        var lib = automation.PropertyLibrary; var e = lib.Element;
+        var flat = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.Full, TreeFilter = controls };
+        foreach (var p in new[] { e.ControlType, e.Name, e.BoundingRectangle, e.IsEnabled, e.IsOffscreen, e.HelpText, e.IsPassword, e.FrameworkId, e.AriaRole, e.AutomationId }) flat.Add(p);
+        timeouts = 0;
+        try
+        {
+            using (flat.Activate())
+            {
+                var root = automation.FromHandle(front.Hwnd);
+                if (root is null || Read(root) is not { } top) return res;
+                // A browser also lists the pages of tabs that are not showing.
+                var title = Native.Title(front.Hwnd);
+                var page = root.FindAll(TreeScope.Descendants, new PropertyCondition(e.ControlType, ControlType.Document))
+                    .FirstOrDefault(d => Read(d) is { } i && IsPage(i) && i.Name.Trim() is { Length: > 0 } n && title.StartsWith(n, StringComparison.OrdinalIgnoreCase));
+                var all = (page ?? root).FindAll(TreeScope.Descendants, new OrCondition(new PropertyCondition(e.ControlType, ControlType.Text), new PropertyCondition(e.ControlType, ControlType.Edit)))
+                    .Select(Read).OfType<Info>().Where(i => !Empty(i.Box) && Intersects(i.Box, top.Box)).Take(3000).ToList();
+                var fields = all.Where(i => i.Password || i.Type == ControlType.Edit).Select(i => i.Box).ToList();
+                foreach (var i in all)
+                {
+                    var (x, y) = (i.Box.MinX + i.Box.Width / 2, i.Box.MinY + i.Box.Height / 2);
+                    if (i.Type == ControlType.Text && !i.Offscreen && i.Name.Trim() is { Length: > 0 } t && !fields.Any(f => x >= f.MinX && x <= f.MaxX && y >= f.MinY && y <= f.MaxY)) res.Add((t, i.Box));
+                }
+            }
+        }
+        catch (Exception x) { Failed("texts", x); }
+        return res;
+    }
+
+    /// <summary>
     /// What the window says, in reading order, for a request that needs an answer. Never what is inside text fields.
     /// Documents with no parts of their own (Notepad, Word) give their visible text through the Text pattern.
     /// </summary>
@@ -523,7 +592,9 @@ internal sealed class Screen : IDisposable
         var output = new List<string>();
         var seen = new HashSet<string>();
         var documents = new List<AutomationElement>();
-        void Add(string s) { s = s.Trim(); if (s.Length > 1 && output.Count < 90 && seen.Add(s)) output.Add(s); }
+        // A browser also lists the pages of tabs that are not showing. The window's title begins with the name of the one that is.
+        var title = Native.Title(front.Hwnd); var hidden = new List<AutomationElement>(); var most = 90;
+        void Add(string s) { s = s.Trim(); if (s.Length > 1 && output.Count < most && seen.Add(s)) output.Add(s); }
         using (cache.Activate())
         {
             if (Root(front.Hwnd) is not { } root || Read(root) is not { } top) return output;
@@ -531,15 +602,29 @@ internal sealed class Screen : IDisposable
             timeouts = 0;
             var stack = new Stack<(AutomationElement El, bool Cached)>();
             stack.Push((root, true));
-            int count = 0;
-            while (stack.Count > 0 && count < 2500 && output.Count < 90 && clock.ElapsedMilliseconds < ScanBudgetMs && !TimedOut)
+            int count = 0; var page = false;
+            while (count < 2500 && output.Count < most && clock.ElapsedMilliseconds < ScanBudgetMs && !TimedOut)
             {
+                if (stack.Count == 0)
+                {
+                    // No page fits the title, so the first one is better than none.
+                    if (page || hidden.Count == 0) break;
+                    page = true; stack.Push((hidden[0], false));
+                }
                 var (node, cached) = stack.Pop();
                 count++;
                 if (Read(node) is not { } info || info.Password || info.Type is ControlType.Edit or ControlType.ComboBox or ControlType.Menu) continue;
                 if (count > 1 && !Empty(info.Box) && !Intersects(info.Box, frame)) continue;
                 Add(info.Name); Add(info.Help);
                 var kids = Kids(node, cached);
+                // In a browser the page is what counts. Tabs and toolbars would fill the list before it.
+                if (!page && info.Type == ControlType.Document && kids.Kids.Length > 0 && !Empty(info.Box) && info.Box.Width * info.Box.Height > frame.Width * frame.Height * 0.3)
+                {
+                    if (info.Name.Trim() is not { Length: > 0 } name || !title.StartsWith(name, StringComparison.OrdinalIgnoreCase)) { hidden.Add(node); continue; }
+                    page = true; most = 230;
+                    // The page goes on below the window. Reading four more screens now saves scrolling and a turn for each.
+                    frame = new RectD(frame.X, frame.Y, frame.Width, frame.Height * 5); output.Clear(); seen.Clear(); stack.Clear(); Add(info.Name);
+                }
                 if (kids.Kids.Length == 0 && info.Type == ControlType.Document && documents.Count < 2) documents.Add(node);
                 foreach (var k in kids.Kids.Take(300).Reverse()) stack.Push((k, kids.Cached));
             }

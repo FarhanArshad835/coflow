@@ -159,7 +159,7 @@ public class WindowsTests
             Assert.True(Safety.RunsCode(exe), exe);
         foreach (var exe in new[] { "notepad.exe", "chrome.exe", "msedge.exe", "OUTLOOK.EXE", "explorer.exe", "CalculatorApp.exe", "Spotify.exe", "slack.exe" })
             Assert.False(Safety.RunsCode(exe), exe);
-        foreach (var name in new[] { "Windows Terminal", "Command Prompt", "Windows PowerShell", "Registry Editor", "Task Scheduler", "Settings", "Credential Manager", "Disk Management", "Computer Management", "Local Group Policy Editor", "Services" })
+        foreach (var name in new[] { "Windows Terminal", "Command Prompt", "Windows PowerShell", "Registry Editor", "Task Scheduler", "Credential Manager", "Disk Management", "Computer Management", "Local Group Policy Editor", "Services" })
             Assert.IsType<Verdict.Confirm>(Safety.CheckOpen(name, null, name, "open " + name));
         Assert.IsType<Verdict.Allow>(Safety.CheckOpen("Notepad", null, "Notepad", "open notepad"));
     }

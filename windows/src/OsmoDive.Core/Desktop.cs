@@ -115,6 +115,8 @@ public static class Desktop
     /// characters that arrive too fast, so they get smaller batches and longer gaps.
     /// </summary>
     public static (int Batch, int GapMs) TypingPace(string? exe) =>
+        // Notepad on Windows 11 drops and repeats letters unless each one has been handled before the next comes.
+        exe is not null && FileName(exe).Equals("notepad.exe", StringComparison.OrdinalIgnoreCase) ? (1, 15) :
         exe is not null && SlowTypers.Contains(FileName(exe)) ? (4, 15) : (8, 10);
 
     // ---- The typed-box hotkey --------------------------------------------------------------------------------------

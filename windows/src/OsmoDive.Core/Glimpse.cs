@@ -19,6 +19,8 @@ public sealed class Glimpse
     public RectD Area { get; }
     /// <summary>The whole screen, so a place in it can belong to any app.</summary>
     public bool Whole { get; }
+    /// <summary>What was measured in it, such as a board with its cells and their colours, so the AI need not work it out by eye. Never holds words from the screen.</summary>
+    public string Measured { get; init; } = "";
 
     public Glimpse(byte[] jpeg, int width, int height, RectD area, bool whole)
     {
@@ -63,7 +65,7 @@ public sealed record Place(string App, RectD Rect, int Pid, int Id = 0)
     internal static string Lines(IReadOnlyList<Place> all, IReadOnlyList<RectD> screens)
     {
         static string N(double v) => ((long)Math.Round(v, MidpointRounding.AwayFromZero)).ToString();
-        var rows = all.Select((p, i) => $"{i + 1} {Prompt.Quote(p.App, 40)} left {N(p.Rect.MinX)} top {N(p.Rect.MinY)} width {N(p.Rect.Width)} height {N(p.Rect.Height)}").ToList();
+        var rows = all.Select((p, i) => $"{i + 1} {Prompt.Quote(p.App, 90)} left {N(p.Rect.MinX)} top {N(p.Rect.MinY)} width {N(p.Rect.Width)} height {N(p.Rect.Height)}").ToList();
         var size = string.Join(" and ", screens.Select(s => $"left {N(s.MinX)} top {N(s.MinY)} width {N(s.Width)} height {N(s.Height)}"));
         return $"\nOpen windows, front to back (a smaller top is higher up; screen: {size}):\n" + (rows.Count == 0 ? "(none)" : string.Join("\n", rows));
     }

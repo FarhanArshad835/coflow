@@ -11,18 +11,19 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 - The first start opens a welcome window: Claude Code, the microphone, the talk key, the typed-box hotkey and speech setup, each with its state and a fix.
 - Hold right Ctrl, speak, let go. Settings also offer right Alt, the Copilot key, Caps Lock and an Other key list with F13 to F24. Speech becomes text on this PC with Parakeet (Whisper is optional). Audio never leaves it. A quick right Ctrl shortcut (such as right Ctrl+C) never shows the pill.
 - Ctrl+Alt+Space (Ctrl+Space and others in settings), or the tray icon, opens a box to type a request. If another app holds the combo, the next free one is used and settings say which.
+- Watch the front window live, and click, drag and draw by what it sees. For many similar moves the AI writes a small program that runs in a sandbox beside the window.
 - Open apps from the Start menu and the Microsoft Store, home folders, and websites in the default browser.
 - Click controls by number or name, type text, press keys and shortcuts, scroll, read the text in the front window.
-- Ask before risky steps (the default), or Never ask. Password fields and dangerous commands are refused in both.
+- Ask before risky steps (the default), or Never ask. The same question does not come twice: one yes covers the same action in the same window for the whole request, and what your own words already say is not asked. Paying, installing, code apps and most system settings are asked every time. Password fields and dangerous commands are refused in both.
 - Any click or key press by you stops it. So does saying stop, locking the PC, or sleep.
 - A pill at the bottom of the screen shows what it does. It stays on one screen for a whole request and is left out of screenshots and screen recordings.
 - Problems are written to `%LOCALAPPDATA%\OsmoDive\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
 - Timings of each request (speech, screen reads, Claude, first action), never your words, are written to `timings.jsonl` in the same folder.
-- Anonymous usage data (timings, errors, which features are used) goes to PostHog, on by default. Never your words, speech, screen, app names or files. Turn it off in settings under "Share anonymous usage data", or set `OSMODIVE_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. The welcome window says so in one line. Every event and property is listed in the main README under [Privacy and analytics](../README.md#privacy-and-analytics). The queue and the random install ID live in `%LOCALAPPDATA%\OsmoDive\analytics`. CI runs set `OSMODIVE_NO_ANALYTICS=1`.
+- Anonymous usage data (timings, errors, which features are used) goes to PostHog (the original author's project) only if you turn it on. It is off by default. Never your words, speech, screen, app names or files. The switch is in settings under "Share anonymous usage data"; to block it for good, set `OSMODIVE_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. Every event and property is listed in the main README under [Privacy and analytics](../README.md#privacy-and-analytics). The queue and the random install ID live in `%LOCALAPPDATA%\OsmoDive\analytics`. CI runs set `OSMODIVE_NO_ANALYTICS=1`.
 
 ## What comes later
 
-- Pictures of the screen (see, point), the window list, moving between windows, slow scrolling, going back to an earlier request.
+- Slow scrolling, going back to an earlier request.
 - More than one request at a time. For now one runs and up to five wait.
 - Plans that start while you are still talking.
 - Hands-free listening, room voices, and "only after its name".
@@ -32,7 +33,13 @@ Apps that run as administrator are out of reach: Windows blocks a normal app fro
 
 ## Install and update
 
-Download `OsmoDive-win-x64.zip` (most PCs) or `OsmoDive-win-arm64.zip` (Snapdragon and other ARM PCs) from the [releases page](https://github.com/shreyvaughn/osmodive/releases), unpack it into a folder you can write to, such as `%LOCALAPPDATA%\Programs\OsmoDive`, and run `OsmoDive.exe`.
+Open PowerShell and paste this. It picks the right download for the PC, checks it, installs it for you only (no administrator needed), adds it to the Start menu and starts it:
+
+```
+irm https://raw.githubusercontent.com/FarhanArshad835/osmodive/main/windows/install.ps1 | iex
+```
+
+Run the same line again to update or repair. Or by hand: download `OsmoDive-win-x64.zip` (most PCs) or `OsmoDive-win-arm64.zip` (Snapdragon and other ARM PCs) from the [releases page](https://github.com/FarhanArshad835/osmodive/releases), unpack it into a folder you can write to, such as `%LOCALAPPDATA%\Programs\OsmoDive`, and run `OsmoDive.exe`.
 
 OsmoDive asks GitHub for the newest release when it starts and once a day, with no sign-in and nothing about you. When a newer one is out, the tray menu and settings show "Update available" with an Update button. Update:
 
@@ -47,9 +54,9 @@ Copies built before v0.6.0 have no update check: download the zip once by hand.
 ## Requirements
 
 - Windows 10 version 2004 or later, or Windows 11. x64 or ARM64.
-- .NET 10 Desktop Runtime, 10.0.16 or later: https://dotnet.microsoft.com/download/dotnet/10.0
-- Claude Code for Windows, signed in. In PowerShell run `irm https://claude.ai/install.ps1 | iex`, then run `claude` once and sign in. OsmoDive also finds a WinGet install, and an npm install when its package holds the native `claude.exe`. It never runs `claude.cmd`. Claude Code may need Git for Windows; OsmoDive passes the usual Git Bash path to it.
-- A microphone that desktop apps may use (Windows Settings, Privacy, Microphone).
+- Nothing else to install for the app itself: .NET is included.
+- Claude Code for Windows, signed in. In PowerShell run `irm https://claude.ai/install.ps1 | iex`, then run `claude` once and sign in. OsmoDive also finds the one inside the VS Code extension, a WinGet install, and an npm install when its package holds the native `claude.exe`. It never runs `claude.cmd`. Claude Code may need Git for Windows; OsmoDive passes the usual Git Bash path to it.
+- For voice only: a microphone that desktop apps may use (Windows Settings, Privacy, Microphone).
 - Speech: Parakeet is the default (about 482 MB). It runs on the PC and is set up from the welcome window or settings. Whisper is optional and a smaller download. The talk key never downloads anything.
 
 ## Build
@@ -60,8 +67,8 @@ Needs the .NET 10 SDK pinned in `global.json`. It builds on a Mac too, but only 
 cd windows
 dotnet build -c Release
 dotnet test -c Release
-dotnet publish src/OsmoDive.App -c Release -r win-x64 --self-contained false -o out/win-x64
-dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained false -o out/win-arm64
+dotnet publish src/OsmoDive.App -c Release -r win-x64 --self-contained true -o out/win-x64
+dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained true -o out/win-arm64
 ```
 
 Run `OsmoDive.exe` from the output folder. It lives in the notification area.

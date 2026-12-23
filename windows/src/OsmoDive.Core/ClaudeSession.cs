@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using System.Runtime.CompilerServices;
 
@@ -159,8 +160,31 @@ public sealed class ClaudeSession : IBrain, IDisposable
         if (string.IsNullOrEmpty(home)) home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
         if (string.IsNullOrEmpty(local)) local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return Locate(home, Environment.GetEnvironmentVariable("PATH"), File.Exists, Path.PathSeparator, local, Environment.GetEnvironmentVariable);
+        try
+        {
+            if (Locate(home, Environment.GetEnvironmentVariable("PATH"), File.Exists, Path.PathSeparator, local, Environment.GetEnvironmentVariable) is { } exe) return exe;
+        }
+        catch (BrainError) when (InVsCode(home) is not null) { }
+        return InVsCode(home);
     }
+
+    /// <summary>The claude.exe that the VS Code extension brings along, from the newest installed version. It shares the same sign-in.</summary>
+    private static string? InVsCode(string home)
+    {
+        try
+        {
+            var folder = Path.Combine(home, ".vscode", "extensions");
+            if (!Directory.Exists(folder)) return null;
+            return NewestExtension(Directory.GetDirectories(folder, "anthropic.claude-code-*"))
+                .Select(d => Path.Combine(d, "resources", "native-binary", "claude.exe")).FirstOrDefault(File.Exists);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Extension folders such as anthropic.claude-code-2.1.355-win32-x64, newest version first. By number, so 2.1.100 beats 2.1.99.</summary>
+    internal static List<string> NewestExtension(IEnumerable<string> folders) => folders
+        .Select(d => (Dir: d, Version: Version.TryParse(Regex.Match(Path.GetFileName(d), @"^anthropic\.claude-code-(\d+\.\d+\.\d+)").Groups[1].Value, out var v) ? v : null))
+        .Where(x => x.Version is not null).OrderByDescending(x => x.Version).Select(x => x.Dir).ToList();
 
     // ---- The child's environment ---------------------------------------------------------------------------------
 
@@ -200,6 +224,8 @@ public sealed class ClaudeSession : IBrain, IDisposable
 
     /// <summary>Set by the app to write short diagnostics (never the owner's words) to its log.</summary>
     public static Action<string>? Diagnostics { get; set; }
+    /// <summary>When each part of a reply starts and ends, and how many tokens it took. Never what it says. For the check tool.</summary>
+    public static Action<string>? Timeline { get; set; }
 
     // ---- IBrain --------------------------------------------------------------------------------------------------
 
@@ -341,7 +367,8 @@ public sealed class ClaudeSession : IBrain, IDisposable
                                   "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                                   "--disable-slash-commands", "--no-session-persistence", "--system-prompt-file", promptFile })
             info.ArgumentList.Add(a);
-        if (!quick) { info.ArgumentList.Add("--effort"); info.ArgumentList.Add("low"); }
+        // The fast model too: it thinks before its first step whatever MAX_THINKING_TOKENS says, for 8 s before a program instead of under 1 s.
+        info.ArgumentList.Add("--effort"); info.ArgumentList.Add("low");
         foreach (var key in info.Environment.Keys.ToList())
             if (Drops(key)) info.Environment.Remove(key);
         if (OperatingSystem.IsWindows() && !info.Environment.Keys.Any(k => k.Equals("CLAUDE_CODE_GIT_BASH_PATH", StringComparison.OrdinalIgnoreCase))
@@ -463,6 +490,12 @@ public sealed class ClaudeSession : IBrain, IDisposable
                 {
                     answers++;
                     if (answers > 1) { Teardown(new BrainError("Claude's reply broke off, so I stopped. Try again.")); return; }
+                }
+                if (Timeline is { } tell)
+                {
+                    if ((string?)inner?["type"] == "message_start") tell($"start {model} read {inner?["message"]?["usage"]?["cache_read_input_tokens"]} new {inner?["message"]?["usage"]?["input_tokens"]} kept {inner?["message"]?["usage"]?["cache_creation_input_tokens"]}");
+                    if ((string?)inner?["type"] == "content_block_start") tell($"begins {(string?)inner?["content_block"]?["type"]}");
+                    if ((string?)inner?["type"] == "message_delta") tell($"ends after {inner?["usage"]?["output_tokens"]} tokens");
                 }
                 if (inner?["delta"] is not JsonObject delta || (string?)delta["type"] != "text_delta" || (string?)delta["text"] is not { } more) return;
                 text += more; lastWord = Environment.TickCount64;

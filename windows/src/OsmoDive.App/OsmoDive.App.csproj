@@ -30,6 +30,9 @@
 
   <ItemGroup>
     <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />
+    <PackageReference Include="Microsoft.ClearScript.V8" Version="7.5.1.1" />
+    <PackageReference Include="Microsoft.ClearScript.V8.Native.win-x64" Version="7.5.1.1" />
+    <PackageReference Include="Microsoft.ClearScript.V8.Native.win-arm64" Version="7.5.1.1" />
     <!-- WASAPI capture on the default (or chosen) recording device; replaces the old waveIn path. -->
     <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
     <!-- NVIDIA Parakeet TDT through sherpa-onnx, the default speech engine. Ships win-x64 and win-arm64 native libraries. -->

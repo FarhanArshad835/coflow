@@ -27,10 +27,10 @@ public class UpdateTests
     }
 
     private const string Sample = """
-        {"tag_name": "v0.7.0", "html_url": "https://github.com/shreyvaughn/osmodive/releases/tag/v0.7.0", "assets": [
-         {"name": "OsmoDive-win-x64.zip", "size": 1000, "browser_download_url": "https://github.com/shreyvaughn/osmodive/releases/download/v0.7.0/OsmoDive-win-x64.zip", "digest": "sha256:ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789"},
-         {"name": "OsmoDive-win-arm64.zip", "size": 0, "browser_download_url": "https://github.com/shreyvaughn/osmodive/releases/download/v0.7.0/OsmoDive-win-arm64.zip"},
-         {"name": "OsmoDive-win-arm64.zip.bak", "size": 5, "browser_download_url": "https://github.com/shreyvaughn/osmodive/releases/download/v0.7.0/OsmoDive-win-arm64.zip.bak"},
+        {"tag_name": "v0.7.0", "html_url": "https://github.com/FarhanArshad835/osmodive/releases/tag/v0.7.0", "assets": [
+         {"name": "OsmoDive-win-x64.zip", "size": 1000, "browser_download_url": "https://github.com/FarhanArshad835/osmodive/releases/download/v0.7.0/OsmoDive-win-x64.zip", "digest": "sha256:ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789"},
+         {"name": "OsmoDive-win-arm64.zip", "size": 0, "browser_download_url": "https://github.com/FarhanArshad835/osmodive/releases/download/v0.7.0/OsmoDive-win-arm64.zip"},
+         {"name": "OsmoDive-win-arm64.zip.bak", "size": 5, "browser_download_url": "https://github.com/FarhanArshad835/osmodive/releases/download/v0.7.0/OsmoDive-win-arm64.zip.bak"},
          {"name": "OsmoDive-win-x86.zip", "size": 5, "browser_download_url": "https://evil.example/OsmoDive-win-x86.zip"}
         ]}
         """;
@@ -94,7 +94,7 @@ public class UpdateTests
     }
 
     private static ReleaseAsset Asset(byte[] body, string? digest = null) =>
-        new("OsmoDive-win-x64.zip", body.Length, "https://github.com/shreyvaughn/osmodive/releases/download/v0.7.0/OsmoDive-win-x64.zip", digest);
+        new("OsmoDive-win-x64.zip", body.Length, "https://github.com/FarhanArshad835/osmodive/releases/download/v0.7.0/OsmoDive-win-x64.zip", digest);
 
     private static string Temp() => Directory.CreateTempSubdirectory("osmodive-update-test-").FullName;
 

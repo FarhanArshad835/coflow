@@ -122,6 +122,47 @@ internal static class Input
         return Mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, x, y);
     }
 
+    /// <summary>Holds the left button along the places. The button always comes up again, also when the request is stopped.</summary>
+    public static async Task Drag(IReadOnlyList<PointD> path, CancellationToken token, bool carry = false, int stop = 0, Func<PointD>? there = null)
+    {
+        token.ThrowIfCancellationRequested();
+        if (path.Count == 1) { Click(path[0], token: token); return; }
+        // Windows rounds short waits up to 16 ms, which adds up over a whole drag.
+        timeBeginPeriod(1);
+        try { await Held(path, token, carry, stop, there); }
+        finally { timeEndPeriod(1); }
+    }
+
+    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
+
+    private static async Task Held(IReadOnlyList<PointD> path, CancellationToken token, bool carry, int stop, Func<PointD>? there)
+    {
+        Send(token, MoveTo(path[0]));
+        await Task.Delay(10, token);
+        Send(token, Mouse(MOUSEEVENTF_LEFTDOWN));
+        try
+        {
+            // Something that is carried must be picked up first: apps and games look at the mouse once per frame.
+            await Task.Delay(carry ? 34 : 10, token);
+            for (int i = 1; i < path.Count; i++)
+            {
+                var (a, b) = (path[i - 1], path[i]);
+                var parts = Math.Clamp((int)(Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y)) / (carry ? 80 : 60)), 1, carry ? 9 : 12);
+                for (int k = 1; k <= parts; k++)
+                {
+                    Send(token, MoveTo(new PointD(a.X + (b.X - a.X) * k / parts, a.Y + (b.Y - a.Y) * k / parts)));
+                    await Task.Delay(carry ? 5 : 8, token);
+                }
+                // Holding it here for a look decides where the last place really is.
+                if (i == stop && there is not null) { await Task.Delay(60, token); path = path.Take(path.Count - 1).Append(there()).ToList(); }
+            }
+            if (carry) { await Task.Delay(15, token); Send(token, MoveTo(path[^1])); await Task.Delay(36, token); }
+        }
+        finally { Send(Mouse(MOUSEEVENTF_LEFTUP)); }
+        await Task.Delay(10, token);
+    }
+
     public static void Click(PointD p, int count = 1, bool right = false, CancellationToken token = default)
     {
         var (down, up) = right ? (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) : (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);

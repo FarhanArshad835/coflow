@@ -24,10 +24,15 @@ internal sealed class Settings
     [JsonPropertyName("micDevice")] public string? MicDevice { get; set; }
     /// <summary>Only the Claude plan works on Windows for now. Local models and API keys come later.</summary>
     [JsonPropertyName("model")] public ModelChoice Model { get; set; } = new(ModelKind.Claude);
+    /// <summary>
+    /// Pictures of the screen: "off", "needed" (the AI asks for one with see, as on the Mac) or "live" (a fresh picture
+    /// of the front window goes with every round, so the AI watches the screen as it works).
+    /// </summary>
+    [JsonPropertyName("pictures")] public string Pictures { get; set; } = "live";
     /// <summary>Ask GitHub once a day for a newer OsmoDive. On by default.</summary>
     [JsonPropertyName("checkUpdates")] public bool CheckUpdates { get; set; } = true;
-    /// <summary>Share anonymous usage data (on by default). See <see cref="Usage"/> and the README's privacy section.</summary>
-    [JsonPropertyName("analytics")] public bool Analytics { get; set; } = true;
+    /// <summary>Share anonymous usage data (off by default). See <see cref="Usage"/> and the README's privacy section.</summary>
+    [JsonPropertyName("analytics")] public bool Analytics { get; set; }
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OsmoDive");
     public static string LocalFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OsmoDive");
@@ -46,6 +51,7 @@ internal sealed class Settings
                 if (!Desktop.TypeCombos.Any(c => c.Id == s.TypeHotkey)) s.TypeHotkey = Desktop.TypeCombos[0].Id;
                 if (s.Engine is not ("parakeet" or "whisper")) s.Engine = "parakeet";
                 if (s.Speech is not ("base.en" or "small.en")) s.Speech = "base.en";
+                if (s.Pictures is not ("off" or "needed" or "live")) s.Pictures = "live";
                 // Later: local models and API keys. Until then a saved choice of another AI falls back to the Claude plan.
                 if (s.Model.Kind != ModelKind.Claude) s.Model = new ModelChoice(ModelKind.Claude);
                 return s;

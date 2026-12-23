@@ -253,6 +253,9 @@ internal sealed class AskBox : Window
 
     /// <summary>The words and the app that was in front when the box opened.</summary>
     public event Action<string, nint>? Sent;
+    /// <summary>The words held still for a moment while the owner types, so the AI can start planning. Nothing runs yet.</summary>
+    public event Action<string, nint>? Drafted;
+    private readonly System.Windows.Threading.DispatcherTimer pause = new() { Interval = TimeSpan.FromMilliseconds(120) };
 
     public AskBox()
     {
@@ -264,6 +267,10 @@ internal sealed class AskBox : Window
         stack.Children.Add(box); stack.Children.Add(hint);
         Content = new Border { Background = Look.Panel, CornerRadius = new CornerRadius(14), Padding = new Thickness(10), Child = stack };
         Deactivated += (_, _) => Hide();
+        // The picture of the screen must show the app, not this box over it.
+        SourceInitialized += (_, _) => _ = SetWindowDisplayAffinity(new WindowInteropHelper(this).Handle, WDA_EXCLUDEFROMCAPTURE);
+        pause.Tick += (_, _) => { pause.Stop(); if (IsVisible) Drafted?.Invoke(box.Text, target); };
+        box.TextChanged += (_, _) => { pause.Stop(); if (box.Text.Trim().Length > 0) pause.Start(); };
         box.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { Hide(); e.Handled = true; }
@@ -514,6 +521,16 @@ internal sealed class SettingsWindow : Window
             modeCard.Children.Add(Chips("mode", new[] { "Ask before risky steps", "Never ask" }, settings.Asks ? 0 : 1, i => { settings.Asks = i == 0; main.Save(); }));
             modeCard.Children.Add(Note("Password fields and dangerous commands are refused in both modes."));
             s.Children.Add(modeCard.Parent as UIElement);
+
+            var seeCard = Card("Look at pictures");
+            var modes = new[] { "live", "needed", "off" };
+            seeCard.Children.Add(Chips("pictures", new[] { "Live: every step", "Only when needed", "Off" }, Math.Max(0, Array.IndexOf(modes, settings.Pictures)), i =>
+            {
+                settings.Pictures = modes[i];
+                main.Save();
+            }));
+            seeCard.Children.Add(Note("Live sends a picture of the window in front to Claude at every step, so it sees what you see. Password apps are blacked out and nothing is saved."));
+            s.Children.Add(seeCard.Parent as UIElement);
         }
 
         if (!welcome) s.Children.Add(UpdateCard.Build(main.Updater));

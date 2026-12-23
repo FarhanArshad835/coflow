@@ -130,6 +130,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         Try("typed box", () =>
         {
             ask = new AskBox();
+            ask.Drafted += (text, app) => Engine.Drafting(text, app);
             ask.Sent += (text, app) =>
             {
                 // Give the request back to its app before the box goes, so the request never lands on OsmoDive.
@@ -215,6 +216,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         if (ask.IsVisible) { ask.Open(Engine.LastApp); return; }
         var front = GetForegroundWindow();
         var app = front != 0 && Pid(front) != Environment.ProcessId && !Front.IsShell(front) ? front : Engine.LastApp;
+        Engine.Prepare();
         ask.Open(app);
     }
 

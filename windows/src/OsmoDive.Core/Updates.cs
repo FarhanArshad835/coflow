@@ -84,7 +84,7 @@ public sealed record Release(
 
 public static class Updates
 {
-    public const string Repository = "shreyvaughn/osmodive";
+    public const string Repository = "FarhanArshad835/osmodive";
     public const string Latest = "https://api.github.com/repos/" + Repository + "/releases/latest";
     public const string ReleasesPage = "https://github.com/" + Repository + "/releases";
     public const string Downloads = "https://github.com/" + Repository + "/releases/download/";

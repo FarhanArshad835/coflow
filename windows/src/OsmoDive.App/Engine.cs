@@ -47,6 +47,46 @@ internal sealed class Engine
         public string? Start;
         public List<string> Trail = new();
         public bool Ended;
+        /// <summary>The newest picture the AI got, and the window it was taken of. Good only until the next step acts.</summary>
+        public Draft? Draft;
+        /// <summary>Every word seen on the screen during this request.</summary>
+        public readonly HashSet<string> OnScreen = new();
+        /// <summary>Windows where words were typed that a click could send. A search box holds nothing to send.</summary>
+        public readonly HashSet<nint> Typed = new();
+        public readonly HashSet<string> Agreed = new();
+        /// <summary>How far beside the mouse things hang when they are carried in this window, from the last drag.</summary>
+        public (nint Window, double X, double Y) Hang;
+        /// <summary>Where the last carried thing was put down.</summary>
+        public (nint Window, RectD Area)? Dropped;
+        /// <summary>Something other than a click ran since the picture was taken, so things may have moved.</summary>
+        public bool Shifted;
+        /// <summary>Places clicked since the picture was taken.</summary>
+        public readonly List<PointD> Dabs = new();
+        /// <summary>Windows this request already worked in. Going back to one shows nothing new, so it needs no question.</summary>
+        public readonly HashSet<nint> Been = new();
+        /// <summary>What the window showed just before the last click or key, so the next look knows when its result is there.</summary>
+        public (nint Window, string Title, Glance Glance)? Was;
+        /// <summary>A program is typing. It writes short words quickly one after the other, so they go in as keys.</summary>
+        public bool Quick;
+        /// <summary>The last program of this request that did something, so it can go on after an advert without being written again.</summary>
+        public (string Name, string Code)? Ran;
+        /// <summary>The program that did most of this request. It is kept only when the request was finished.</summary>
+        public (string Name, string Code, string Outcome, int Actions)? Program;
+        /// <summary>The open windows the AI was shown, in its order.</summary>
+        public List<(nint Hwnd, Front Front, Place Place)> Places = new();
+        /// <summary>The controls stayed the same after the last steps. The next picture tells whether anything happened.</summary>
+        public bool Still; public Glimpse? Before;
+        /// <summary>The picture the plan of this round was made from. Drags use it all round long; the window must not move.</summary>
+        public Glimpse? View; public Front? ViewFront; public RectD ViewWindow;
+        /// <summary>The window an open step brought up. A new window can lose the front again while it is still starting.</summary>
+        public nint Opened;
+        /// <summary>That window is new and not looked at yet: it is still fading in, so a picture would show it half drawn.</summary>
+        public bool Fading;
+        public Glimpse? Picture;
+        public Front? PictureFront;
+        public RectD PictureWindow;
+        public int Looks;
+        public bool PictureFailed;
         public void Acted() { Mark.Steps++; Mark.First ??= Clock.Elapsed.TotalMilliseconds; }
     }
 
@@ -55,6 +95,10 @@ internal sealed class Engine
     public const string SignInText = "Open PowerShell, run claude and sign in, then try again.";
 
     public event Action? Changed;
+    /// <summary>What the AI got and wrote, for the check tool only. The app never sets it, so nothing is logged.</summary>
+    internal Action<string>? Trace { get; set; }
+    /// <summary>For the check tool only: a click it names is reported as done but never happens, to prove that mistakes are noticed.</summary>
+    internal Func<string, bool>? Lose;
     public string Status { get; private set; } = "";
     public string? Question { get; private set; }
     public bool Listening { get; private set; }
@@ -74,6 +118,8 @@ internal sealed class Engine
     private readonly Screen screen = Task.Run(() => new Screen()).GetAwaiter().GetResult();
     private Apps? apps;
     private IBrain? fast, spare, strong;
+    /// <summary>A second session for early plans, so finished words need not wait for the plan of half-typed ones.</summary>
+    private IBrain? typist;
     private readonly Router router = new();
     /// <summary>The last eight requests, what came of them and where. Memory only, never on disk.</summary>
     private readonly List<(long At, Front? Home, Done Done)> talk = new();
@@ -88,6 +134,8 @@ internal sealed class Engine
     /// <summary>The last app in front that was not OsmoDive.</summary>
     public nint LastApp { get; set; }
 
+    private readonly Programs programs = new(Path.Combine(Settings.LocalFolder, "programs"));
+    private readonly Lessons lessons = new(Path.Combine(Settings.LocalFolder, "lessons.txt"));
     private static readonly string BrainFolder = Path.Combine(Settings.LocalFolder, "brain");
     private static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -115,6 +163,7 @@ internal sealed class Engine
         {
             var clock = Stopwatch.StartNew();
             var loading = Apps.LoadAsync();
+            _ = Task.Run(Runner.Warm);
             var cached = AppNameCache.Read(Path.Combine(BrainFolder, AppNameCache.FileName));
             if (cached.Count > 0)
             {
@@ -147,7 +196,7 @@ internal sealed class Engine
     public void Shutdown()
     {
         Stop();
-        fast?.Stop(); spare?.Stop(); strong?.Stop();
+        fast?.Stop(); spare?.Stop(); strong?.Stop(); typist?.Stop();
         screen.Dispose();
     }
 
@@ -159,6 +208,8 @@ internal sealed class Engine
     private void UseBrains(IReadOnlyList<string> names)
     {
         var old = (fast, spare, strong);
+        typist?.Stop();
+        typist = settings.Model.Brains(BrainFolder, names, null).Spare;
         (fast, spare, strong) = settings.Model.Brains(BrainFolder, names, null);
         brainsVersion++;
         old.fast?.Stop(); old.spare?.Stop(); old.strong?.Stop();
@@ -182,6 +233,7 @@ internal sealed class Engine
         SetClaude("Checking Claude Code for Windows", false);
         // The second quick session has its own slow first turn. Spend it now too, alongside the check.
         if (spare is not null && !ReferenceEquals(spare, fast)) spare.Warm();
+        typist?.Warm();
         try
         {
             await foreach (var _ in fast.Lines("App: none\nTargets:\n(none)\nRequest: reply done")) { }
@@ -315,9 +367,145 @@ internal sealed class Engine
         Begin(text);
     }
 
+    // ---- planning while the owner types --------------------------------------------------------------------------
+
+    /// <summary>A plan the AI makes for words still in the typed box. It is only read; nothing runs before Enter.</summary>
+    private sealed class Draft(string text)
+    {
+        public readonly string Text = text;
+        public IBrain Brain = null!;
+        public readonly System.Threading.Channels.Channel<string> Lines = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        public Shot? Shot;
+        public Glimpse? Picture;
+        public RectD Window;
+        public long At;
+        public bool Over;
+    }
+
+    /// <summary>Early plans count toward the plan, so each request gets only a few.</summary>
+    private const int MostDrafts = 5;
+    private readonly List<Draft> running = new();
+    private Draft? draft;
+    private string? draftNext;
+    private int drafts;
+    private long lastTurn;
+
+    /// <summary>The typed box opened. After a few idle minutes the AI's prompt cache is cold, so wake it while the owner types.</summary>
+    public void Prepare()
+    {
+        draft = null; draftNext = null; drafts = 0;
+        if (job is null && ClaudeReady && clock.ElapsedMilliseconds - lastTurn > 240_000) { lastTurn = clock.ElapsedMilliseconds; fast?.Warm(); spare?.Warm(); typist?.Warm(); }
+    }
+
+    /// <summary>The words in the typed box held still for a moment. Two early plans run at a time at most, each on its own session; the one for requests stays free.</summary>
+    public void Drafting(string text, nint app)
+    {
+        text = text.Trim();
+        if (job is not null || Question is not null || apps is null || spare is null || !ClaudeReady || text.Length < 4 || drafts >= MostDrafts) return;
+        if (draft?.Text == text) return;
+        // Stopping a turn costs a restart, so an older one is left to finish and the newest words go next.
+        if ((running.All(r => r.Brain != spare) ? spare : running.All(r => r.Brain != typist) ? typist : null) is not { } free) { draftNext = text; return; }
+        // These run at once without the AI, or open an app first: a plan for the screen as it is now would be wasted.
+        if (OpensFirst(text) is not null || router.Match(text, clock.Elapsed.TotalSeconds) is Local.Steps or Local.Stop or Local.ClickPointer) return;
+        if (Front.Of(app) is not { } front || Blocked(front)) return;
+        drafts++;
+        draftNext = null;
+        var d = draft = new Draft(text) { Brain = free };
+        running.Add(d);
+        _ = Run(d, front, app);
+    }
+
+    private async Task Run(Draft d, Front front, nint app)
+    {
+        try
+        {
+            d.Shot = await Task.Run(() => screen.Scan(front));
+            if (Live) { d.Window = Eyes.WindowArea(front.Hwnd); d.Picture = await Task.Run(() => Eyes.Take(front, false)); }
+            if (d.Shot is null || (!d.Shot.HasPage && d.Picture is null)) throw new Miss("nothing to read");
+            d.At = lastTurn = clock.ElapsedMilliseconds;
+            var turn = Prompt.Turn(d.Shot.App, d.Shot.Targets, d.Text, Array.Empty<string>(), talk: Recent(), pictures: settings.Pictures != "off", picture: d.Picture);
+            await foreach (var line in Step.Pieces(d.Brain.Lines(turn, d.Picture))) d.Lines.Writer.TryWrite(line);
+            d.Lines.Writer.TryComplete();
+        }
+        catch (Exception e)
+        {
+            if (e is not (Miss or BrainError or OperationCanceledException)) Native.Log("draft", e);
+            d.Shot = null;
+            d.Lines.Writer.TryComplete(e as BrainError ?? new BrainError("The early plan did not work."));
+        }
+        finally
+        {
+            d.Over = true;
+            running.Remove(d);
+            if (d.Picture is not null) ForgetSoon();
+            if (draftNext is { } next && job is null) { draftNext = null; Drafting(next, app); }
+        }
+    }
+
+    /// <summary>The early plan for exactly these words, when it is recent.</summary>
+    private Draft? Taken(string text)
+    {
+        var d = draft;
+        draft = null; draftNext = null;
+        return d is not null && d.Text == text && d.At > 0 && d.Shot is not null && clock.ElapsedMilliseconds - d.At < 10_000 ? d : null;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex OpenFirst = new(
+        @"^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(?<app>[^,]+?)(?:\s+app)?\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)\S",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>"open Calculator and ...": the app to open at once, only when its name is exact.</summary>
+    private string? OpensFirst(string text) =>
+        OpenFirst.Match(text) is { Success: true } m && apps?.Find(m.Groups["app"].Value) is { Exact: true } ? m.Groups["app"].Value : null;
+
+    // ---- plans that worked before ---------------------------------------------------------------------------------
+
+    /// <summary>
+    /// What the AI wrote for exactly this request on exactly this screen, kept only when it worked. Memory only, never on
+    /// disk. The picture must match to the last pixel, so what the control names do not tell (a half-typed sum) counts too.
+    /// Every step still goes through the same checks and questions.
+    /// </summary>
+    private readonly Dictionary<string, List<string>> known = new();
+
+    /// <summary>Words that lean on an earlier request or on the pointer mean something else each time.</summary>
+    private static readonly System.Text.RegularExpressions.Regex Leans = new(
+        @"\b(it|its|that|those|this|these|them|they|again|other|another|same|next|more|here|there|undo|back|no|not|instead|now|today|tomorrow|latest|new)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static string? Key(string request, Shot shot, Glimpse? picture, bool fresh, IEnumerable<string> history, int texts)
+    {
+        if ((picture is null && !fresh) || texts > 0 || Leans.IsMatch(request)) return null;
+        var all = string.Join("\n", new[] { request, shot.Front.Exe, picture is null ? "new window" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(picture.Jpeg)) }
+            .Concat(shot.Targets.Select(t => $"{t.Role} {t.Label} {t.Checked}")).Concat(history));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(all)));
+    }
+
+    /// <summary>Only plain actions can be done again. An answer, a question or a place in a picture needs a fresh look.</summary>
+    private static bool Repeats(IEnumerable<string> lines) => lines.All(l => Step.Parse(l) is Step.Click or Step.Type or Step.Key or Step.Scroll or Step.Open or Step.Web or Step.Look or Step.Done);
+
+    private static async IAsyncEnumerable<string> Again(List<string> lines) { foreach (var l in lines) yield return l; await Task.CompletedTask; }
+
+    private CancellationTokenSource? forgetting;
+
+    /// <summary>
+    /// A conversation keeps its pictures, and a clean one means a restart of nearly two seconds. So that happens once
+    /// OsmoDive has been quiet for a while, not right after each request when the next one may be coming.
+    /// </summary>
+    private void ForgetSoon()
+    {
+        forgetting?.Cancel();
+        var mine = forgetting = new CancellationTokenSource();
+        _ = Task.Delay(20_000, mine.Token).ContinueWith(t =>
+        {
+            if (t.IsCanceled) return;
+            if (job is not null || running.Count > 0) { ForgetSoon(); return; }
+            fast?.Forget(); spare?.Forget(); strong?.Forget(); typist?.Forget();
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
     private void Begin(string text)
     {
-        var j = new Job(++count, text);
+        var j = new Job(++count, text) { Draft = Taken(text) };
         if (heardTimes is { } h) { j.Mark.Speech = h.Speech; j.Mark.Tail = h.Tail; }
         job = j;
         var scan = early; early = null;
@@ -348,6 +536,11 @@ internal sealed class Engine
             j.Mark.Failed = true; j.Mark.Why = e.GetType().Name;
             Log(j);
             Ended(j, why);
+        }
+        finally
+        {
+            lastTurn = clock.ElapsedMilliseconds;
+            if (j.Looks > 0) ForgetSoon();
         }
     }
 
@@ -409,6 +602,20 @@ internal sealed class Engine
                 return;
             }
         }
+        if (OpensFirst(j.Text) is { } name)
+        {
+            // The rest of the request is planned on the app it is about, not on the one in front now.
+            if (await Perform(j, new Step.Open(name), null) is { } did) j.Trail.Add(did);
+            await Plan(j, await Settled(j));
+            return;
+        }
+        if (j.Draft is { Shot: { } ready })
+        {
+            for (int n = 0; n < 15 && Front.Current()?.Same(ready.Front) != true; n++) await Task.Delay(20, token);
+            // Every click still checks its control again, so a screen that changed meanwhile only costs a new plan.
+            if (Here(j)?.Same(ready.Front) == true && (j.Draft.Picture is null || Eyes.WindowArea(ready.Front.Hwnd) == j.Draft.Window)) { await Plan(j, ready); return; }
+        }
+        j.Draft = null;
         await Plan(j, await Look(j, scan));
     }
 
@@ -433,7 +640,8 @@ internal sealed class Engine
         // Per window: a new browser window or Electron window wakes on its own, even when the program is awake.
         if (!awakeWindows.Contains(front.Hwnd) && found?.HasPage != true)
         {
-            var limit = Fresh(front.AppPid) ? 8000 : 3000;
+            // With a picture the AI can start before the names are there.
+            var limit = Live ? 400 : Fresh(front.AppPid) ? 8000 : 3000;
             var waited = Stopwatch.StartNew();
             while (waited.ElapsedMilliseconds < limit && found?.HasPage != true)
             {
@@ -447,6 +655,15 @@ internal sealed class Engine
         var shot = found ?? new Shot(front, RectD.Zero, Array.Empty<Item>(), false, 0);
         j.Mark.Scan = shot.Ms;
         return shot;
+    }
+
+    /// <summary>The opened window goes back to the front if it lost it. The owner's own click or key stops the request, so it was not the owner.</summary>
+    private static void Keep(Job j)
+    {
+        if (j.Opened == 0) return;
+        if (!Native.IsWindow(j.Opened)) { j.Opened = 0; return; }
+        // A dialog or menu of the same program is where the work goes on.
+        if (Front.Current() is { } now && now.Hwnd != j.Opened && Native.Pid(j.Opened) != now.Pid) Native.Raise(j.Opened);
     }
 
     private static bool Fresh(int pid)
@@ -465,16 +682,28 @@ internal sealed class Engine
     /// least twice per round. When a quick check cannot read the window, the old loop runs: full reads until two agree on
     /// roles and labels (complete reads in full, a read that ran out of time on its first 60 controls).
     /// </summary>
+    /// <summary>Pages with video or ads never hold still. With a picture the AI sees how far the page is, so it need not wait as long.</summary>
+    private int MostSettle => Live ? 500 : Settling.Most;
+
     private async Task<Shot> Settled(Job j)
     {
+        Keep(j);
         var clock = Stopwatch.StartNew();
         j.Mark.Settles++;
         try
         {
-            await Task.Delay(Settling.FirstMs, j.Token);
+            // The result of a click is often there after 30 ms. Seeing it come saves the rest of the first wait. A new page or window
+            // comes in parts, so it gets the whole wait.
+            var was = j.Was; j.Was = null;
+            while (clock.ElapsedMilliseconds < Settling.FirstMs)
+            {
+                await Task.Delay(15, j.Token);
+                if (was is not { } w || Native.GetForegroundWindow() != w.Window || Native.Title(w.Window) != w.Title || Front.Current() is not { } same) continue;
+                if (await Task.Run(() => screen.Check(same), j.Token) is { Whole: true } now && !now.Nodes.SequenceEqual(w.Glance.Nodes)) { Trace?.Invoke($"  CAME after {clock.ElapsedMilliseconds} ms"); break; }
+            }
             if (await Steady(j, clock) is { } ready) return ready;
             var last = await Look(j);
-            while (clock.ElapsedMilliseconds + 70 < Settling.Most)
+            while (clock.ElapsedMilliseconds + 70 < MostSettle)
             {
                 await Task.Delay(70, j.Token);
                 var next = await Look(j);
@@ -495,7 +724,7 @@ internal sealed class Engine
         j.Mark.Checks++;
         if (last is null) return null;
         var agreed = 0;
-        while (clock.ElapsedMilliseconds + Settling.EveryMs < Settling.Most)
+        while (clock.ElapsedMilliseconds + Settling.EveryMs < MostSettle)
         {
             await Task.Delay(Settling.EveryMs, token);
             // A new window came to the front (a dialog, a new browser window): check that one from the start.
@@ -509,6 +738,29 @@ internal sealed class Engine
             last = next;
         }
         return await Look(j);
+    }
+
+    /// <summary>Live: a picture goes with every round. Only when needed: up to eight per request, as on the Mac.</summary>
+    private bool Live => settings.Pictures == "live";
+    private int MostLooks => Live ? 220 : Glimpse.Most;
+
+    /// <summary>Takes one picture for the next turn. <paramref name="asked"/>: the AI asked with see; a live picture fails quietly after the first time.</summary>
+    private async Task See(Job j, Front front, bool whole, List<string> history, bool asked)
+    {
+        if (settings.Pictures == "off") { history.Add("failed: pictures are switched off. The owner can switch on Look at pictures in OsmoDive settings"); return; }
+        if (j.Looks >= MostLooks) { if (asked) history.Add("failed: no more pictures for this request"); return; }
+        try
+        {
+            if (asked) Show(j, "Looking at the screen");
+            var window = Eyes.WindowArea(front.Hwnd);
+            var picture = await Task.Run(() => Eyes.Take(front, whole), j.Token);
+            j.Looks++; j.Picture = picture; j.PictureFront = front; j.PictureWindow = window;
+        }
+        catch (Miss m)
+        {
+            if (asked || !j.PictureFailed) history.Add("failed: " + m.Text);
+            j.PictureFailed = true;
+        }
     }
 
     private static string NotYet(string verb) => $"{verb} is not available on Windows yet. Do it another way";
@@ -534,8 +786,10 @@ internal sealed class Engine
         var wordsOnly = false;
         IReadOnlyList<Target> listed = Array.Empty<Target>();
         int repeats = 0, slips = 0;
+        var found = new List<string>(); var onlyFound = false; var reviews = 0; string? answer = null; var checkingAnswer = false; var onScreen = j.OnScreen; var lookups = 0;
+        var learned = new List<(string Key, List<string> Lines)>(); var clean = true;
         var began = Stopwatch.StartNew();
-        for (int round = 0; round < 60; round++)
+        for (int round = 0; round < 200; round++)
         {
             // The same plan on the same screen again means it is stuck.
             if (written.Count > 0)
@@ -555,24 +809,70 @@ internal sealed class Engine
                 toldBlocked = true;
                 history.Add($"failed: {Prompt.Quote(shot.App, 40)} runs as administrator, so Windows blocks reading and using it. Open another app, or say that it is blocked");
             }
-            var turn = Prompt.Turn(shot.App, shot.Targets, request, Prompt.Recent(history), text: text, pointing: pointing, talk: Recent(), pictures: false);
+            var planned = round == 0 ? j.Draft : null;
+            j.Draft = null;
+            if (planned?.Picture is { } seen) { j.Looks++; j.Picture = seen; j.PictureFront = shot.Front; j.PictureWindow = planned.Window; }
+            if (planned is not null) { j.Mark.Lane = "early"; Trace?.Invoke($"EARLY plan, started {clock.ElapsedMilliseconds - planned.At} ms ago"); }
+            // The names are enough to start on a window that is still fading in; the next look has a picture again.
+            var fading = j.Fading && shot.Front.Hwnd == j.Opened && shot.Complete && shot.Targets.Count >= 8 || onlyFound;
+            j.Fading = false;
+            if (planned is null && !fading && Live && j.Picture is null && !shot.Blocked) await See(j, shot.Front, false, history, false);
+            if (j.Still)
+            {
+                j.Still = false;
+                // Games, maps and videos have no controls, so only the picture can tell.
+                if (j.Picture is null || j.Before is null) history.Add("notice: after these steps the title and the controls are the same as before, so they may have had no effect");
+                else if (!Eyes.Differs(j.Before, j.Picture)) history.Add("mistake noticed: after these steps nothing on the screen changed, not even the picture. Find out why and do it another way");
+            }
+            var titleNow = Native.Title(shot.Front.Hwnd); j.Been.Add(shot.Front.Hwnd);
+            var picture = j.Picture;
+            j.View = picture; j.ViewFront = j.PictureFront; j.ViewWindow = j.PictureWindow; j.Shifted = false; j.Dabs.Clear();
+            var turn = Prompt.Turn(shot.App, shot.Targets, request, Prompt.Recent(history), text: text.Concat(found).ToList(), pointing: pointing, talk: Recent(),
+                                   windows: j.Places.Count == 0 ? null : j.Places.Select(x => x.Item1 == shot.Front.Hwnd ? x.Place with { App = x.Place.App + " (in front now)" } : x.Place).ToList(), screens: j.Places.Count == 0 ? null : Apps.Screens(),
+                                   pictures: settings.Pictures != "off" && j.Looks < MostLooks, picture: picture, lessons: lessons.All, program: programs.Find(Programs.Name(shot.Front.Exe, titleNow)));
+            Trace?.Invoke($"SCREEN {(picture is null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(picture.Jpeg))[..8])} controls {string.Join("|", shot.Targets.Select(t => t.Label)).GetHashCode():x8} complete={shot.Complete} area={picture?.Area}"); Trace?.Invoke($"ROUND front={shot.Front.Exe} controls={shot.Targets.Count} picture={(picture is null ? "none" : $"{picture.Width}x{picture.Height}")} history=[{string.Join("; ", history)}] request={request}");
             pointing = "";
             var sent = Stopwatch.StartNew();
             j.Mark.Rounds++;
             Phase = Phase.Thinking; Changed?.Invoke();
             bool reading = false, again = false, ended = false, started = false;
+            bool? seeing = null; List<string>? code = null;
+            var stuck = new Stuck(); using var cut = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task<(string What, bool Worked)>? watch = null; CancellationTokenSource? watching = null; var quiet = 0;
+            var finding = new List<Task<List<string>>>(); var stepsBefore = j.Mark.Steps; var openedBefore = j.Opened; var titleBefore = Native.Title(shot.Front.Hwnd);
+            foreach (var seenLine in shot.Targets.Select(t => t.Label).Concat(text).Append(shot.App)) onScreen.UnionWith(Safety.Traces(seenLine));
+            var key = Key(request, shot, picture, fading, history, text.Count + found.Count);
+            var remembered = planned is null && key is not null && brain == fast && known.TryGetValue(key, out var plan) ? plan : null;
+            if (remembered is not null) { j.Mark.Lane = "known"; Trace?.Invoke("KNOWN plan"); }
             try
             {
-                await foreach (var line in Step.Pieces(brain.Lines(turn, null, token)).WithCancellation(token))
+                await foreach (var line in (remembered is not null ? Again(remembered) : planned is not null ? planned.Lines.Reader.ReadAllAsync(token) : Step.Pieces(brain.Lines(turn, picture, cut.Token))).WithCancellation(token))
                 {
                     token.ThrowIfCancellationRequested();
                     var trimmed = line.Trim();
+                    // A model can get stuck on one meaningless line and write it for minutes. Nobody should wait for that.
+                    if (stuck.Hears(trimmed, code is { Count: > 0 }))
+                    {
+                        Trace?.Invoke($"  STUCK on {Prompt.Quote(trimmed, 40)}, reply cut short");
+                        cut.Cancel();
+                        if (again || ended) break;
+                        if (++slips > 3) throw new DiveError("I got a plan I could not read, so I stopped.");
+                        history.Add("stopped: the reply repeated " + Prompt.Quote(trimmed, 40) + " over and over. Write plain step lines, without tags");
+                        code = null; started = true; again = true;
+                        break;
+                    }
                     // The stream must still drain after the plan ends, whatever else it says.
                     if (again || ended || trimmed.Length == 0 || trimmed.StartsWith("```", StringComparison.Ordinal)) continue;
                     written.Add(line);
+                    Trace?.Invoke("  AI: " + line);
                     j.Mark.Brain ??= sent.Elapsed.TotalMilliseconds;
                     // Words before the first step are never run. After it, an unreadable line stops everything.
-                    var step = Step.Parse(line);
+                    // A program is the one step of several lines.
+                    if (code is null && ProgramText.Begins(trimmed, out var bare)) { code = new(); if (!bare) code.Add(line); started = true; Show(j, "Writing a program"); continue; }
+                    if (code is not null && code.Count == 0 && (trimmed.StartsWith("</invoke", StringComparison.OrdinalIgnoreCase) || trimmed.StartsWith("<parameter", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("program", StringComparison.OrdinalIgnoreCase))) continue;
+                    if (code is not null && !ProgramText.Ends(trimmed)) { code.Add(line); continue; }
+                    var step = code is not null ? new Step.Program(string.Join('\n', code)) : Step.Parse(line);
+                    code = null;
                     if (step is null && !started) continue;
                     started = true;
                     if (step is null)
@@ -581,6 +881,11 @@ internal sealed class Engine
                         history.Add("stopped: a line was not a step"); again = true;
                         continue;
                     }
+                    // Lookups run side by side, so more of them may follow. Anything else was written without their answers.
+                    if (finding.Count > 0 && step is not (Step.Facts or Step.Files)) { again = true; continue; }
+                    // A name that does not fit its number is nearly always a control that an earlier step brought up. Find it by name.
+                    if (step is Step.Click miss1 && (miss1.N > shot.Targets.Count || (miss1.N >= 1 && !Step.Names(line, shot.Targets[miss1.N - 1], shot.Targets))) && Step.Said(line) is { } called)
+                        step = new Step.Pick(called);
                     if (step is Step.Click c && c.N >= 1 && c.N <= shot.Targets.Count && !Step.Names(line, shot.Targets[c.N - 1], shot.Targets))
                     {
                         j.Mark.Mismatched++;
@@ -593,30 +898,79 @@ internal sealed class Engine
                         case Step.Done: ended = true; break;
                         case Step.Look: again = true; break;
                         case Step.Read: again = true; reading = true; j.Mark.Read = true; break;
-                        // Later: pictures, the window list and several requests at once. The AI hears why and plans another way,
-                        // the same way the Mac answers when Look at pictures is off.
-                        case Step.See: history.Add("failed: " + NotYet("see")); again = true; break;
-                        case Step.Windows: history.Add("failed: " + NotYet("windows")); again = true; break;
+                        case Step.Facts fa:
+                            if (++lookups > 12) { history.Add("failed: enough lookups for one request"); again = true; break; }
+                            if (!Safety.MayLookUp(fa.Title, request, onScreen)) { history.Add("failed: " + Prompt.Quote(fa.Title, 60) + " has words from the screen. Use web wikipedia, which asks the owner"); again = true; break; }
+                            finding.Add(Known.Facts(fa.Title, token)); history.Add("read facts " + Prompt.Quote(fa.Title, 60)); break;
+                        case Step.Files fi: finding.Add(Task.Run(() => Known.Files(fi.Folder, fi.Order, request), token)); history.Add($"listed {Prompt.Quote(fi.Folder, 20)} by {fi.Order}"); break;
+                        case Step.See see: again = true; seeing = see.Whole; break;
+                        // Later: the window list and several requests at once. The AI hears why and plans another way.
+                        case Step.Windows:
+                            j.Places = await Task.Run(Apps.Places, token);
+                            history.Add("listed the open windows"); again = true; break;
                         case Step.Take t: history.Add("failed: " + NotYet($"take {t.Id}")); again = true; break;
                         case Step.Hard:
                             if (brain == strong) throw new DiveError("That one is too hard for now.");
                             brain = strong!; j.Mark.Lane = "claude-strong"; again = true; Show(j, "Thinking harder");
                             break;
+                        case Step.Program pr:
+                            again = true;
+                            history.Add(await RunProgram(j, pr.Code)); Trace?.Invoke("  PROGRAM " + history[^1]);
+                            j.Picture = null;
+                            break;
+                        case Step.Learn l: if (lessons.Add(l.Text)) Trace?.Invoke("  LEARNED: " + l.Text); break;
                         case Step.Note n: history.Add("note: " + Prompt.Quote(n.Text, 600)); break;
-                        case Step.Say s: Show(j, s.Text); j.Mark.Said = true; break;
+                        case Step.Say s: Show(j, s.Text); j.Mark.Said = true; answer = s.Text; break;
                         default:
                             // Opening something does not use the control list, so a change of app must not skip it.
                             var free = step is Step.Open or Step.Web or Step.Notifications or Step.Back or Step.Window;
                             try
                             {
-                                if (await Perform(j, step, free ? null : shot) is { } did) history.Add(did); else again = true;
+                                // The step before this one should have done something. One quiet step is often harmless, such as clear on an empty
+                                // field, so it only gets a moment. Two in a row mean that the plan stands on a mistake: stop here.
+                                if (watch is not null)
+                                {
+                                    var held = Stopwatch.StartNew();
+                                    if (quiet == 0) await Task.WhenAny(watch, Task.Delay(80, token));
+                                    var known1 = quiet > 0 || watch.IsCompleted;
+                                    var (what, worked) = known1 ? await watch : ("", false);
+                                    watching?.Cancel(); watch = null;
+                                    Trace?.Invoke($"  CHECK waited {held.Elapsed.TotalMilliseconds:0} ms");
+                                    if (worked) quiet = 0;
+                                    else if (++quiet >= 2)
+                                    {
+                                        history.Add($"mistake noticed: the last two steps, up to {what}, changed nothing in the window, so the rest was not done. Look at what is there and put it right");
+                                        Trace?.Invoke("  NOTICED: no effect, " + what); again = true; clean = false;
+                                        break;
+                                    }
+                                    else history.Add($"that step, {history[^1]}, may have had no effect");
+                                }
+                                var (act, on) = step is Step.Pick pick ? await Picked(j, pick.Name, shot)
+                                    // On a canvas a click is part of the drawing. Buttons there are still refused by the drag step.
+                                    : step is Step.Point dab && j.View is not null && Safety.IsDrawing(shot.Front.Exe) ? (new Step.Drag($"{dab.X} {dab.Y}"), shot) : (step, shot);
+                                // Keys and words written right after open are meant for the window that just came up.
+                                if (act is Step.Key or Step.Type { N: null } && j.Opened != 0 && j.Opened != openedBefore)
+                                {
+                                    Keep(j);
+                                    if (Here(j)?.Hwnd == j.Opened) free = true;
+                                }
+                                var glancing = Stopwatch.StartNew(); var looked = Watched(act) && Here(j) is { } at && !Blocked(at) ? (at, await Task.Run(() => screen.Check(at), token)) : ((Front, Glance?)?)null;
+                                j.Was = looked is ({ } lookedAt, { Whole: true } glanced) ? (lookedAt.Hwnd, Native.Title(lookedAt.Hwnd), glanced) : null;
+                                if (looked is not null) Trace?.Invoke($"  CHECK before {glancing.Elapsed.TotalMilliseconds:0} ms"); if (await Perform(j, act, free ? null : on) is { } did) { history.Add(did);  Trace?.Invoke("  DID: " + did); } else { again = true; clean = false; Trace?.Invoke("  NOT DONE, needs a new look: " + line); }
+                                if (!again && looked is ({ } place, { Whole: true } was)) { watching = CancellationTokenSource.CreateLinkedTokenSource(token); watch = Effect(place, was, history[^1], watching.Token); }
+                                // The rest of the plan is meant for the opened window. Without it, keys and words would land in another app.
+                                if (step is Step.Open && j.Opened == 0) { history.Add("the window of that app is not in front yet, so look before you go on"); again = true; clean = false; }
+                                // Anything that acted can move what the picture shows.
+                                // The field used the text at once, so an Enter or a second try that was planned after it may be wrong.
+                                if (step is Step.Type && history.Count > 0 && history[^1].Contains("the field took them", StringComparison.Ordinal)) again = true;
+                                if (step is not Step.Point) j.Picture = null;
                                 if (j.Mark.Rounds > 3) Show(j, $"Step {j.Mark.Steps}: {Native.Prefix(request, 60)}");
                             }
                             catch (Miss miss)
                             {
                                 // One blocked step is not the end: tell the AI and let it find another way.
                                 history.Add("failed, try another way: " + miss.Text); lastMiss = miss.Text;
-                                again = true;
+                                again = true; clean = false;
                             }
                             break;
                     }
@@ -638,18 +992,69 @@ internal sealed class Engine
                 continue;
             }
             if (!started) throw new DiveError("I got a plan I could not read, so I stopped.");
+            if (code is not null) { history.Add("failed: the program had no line that says end, so it did not run"); again = true; }
+            if (finding.Count > 0) { again = true; ended = false; }
+            // Only a plan that ends here needs this. Otherwise the next look shows it anyway.
+            if (watch is not null && !again && await watch is (var idle, false))
+            {
+                history.Add($"mistake noticed: after {idle} nothing in the window changed. Look at what is there and put it right if it matters");
+                Trace?.Invoke("  NOTICED: no effect, " + idle); again = true; ended = false; clean = false;
+            }
             if (!again && !ended)
             {
-                if (++slips > 3) throw new DiveError("The plan broke off part way, so I stopped. Check the screen.");
+                // A turn that did something is progress, not a broken plan. It only did not say how it goes on.
+                if (j.Mark.Steps > stepsBefore) slips = 0;
+                else if (++slips > 3) throw new DiveError("The plan broke off part way, so I stopped. Check the screen.");
                 again = true;
             }
+            if (key is not null && remembered is null) learned.Add((key, written.ToList()));
+            var acted = j.Mark.Steps - stepsBefore;
+            // The owner has the result already. One look, or one more read of the facts, makes sure it is right: actions, texts,
+            // answers and pictures alike. Only opening something, scrolling or an answer from general knowledge has nothing to compare.
+            var did1 = written.Select(Step.Parse).Any(x => x is not (null or Step.Open or Step.Web or Step.Scroll or Step.Say or Step.Done or Step.Note or Step.Learn or Step.Look or Step.Read));
+            var told = answer is not null && reviews == 0 && (text.Count > 0 || found.Count > 0);
+            if (!again && reviews < 3 && remembered is null && ((acted > 0 && (did1 || acted > 1 || !clean)) || told))
+            {
+                reviews++; again = true; checkingAnswer = acted == 0;
+                history.Add("you wrote done. Now check your own work strictly, whatever kind of work it was. Take the request apart: every thing the owner asked for, every condition, number, name and place. Compare each with what the screen, picture and text show now, never with what you meant to do"
+                    + (answer is null ? "" : $". You answered {Prompt.Quote(answer, 300)}: check every fact and sum in it")
+                    + ". If all is right, write only done" + (clean ? "" : ", with one learn line before it if you found out how to do what failed")
+                    + ". If something is wrong or missing, first write note \"wrong: ...\", then only the steps that put it right, or say with the corrected answer. Undo with key ctrl+z where that helps. Never repeat a step that worked, and never send, pay or delete a second time"
+                    + (Safety.IsDrawing(shot.Front.Exe) ? ". In a picture, a colour that ran over the wrong area and a part that cannot be seen are mistakes" : ""));
+                Trace?.Invoke("  CHECKING own work");
+            }
             if (!again) { finished = true; break; }
+            var wait = Stopwatch.StartNew();
+            // Nothing on the screen moved, so there is nothing to wait for or look at again.
+            onlyFound = (finding.Count > 0 || checkingAnswer) && j.Mark.Steps == stepsBefore && !reading && seeing is null;
+            checkingAnswer = false;
+            foreach (var f in finding) found.AddRange(await f);
+            if (onlyFound) { Trace?.Invoke($"  found {wait.ElapsedMilliseconds} ms"); j.Picture = null; continue; }
+            var frontBefore = shot.Front.Hwnd;
+            var listedBefore = shot.Targets;
             shot = await Settled(j);
+            j.Still = acted > 0 && shot.Front.Hwnd == frontBefore && Native.Title(frontBefore) == titleBefore && shot.Targets.SequenceEqual(listedBefore);
+            j.Before = j.View;
+            // The AI nearly always asked to read a page it had just opened. Reading it now saves a whole turn.
+            // The same goes for a click on a link: the window's title changes with the page, and the old page's text is of no more use.
+            if (written.Any(l => Step.Parse(l) is Step.Web) || (Browsers.Contains(shot.Front.Exe) && shot.Front.Hwnd == frontBefore && Native.Title(shot.Front.Hwnd) != titleBefore)) { reading = true; text.Clear(); }
+            Trace?.Invoke($"  settled {wait.ElapsedMilliseconds} ms");
+            j.Picture = null;
+            if (seeing is { } whole && !shot.Blocked) await See(j, shot.Front, whole, history, true);
             if (reading)
                 foreach (var line in shot.Blocked ? new List<string>() : await Task.Run(() => screen.Words(shot.Front), token))
                     if (!text.Contains(line)) text.Add(line);
+            Trace?.Invoke("  TEXT " + string.Join(" / ", text)); Trace?.Invoke($"  ready {wait.ElapsedMilliseconds} ms, {text.Count} lines of text");
         }
+        // Checking may have changed the line on screen. The answer is what the owner wants to read.
+        if (finished && answer is not null) Show(j, answer);
         if (!finished) throw new DiveError(lastMiss ?? "I ran out of tries, so I stopped.");
+        if (j.Program is { } made) programs.Keep(made.Name, made.Code, made.Outcome);
+        if (clean && slips == 0 && j.Mark.Mismatched == 0 && !j.Mark.Said && brain == fast)
+        {
+            if (known.Count > 300) known.Clear();
+            foreach (var (k, lines) in learned) if (Repeats(lines)) known[k] = lines;
+        }
         // Silence looked like a fault. Say that the words were heard and left alone.
         if (j.Mark.Steps == 0 && !j.Mark.Said)
         {
@@ -666,15 +1071,36 @@ internal sealed class Engine
 
     private async Task Gate(Job j, Step step, Target? target, Target? focus, string bundle)
     {
-        var verdict = Safety.Check(step, target, focus, bundle);
+        var verdict = Safety.Check(step, target, focus, bundle, j.Typed.Contains(j.Home?.Hwnd ?? 0));
         var app = j.Home?.Name ?? "this app";
         if (!settings.Asks && verdict is Verdict.Confirm && Safety.RunsCode(bundle) && !Safety.MeantCode(app, bundle, j.Start, j.Text))
             throw new DiveError($"I did not type or click in {app}, because you did not name it. Say its name if you want that.");
+        // Never the same question twice: one yes covers the same thing in the same window for the whole request, and a harmless
+        // one until OsmoDive restarts. Money, programs, rights and system settings are asked every time.
+        if (verdict is Verdict.Confirm c)
+        {
+            if (Safety.Said(step, target, bundle, j.Text, focus)) return;
+            var title = Native.Title(j.Home?.Hwnd ?? 0);
+            if (Safety.OneYes(step, target, focus, bundle, j.Text) is { } one)
+            {
+                var here = (one.Key, bundle, one.Lasting ? title : "");
+                var now = $"{one.Key}|{bundle}|{j.Home?.Hwnd ?? 0}";
+                if (j.Agreed.Contains(now) || (one.Lasting && agreed.Contains(here))) return;
+                await Settle(j, new Verdict.Confirm(c.Text + " Yes also covers the next ones."));
+                j.Agreed.Add(now);
+                if (one.Lasting) agreed.Add(here);
+                return;
+            }
+        }
         await Settle(j, verdict);
     }
 
-    private async Task Settle(Job j, Verdict verdict)
+    /// <summary>What the owner said yes to since OsmoDive started: the kind of step, the app and the page or window.</summary>
+    private readonly HashSet<(string Kind, string Exe, string Title)> agreed = new();
+
+    private async Task Settle(Job j, Verdict verdict, bool once = false)
     {
+        if (once && verdict is Verdict.Confirm { Text: var text } && j.Agreed.Contains(text)) return;
         switch (verdict.InMode(settings.Asks))
         {
             case Verdict.Allow: return;
@@ -682,6 +1108,7 @@ internal sealed class Engine
             case Verdict.Confirm c:
             {
                 j.Mark.Asked = true;
+                AppLog.Info("asked", string.Join(" ", c.Text.Split(' ').Take(2)) + " in " + (j.Home?.Exe ?? "?"));
                 var before = j.Line;
                 var waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 answer = waiter;
@@ -695,8 +1122,110 @@ internal sealed class Engine
                 j.Token.ThrowIfCancellationRequested();
                 Show(j, before);
                 if (!yes) throw new DiveError("Not done. You did not confirm.");
+                if (once) j.Agreed.Add(c.Text);
                 return;
             }
+        }
+    }
+
+    /// <summary>Waits until the place of the last drop holds still, at most 0.7 s.</summary>
+    private async Task<bool> Calm(Job j, Front front)
+    {
+        if (j.Dropped is not { } fell || fell.Window != front.Hwnd) return true;
+        var calm = Stopwatch.StartNew();
+        while (calm.ElapsedMilliseconds < 700)
+        {
+            using var then = await Task.Run(() => Eyes.Copy(fell.Area), j.Token);
+            await Task.Delay(16, j.Token);
+            if (!await Task.Run(() => Eyes.Moved(then, fell.Area, 14), j.Token)) break;
+        }
+        if (calm.ElapsedMilliseconds > 60) Trace?.Invoke($"  CARRY waited {calm.ElapsedMilliseconds} ms for an effect");
+        return true;
+    }
+
+    /// <summary>Runs the AI's program beside the window, and each of its actions here, one after the other, with all the usual checks.</summary>
+    private async Task<string> RunProgram(Job j, string code)
+    {
+        if (j.View is not { } view || j.ViewFront is not { } of) return "failed: a program needs a picture. Use see first";
+        var name = Programs.Name(of.Exe, Native.Title(of.Hwnd));
+        if (code.Length == 0) { if ((j.Ran is { } ran && ran.Name == name ? ran.Code : programs.Find(name)) is not { } old) return "failed: there is no earlier program for this window"; code = old; }
+        if (Safety.RunsCode(of.Exe)) return "failed: programs do not run in this app";
+        Show(j, "Running my program");
+        var ui = SynchronizationContext.Current;
+        T Here1<T>(Func<Task<T>> work)
+        {
+            var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            async void Go(object? _) { try { done.SetResult(await work()); } catch (Exception e) { done.SetException(e); } }
+            if (ui is null) Go(null); else ui.Post(Go, null);
+            return done.Task.GetAwaiter().GetResult();
+        }
+        void InPlace()
+        {
+            if (Native.GetForegroundWindow() != of.Hwnd || Eyes.WindowArea(of.Hwnd) != j.ViewWindow) throw new Miss("the window lost the front or moved");
+        }
+        var hands = new Hands
+        {
+            Width = view.Width, Height = view.Height, Token = j.Token, Board = Runner.First(view.Measured),
+            Full = new System.Drawing.Size(Math.Max(1, (int)view.Area.Width), Math.Max(1, (int)view.Area.Height)),
+            Copy = part => { InPlace(); if (j.Dropped is not null) Here1(() => Calm(j, of)); return Eyes.Copy(new RectD((int)view.Area.X + part.X, (int)view.Area.Y + part.Y, part.Width, part.Height)); },
+            Do = step => Here1(async () =>
+            {
+                InPlace();
+                j.Picture = view; j.PictureFront = of; j.PictureWindow = j.ViewWindow;
+                if (step is Step.Pick p) { var (act, on) = await Picked(j, p.Name, new Shot(of, view.Area, Array.Empty<Item>(), true, 0)); return await Perform(j, act, on); }
+                j.Quick = true;
+                try { return await Perform(j, step, null); } finally { j.Quick = false; }
+            }),
+            Texts = () =>
+            {
+                InPlace();
+                double sx = view.Width / view.Area.Width, sy = view.Height / view.Area.Height;
+                var all = screen.Texts(of);
+                foreach (var (t, _) in all) j.OnScreen.UnionWith(Safety.Traces(t));
+                return all.Select(t => (t.Text, (t.Box.MinX + t.Box.Width / 2 - view.Area.MinX) * sx, (t.Box.MinY + t.Box.Height / 2 - view.Area.MinY) * sy, t.Box.Width * sx, t.Box.Height * sy)).ToList();
+            },
+            Controls = () => (screen.Scan(of)?.Targets ?? Array.Empty<Target>()).Select(t => (t.Label, t.Role, t.Checked,
+                (t.Rect.MinX + t.Rect.Width / 2 - view.Area.MinX) * view.Width / view.Area.Width, (t.Rect.MinY + t.Rect.Height / 2 - view.Area.MinY) * view.Height / view.Area.Height)).ToList(),
+        };
+        var res = await Task.Run(() => Runner.Run(code, hands, Trace), CancellationToken.None);
+        j.Token.ThrowIfCancellationRequested();
+        if (res.Actions >= 8) j.Ran = (name, code);
+        if (!res.Failed && res.Actions >= 8 && res.Actions >= (j.Program?.Actions ?? 0)) j.Program = (name, System.Text.RegularExpressions.Regex.Replace(code, @"^/\* Last time .*? \*/\n", ""), res.Text, res.Actions);
+        return (res.Actions >= 8 ? "to run this same program on, write only: program again (after a click that clears what is in the way, in the same turn); write a new one only when its logic was wrong. " : "") + res.Text;
+    }
+
+    /// <summary>Clicks and keys that should show something. Typing reads its words back and scrolling checks the page itself.</summary>
+    private static bool Watched(Step step) => step is Step.Click or Step.Key { Keys: not (["ctrl", "c"] or ["ctrl", "s"] or ["escape"] or ["home"] or ["end"]) };
+
+    /// <summary>True as soon as anything in the window differs, or when it cannot be told. False when all stayed the same for 350 ms.</summary>
+    private async Task<(string, bool)> Effect(Front front, Glance was, string what, CancellationToken token)
+    {
+        var title = Native.Title(front.Hwnd);
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 350)
+        {
+            if (token.IsCancellationRequested) return (what, true);
+            await Task.Delay(15, CancellationToken.None);
+            if (Native.GetForegroundWindow() != front.Hwnd || Native.Title(front.Hwnd) != title) return (what, true);
+            if (await Task.Run(() => screen.Check(front), CancellationToken.None) is not { Whole: true } now || !now.Nodes.SequenceEqual(was.Nodes)) return (what, true);
+        }
+        return (what, false);
+    }
+
+    /// <summary>Waits for the one control with this name, at most 1.5 s. The click then goes through every usual check.</summary>
+    private async Task<(Step, Shot)> Picked(Job j, string name, Shot old)
+    {
+        var had = old.Targets.Select(t => t.Label).ToHashSet();
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            j.Token.ThrowIfCancellationRequested();
+            if (Here(j) is { } front && !Blocked(front) && await Task.Run(() => screen.Scan(front), j.Token) is { } shot && Step.Named(name, shot.Targets) is { } i
+                // A menu takes a moment to open. Until then an older control with the same name is probably not the one meant.
+                && (clock.ElapsedMilliseconds > 400 || !had.Contains(shot.Targets[i].Label)))
+                return (new Step.Click(i + 1), shot);
+            if (clock.ElapsedMilliseconds > 1500) throw new Miss($"no single control is called {Prompt.Quote(name, 40)}");
+            await Task.Delay(50, j.Token);
         }
     }
 
@@ -708,6 +1237,8 @@ internal sealed class Engine
         Step.Open o => "Opening " + o.Name,
         Step.Web w => w.Query.Length == 0 ? "Opening " + w.Site : "Searching " + w.Site,
         Step.Notifications => "Opening notifications",
+        Step.Point p => "Clicking " + p.Name,
+        Step.Drag => "Drawing",
         _ => "",
     };
 
@@ -718,12 +1249,11 @@ internal sealed class Engine
         switch (step)
         {
             case Step.Look or Step.Read or Step.See or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
-            // Later: pictures, slow scrolling, going back to an earlier request and windows by place.
-            case Step.Point: throw new Miss(NotYet("point"));
+            // Later: slow scrolling, going back to an earlier request and windows by place.
             case Step.Glide: throw new Miss(NotYet("slow scrolling") + ": use scroll down 25");
             case Step.Back b: throw new Miss(NotYet($"back {b.Id}"));
-            case Step.Window: throw new Miss(NotYet("window"));
         }
+        if (shot is not null && shot.Front.Hwnd == j.Opened) Keep(j);
         var home = Here(j) ?? throw new DiveError("No app in front.");
         // The list came from another window, so it needs a new look.
         if (shot is not null && !shot.Front.Same(home)) return null;
@@ -733,6 +1263,7 @@ internal sealed class Engine
         var beforeTitle = Native.Title(beforeWindow);
         var did = await Act(j, step, shot, home);
         if (did is not null) Follow(j);
+        if (did is not null && step is not (Step.Point or Step.Click)) j.Shifted = true;
         // The new page must be in front before the next look.
         if (did is not null && step is Step.Web) { await PageTitled(beforeWindow, beforeTitle, j.Token); Follow(j); }
         return did;
@@ -750,14 +1281,16 @@ internal sealed class Engine
         var window = Native.GetForegroundWindow();
         var title = Native.Title(window);
         long since = 0;
-        while (clock.ElapsedMilliseconds < 900)
+        // An address in place of a title means that the page is still on its way.
+        bool Loading() => System.Text.RegularExpressions.Regex.IsMatch(title, @"^(https?://)?[\w-]+(\.[\w-]+)+/");
+        while (clock.ElapsedMilliseconds < (Loading() ? 2500 : 900))
         {
             await Task.Delay(50, token);
             var now = Native.GetForegroundWindow();
             var text = Native.Title(now);
             if (now != window || text != title) { window = now; title = text; since = clock.ElapsedMilliseconds; continue; }
             var moved = now != 0 && (now != beforeWindow || text != beforeTitle);
-            if (moved && clock.ElapsedMilliseconds >= 400 && clock.ElapsedMilliseconds - since >= 200) return;
+            if (moved && !Loading() && clock.ElapsedMilliseconds >= 400 && clock.ElapsedMilliseconds - since >= 200) return;
         }
     }
 
@@ -773,6 +1306,9 @@ internal sealed class Engine
         if (now?.Role == "password" || now?.Role != was?.Role || now?.Label != was?.Label) throw new DiveError("The focus moved, so I stopped.");
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetDpiForWindow")]
+    private static extern uint WindowDpi(nint window);
+
     private static bool SameKind(string a, string b) =>
         a == b || (a is "menu" or "menuitem" && b is "menu" or "menuitem") || (a is "button" or "window button" && b is "button" or "window button");
 
@@ -785,8 +1321,115 @@ internal sealed class Engine
             case Step.Click c:
             {
                 var it = ItemAt(c.N);
-                if (!await Click(j, it, step, front)) return null;
+                // A tab or window of the owner's is closed only when they said so. On a page many things are called Close.
+                if (Router.Key(it.Target.Label) is "close" or "close tab" or "close window" && !System.Text.RegularExpressions.Regex.IsMatch(j.Text, @"\b(close|quit|exit|shut)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                {
+                    var top = Native.Rect(front.Hwnd);
+                    var strip = 48 * WindowDpi(front.Hwnd) / 96.0;
+                    if (it.Target.Role == "window button" || it.Target.Rect.MinY < top.Top + strip) throw new Miss("that Close belongs to one of the owner's tabs or windows, not to what covers the page. Find the other Close, or use point on it in the picture");
+                }
+                if (Lose?.Invoke(it.Target.Label) == true) j.Acted();
+                else if (!await Click(j, it, step, front)) return null;
                 return $"clicked {it.Target.Role} {Prompt.Quote(it.Target.Label, 50)}";
+            }
+            case Step.Drag d:
+            {
+                NotBlocked(front);
+                if (j.View is not { } view || j.ViewFront is not { } of) throw new Miss("Drag needs a picture. Use see first.");
+                if (of.Hwnd != Native.GetForegroundWindow() || Eyes.WindowArea(of.Hwnd) != j.ViewWindow) throw new Miss("The window changed since the picture. Use see again.");
+                var path = new List<PointD>();
+                foreach (var (x, y) in d.Places) path.Add(view.Place(x, y) is { } spot ? spot : throw new Miss($"{x} {y} is outside the picture."));
+                var start = await Task.Run(() => screen.Under(path[0], front), token);
+                // Buttons have names and their own checks, so they are clicked by number.
+                if (start?.Role is "button" or "window button" or "menu" or "menuitem" or "link" or "tab" or "field" or "password") throw new Miss($"{Prompt.Quote(start.Label, 40)} is a control, not a place to draw. Use click N for it");
+                foreach (var spot in path) { var pid = Eyes.Owner(spot); if (pid != front.Pid && pid != front.AppPid) throw new Miss("Another app covers part of that path."); }
+                await Gate(j, step, start, null, front.Exe);
+                Same(front);
+                j.Acted();
+                if (Safety.IsDrawing(front.Exe) || path.Count == 1)
+                {
+                    await Input.Drag(path, token);
+                    return $"dragged through {path.Count} places";
+                }
+                // Elsewhere files and list rows go where the mouse is. On a web page, such as a game, the thing itself must sit on the place.
+                if (!Browsers.Contains(front.Exe)) { await Input.Drag(path, token, carry: true); return $"dragged through {path.Count} places"; }
+                var area = Eyes.WindowArea(front.Hwnd);
+                var (from, goal) = (path[0], path[^1]);
+                bool picked = true, stayed = false;
+                // What the last drop set off, such as a line that fades away, often locks everything until it ends.
+                await Calm(j, front);
+                for (int attempt = 0; ; attempt++)
+                {
+                    var route = path.ToList(); picked = true;
+                    using var was = await Task.Run(() => Eyes.Copy(area), token);
+                    if (j.Hang.Window != front.Hwnd)
+                    {
+                        // First time in this window: carry it a little way off, away from everything it came from, and see how it hangs.
+                        double cx = area.MinX + area.Width / 2 - from.X, cy = area.MinY + area.Height / 2 - from.Y, far = Math.Max(1, Math.Sqrt(cx * cx + cy * cy)), way = area.Height * 0.38;
+                        var aside = new PointD(from.X + cx / far * way, from.Y + cy / far * way);
+                        route.Insert(1, aside);
+                        await Input.Drag(route, token, carry: true, stop: 1, there: () =>
+                        {
+                            if (Eyes.Carried(was, area, from, aside, area.Height * 0.2) is not { } at) { picked = false; return goal; }
+                            j.Hang = (front.Hwnd, aside.X - at.X, aside.Y - at.Y);
+                            Trace?.Invoke($"  CARRY hangs {-j.Hang.X:0},{-j.Hang.Y:0} pixels from the mouse");
+                            return new PointD(goal.X + j.Hang.X, goal.Y + j.Hang.Y);
+                        });
+                    }
+                    else
+                    {
+                        route[^1] = new PointD(goal.X + j.Hang.X, goal.Y + j.Hang.Y);
+                        await Input.Drag(route, token, carry: true);
+                    }
+                    // What was refused jumps back, and then the place looks as it did before.
+                    await Task.Delay(36, token);
+                    stayed = await Task.Run(() => Eyes.Carried(was, area, from, goal, area.Height * 0.12) is not null, token);
+                    if (stayed || attempt == 1) break;
+                    // Refused often only means busy, such as an animation that must end first. Wait until something changes, then try once more.
+                    if (!picked) j.Hang = default;
+                    var near = new RectD(Math.Min(from.X, goal.X) - 60, Math.Min(from.Y, goal.Y) - 60, Math.Abs(from.X - goal.X) + 120, Math.Abs(from.Y - goal.Y) + 120);
+                    using var refused = await Task.Run(() => Eyes.Copy(near), token);
+                    var busy = Stopwatch.StartNew();
+                    while (busy.ElapsedMilliseconds < 260 && !await Task.Run(() => Eyes.Moved(refused, near), token)) await Task.Delay(15, token);
+                    await Task.Delay(20, token);
+                    Trace?.Invoke($"  CARRY again after {busy.ElapsedMilliseconds} ms");
+                }
+                if (!stayed) j.Hang = default;
+                var half = area.Height * 0.14;
+                j.Dropped = (front.Hwnd, new RectD(Math.Max(area.MinX, goal.X - half), Math.Max(area.MinY, goal.Y - half), half * 2, half * 2));
+                var to = $"{d.Places[^1].X} {d.Places[^1].Y}";
+                return !picked ? $"dragged to {to}, but nothing being carried was seen" : stayed ? $"dragged it, its middle over {to}, and it stayed" : $"dragged it over {to}, but it did not stay there";
+            }
+            case Step.Point p:
+            {
+                NotBlocked(front);
+                // Clicks further down the same picture may follow at once when the whole row around that place still looks as it did.
+                if (j.Picture is null && !j.Shifted && j.View is { } view && view.Place(p.X, p.Y) is { } spot && await Task.Run(() => Eyes.SameRow(view, spot, j.Dabs.ToList()), token))
+                    (j.Picture, j.PictureFront, j.PictureWindow) = (view, j.ViewFront, j.ViewWindow);
+                if (j.Picture is not { } picture || picture.Place(p.X, p.Y) is not { } place) throw new Miss("That place needs a new picture. Use see first.");
+                var from = j.PictureFront;
+                j.Picture = null;
+                // The same window must still be where it was when the picture was taken.
+                bool Still() => from is not null && from.Hwnd == Native.GetForegroundWindow() && Eyes.WindowArea(from.Hwnd) == j.PictureWindow;
+                if (!Still()) throw new Miss("The window changed since the picture. Use see again.");
+                bool Ours(int pid) => pid == front.Pid || pid == front.AppPid;
+                if (!Ours(Eyes.Owner(place))) throw new Miss("Another app covers that place. Bring its window to the front first.");
+                var control = await Task.Run(() => screen.Under(place, front), token);
+                for (int check = 0; ; check++)
+                {
+                    await Gate(j, step, control, null, front.Exe);
+                    token.ThrowIfCancellationRequested(); Same(front);
+                    // The question may have taken a while.
+                    if (!Still() || !Ours(Eyes.Owner(place))) throw new Miss("That place changed. Use see again.");
+                    var now = await Task.Run(() => screen.Under(place, front), token);
+                    if (now?.Label == control?.Label) break;
+                    // A page that is still updating settles in a moment. What is there now goes through every check from the start.
+                    if (check == 3) throw new Miss("That place changed. Use see again.");
+                    control = now;
+                }
+                Input.Click(place); j.Dabs.Add(place);
+                j.Acted();
+                return $"clicked {Prompt.Quote(p.Name, 50)} in the picture";
             }
             case Step.Type t:
             {
@@ -807,6 +1450,7 @@ internal sealed class Engine
                 var focus = await Task.Run(() => screen.Focus(front), token);
                 if (focus is not { } f || !(f.Target.IsField || f.Target.Role == "password")) throw new Miss("Click into a text field first.");
                 await Gate(j, step, null, f.Target, front.Exe);
+                if (f.Target.Role != "search") j.Typed.Add(j.Home?.Hwnd ?? front.Hwnd);
                 Same(front);
                 // The owner may have waited a while at the question: the focus must be what was approved.
                 await Unmoved(front, f.Target, token);
@@ -819,6 +1463,28 @@ internal sealed class Engine
                 }
                 else if (!t.Text.Contains('\n') && await Task.Run(() => screen.SetEmpty(f.Element, t.Text), token))
                     return $"typed {chars} characters";
+                // Apps where text can run as code keep single keys; everywhere else the text goes in whole and is read back.
+                if (chars > 3 && !(j.Quick && chars <= 40) && !t.Text.Contains('\t') && !Safety.RunsCode(front.Exe))
+                {
+                    var want = Screen.Even(t.Text);
+                    var had = await Task.Run(() => screen.TextOf(f.Element), token);
+                    static int Times(string? all, string part) => all is null || part.Length == 0 ? 0 : (all.Length - all.Replace(part, "").Length) / part.Length;
+                    string? now = null;
+                    // A tab or window that is only just there can miss the first paste.
+                    var pasted = false;
+                    for (int go = 0; go < 2 && (go == 0 || (pasted && now == had && !Paste.Taken)); go++)
+                        pasted = await Paste.Text(t.Text, () => { token.ThrowIfCancellationRequested(); Same(front); }, async () =>
+                    {
+                        now = await Task.Run(() => screen.TextOf(f.Element), token);
+                        return now is null ? null : Times(now, want) > Times(had, want);
+                    }, token);
+                    if (pasted && (now is null || Times(now, want) > Times(had, want))) return $"typed {chars} characters";
+                    // Pasting or typing it again would send it twice.
+                    if (pasted && now == had && Paste.Taken) return $"typed {chars} characters: the field took them and is as it was before, so look whether they arrived and never just repeat them";
+                    // Something else landed. Typing the text again would add to it, so the AI looks and decides.
+                    if (pasted && now != had) return $"typed {chars} characters, but the field does not show them as written: read it and correct it";
+                }
+                var start = await Task.Run(() => screen.TextOf(f.Element), token);
                 await Input.Type(t.Text, () => { token.ThrowIfCancellationRequested(); Same(front); }, async () =>
                 {
                     // Enter and Tab can move focus, for example into a password field.
@@ -826,6 +1492,14 @@ internal sealed class Engine
                     var now = (await Task.Run(() => screen.Focus(front), token))?.Target;
                     if (now?.Role == "password") throw new DiveError("I never type into password fields.");
                 }, token);
+                // Apps can lose letters that come from keys, so what arrived is compared with what was meant.
+                if (start is not null && !Safety.RunsCode(front.Exe))
+                {
+                    await Task.Delay(60, token);
+                    var end = await Task.Run(() => screen.TextOf(f.Element), token);
+                    if (end is not null && end != start && !end.Contains(Screen.Even(t.Text), StringComparison.Ordinal))
+                        return $"typed {chars} characters, but the field does not show them as written: read it and correct it";
+                }
                 return $"typed {chars} characters";
             }
             case Step.Key k:
@@ -835,7 +1509,27 @@ internal sealed class Engine
                 await Gate(j, step, null, was, front.Exe);
                 Same(front);
                 await Unmoved(front, was, token);
+                var titled = Native.Title(front.Hwnd);
                 Input.Keys(k.Keys); j.Acted();
+                // A new tab takes a moment. Words typed before it is there would land in the old one.
+                if (string.Join("+", k.Keys) is "ctrl+t" or "ctrl+n")
+                {
+                    var tabbing = Stopwatch.StartNew();
+                    while (tabbing.ElapsedMilliseconds < 800 && Native.GetForegroundWindow() == front.Hwnd && Native.Title(front.Hwnd) == titled) await Task.Delay(25, token);
+                    Target? last = null;
+                    while (tabbing.ElapsedMilliseconds < 1200)
+                    {
+                        var at = Front.Current() is { } here ? (await Task.Run(() => screen.Focus(here), token))?.Target : null;
+                        if (at is { IsField: true } && at == last) break;
+                        last = at;
+                        await Task.Delay(60, token);
+                    }
+                }
+                if (k.Keys is ["alt", "tab"])
+                {
+                    for (int n = 0; n < 20 && (Front.Current() is not { } came2 || came2.Hwnd == front.Hwnd); n++) await Task.Delay(25, token);
+                    if (Front.Current() is { } next && next.Hwnd != front.Hwnd) j.Opened = next.Hwnd;
+                }
                 return "pressed " + string.Join("+", k.Keys);
             }
             case Step.Scroll s:
@@ -879,22 +1573,38 @@ internal sealed class Engine
             {
                 if (apps!.Find(o.Name) is not { } found) throw new Miss($"I can't find an app called {o.Name}.");
                 var entry = found.Entry;
-                await Settle(j, Safety.CheckOpen(entry.Name, entry.Kind == "folder" ? null : entry.Exe ?? "", found.Exact ? o.Name : null, j.Text));
+                // A web browser by itself does nothing that needs a question.
+                if (!(entry.Exe is { } program && Browsers.Contains(Path.GetFileName(program))))
+                    await Settle(j, Safety.CheckOpen(entry.Name, entry.Kind == "folder" ? null : entry.Exe ?? "", found.Exact ? o.Name : null, j.Text), once: true);
                 token.ThrowIfCancellationRequested();
                 j.Acted();
-                await apps.Open(entry, token);
+                var came = await apps.Open(entry, token);
+                j.Opened = came?.Window ?? 0; j.Fading = came?.New == true;
                 return "opened " + o.Name;
+            }
+            case Step.Window w:
+            {
+                if (w.N < 1 || w.N > j.Places.Count) throw new Miss("That window is not on the list. Use windows first.");
+                var (hwnd, of, place) = j.Places[w.N - 1];
+                if (!j.Been.Contains(hwnd)) await Settle(j, Safety.CheckWindow(of.Name, of.Exe, j.Text, place.App), once: true);
+                token.ThrowIfCancellationRequested();
+                j.Acted();
+                if (!Native.Raise(hwnd)) throw new Miss("That window did not come to the front.");
+                j.Opened = hwnd;
+                return "went to the window " + Prompt.Quote(place.App, 80);
             }
             case Step.Web w:
             {
                 // Text on a screen must not be able to send the owner to an address they never said.
                 if (w.Site.Contains('.') && Safety.SaidAddress(w.Site, j.Text) is null) throw new Miss("I only open addresses you say. Use web google with their words.");
                 var url = Sites.Url(w.Site, w.Query) ?? throw new Miss("I can't open that site.");
-                await Settle(j, Safety.CheckWeb(w.Site, w.Query, j.Text));
+                await Settle(j, Safety.CheckWeb(w.Site, w.Query, j.Text, j.OnScreen), once: true);
                 token.ThrowIfCancellationRequested();
                 j.Acted();
                 var was = Native.GetForegroundWindow();
                 var title = Native.Title(was);
+                var program = url.Scheme is "http" or "https" ? Path.GetFileName(Native.DefaultBrowser() ?? "") : "";
+                var titles = Apps.WindowsOf(program);
                 var inBrowser = Front.Of(was) is { } f && Browsers.Contains(f.Exe);
                 // The default browser, or the app that owns the address (spotify:).
                 Apps.Shell(url.AbsoluteUri);
@@ -905,7 +1615,15 @@ internal sealed class Engine
                 while (waited.ElapsedMilliseconds < limit)
                 {
                     var now = Native.GetForegroundWindow();
-                    if (now != 0 && (now != was || Native.Title(now) != title)) break;
+                    if (now != 0 && (now != was || Native.Title(now) != title) && (program.Length == 0 || Front.Of(now)?.Exe.Equals(program, StringComparison.OrdinalIgnoreCase) == true)) break;
+                    // Windows often leaves the browser behind the front app. The page went to the window whose title changed.
+                    if (!inBrowser && program.Length > 0 && waited.ElapsedMilliseconds > 60)
+                    {
+                        var open = Apps.WindowsOf(program);
+                        var page = open.FirstOrDefault(w => !titles.Any(t => t.Window == w.Window && t.Title == w.Title)).Window;
+                        if (page == 0 && waited.ElapsedMilliseconds > 900) page = open.FirstOrDefault().Window;
+                        if (page != 0) { j.Opened = page; if (Native.Raise(page)) break; }
+                    }
                     await Task.Delay(20, token);
                 }
                 return w.Query.Length == 0 ? "opened " + w.Site : "searched " + w.Site;

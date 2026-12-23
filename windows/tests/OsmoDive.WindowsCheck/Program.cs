@@ -28,8 +28,12 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (Arg(args, "--target") is { } target) return EyesCheck.Target(target);
         var outDir = Arg(args, "--out") ?? Path.Combine("out", "check");
         Directory.CreateDirectory(outDir);
+        if (args.Contains("--games")) return await GamesCheck.Run(args[Array.IndexOf(args, "--games") + 1]);
+        if (args.Contains("--runner")) return RunnerCheck.Run();
+        if (args.Contains("--eyes")) return EyesCheck.Run(outDir, Arg(args, "--pictures") ?? "live", Arg(args, "--ask"));
         var r = new Report(outDir);
         r.Note($"OsmoDive Windows check on {Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {Environment.ProcessorCount} cores");
         Front? notepad = null;

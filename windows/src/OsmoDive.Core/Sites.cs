@@ -13,7 +13,7 @@ public static class Sites
         ["wikipedia"] = ("https://en.wikipedia.org/", "https://en.wikipedia.org/w/index.php?search="),
         ["reddit"] = ("https://www.reddit.com/", "https://www.reddit.com/search/?q="),
         ["github"] = ("https://github.com/", "https://github.com/search?q="),
-        ["amazon"] = ("https://www.amazon.com/", "https://www.amazon.com/s?k="),
+        ["amazon"] = ("https://www.amazon.com/", "https://www.amazon.com/s?k="), ["amazon.in"] = ("https://www.amazon.in/", "https://www.amazon.in/s?k="),
         ["linkedin"] = ("https://www.linkedin.com/", "https://www.linkedin.com/search/results/all/?keywords="),
         ["x"] = ("https://x.com/", "https://x.com/search?q="),
         ["tiktok"] = ("https://www.tiktok.com/", "https://www.tiktok.com/search?q="),

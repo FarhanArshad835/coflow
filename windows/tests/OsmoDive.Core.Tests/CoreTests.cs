@@ -258,10 +258,14 @@ public class CoreTests
         Assert.True(Open("Google Chrome", "chrome.exe", "chrome", "open chrome"));
         Assert.True(Open("Calculator", "CalculatorApp.exe", "Calculator", "open Calculator"));
         Assert.True(Open("Downloads", null, "downloads", "open my downloads"));
-        Assert.False(Open("Notepad", "notepad.exe", "Notepad", "read my email"));
-        Assert.False(Open("Google Drive", "GoogleDriveFS.exe", null, "open google and search"));
+        // The AI decides which ordinary app fits. Settings may open when asked for; changing something in it still asks.
+        Assert.True(Open("Notepad", "notepad.exe", "Notepad", "write a shopping list"));
+        Assert.True(Open("Google Drive", "GoogleDriveFS.exe", null, "find my shared files"));
         Assert.False(Open("Windows Terminal", "WindowsTerminal.exe", "Terminal", "open terminal"));
-        Assert.False(Open("Settings", "SystemSettings.exe", "settings", "open settings"));
+        Assert.True(Open("Settings", "SystemSettings.exe", "settings", "open settings"));
+        Assert.False(Open("Settings", "SystemSettings.exe", "settings", "read my email"));
+        Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Click(1), new Target("button", "Firewall", true), null, "SystemSettings.exe"));
+        Assert.IsType<Verdict.Allow>(Safety.Check(new Step.Click(1), new Target("item", "Display"), null, "SystemSettings.exe"));
         Assert.False(Open("Visual Studio Code", "Code.exe", "code", "open code"));
         Assert.False(Open("Odd", "", "odd", "open odd"));
     }

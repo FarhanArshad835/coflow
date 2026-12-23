@@ -288,7 +288,8 @@ public class QualityTests
     [Fact]
     public void SlowAppsGetSmallerTypingBatches()
     {
-        Assert.Equal((8, 10), Desktop.TypingPace("notepad.exe"));
+        Assert.Equal((1, 15), Desktop.TypingPace("notepad.exe"));
+        Assert.Equal((8, 10), Desktop.TypingPace("wordpad.exe"));
         Assert.Equal((8, 10), Desktop.TypingPace(null));
         Assert.Equal((4, 15), Desktop.TypingPace("chrome.exe"));
         Assert.Equal((4, 15), Desktop.TypingPace("C:\\Program Files\\Microsoft VS Code\\Code.exe"));

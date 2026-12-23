@@ -139,15 +139,20 @@ internal sealed class Apps
     /// Opens or brings forward the app, and returns once it is in front (or after three seconds). Returns at once when
     /// the app is already the front app.
     /// </summary>
-    public async Task Open(AppEntry e, CancellationToken token)
+    /// <returns>The window that came to the front and whether it is a new one, or null when that is not known.</returns>
+    public async Task<(nint Window, bool New)?> Open(AppEntry e, CancellationToken token)
     {
-        if (Front.Current() is { } current && Launch.AlreadyFront(e.Kind, e.Exe, current.Exe)) return;
+        if (Front.Current() is { } current && Launch.AlreadyFront(e.Kind, e.Exe, current.Exe)) return (current.Hwnd, false);
         var before = Native.GetForegroundWindow();
+        var had = Windows().ToHashSet();
         int? pid = null;
         // Like the Mac, an app that runs already comes to the front instead of starting again. Folders always open.
         if (e.Kind is not ("folder" or "store" or "url") && Running(e.Exe) is { } window) Native.Raise(window);
         else if (e.Kind == "store") pid = Activate(e.Target);
         else pid = Shell(e.Kind == "apps" ? "shell:AppsFolder\\" + e.Target : e.Target);
+        // An app that runs already may take the new window over, and the process that was started ends. Its program name still tells.
+        var program = Path.GetFileName((pid is { } first ? Native.ExePath(first) : null) ?? e.Exe ?? "");
+        bool Ours(nint h) => program.Length > 0 && !had.Contains(h) && Front.Of(h) is { } f && string.Equals(f.Exe, program, StringComparison.OrdinalIgnoreCase);
         var clock = Stopwatch.StartNew();
         long raised = 0;
         nint checkedWindow = 0;
@@ -159,16 +164,69 @@ internal sealed class Apps
             if (now is not null && now.Hwnd != before && now.Hwnd != checkedWindow)
             {
                 checkedWindow = now.Hwnd;
-                if (Launch.Arrived(e.Kind, e.Exe, pid, now.Exe, pid is null ? Array.Empty<int>() : Lineage(now))) return;
+                if (Ours(now.Hwnd)) return (now.Hwnd, true);
+                if (Launch.Arrived(e.Kind, e.Exe, pid, now.Exe, pid is null ? Array.Empty<int>() : Lineage(now))) return (now.Hwnd, !had.Contains(now.Hwnd));
             }
             // Windows may start the app behind the front one. Bring its window up once it is there.
             if (clock.ElapsedMilliseconds - raised >= 200)
             {
                 raised = clock.ElapsedMilliseconds;
-                if (Running(e.Exe) is { } w && w != Native.GetForegroundWindow()) Native.Raise(w);
+                if ((Windows().Where(Ours).Select(h => (nint?)h).FirstOrDefault() ?? Running(e.Exe) ?? Started(pid, had)) is { } w && w != Native.GetForegroundWindow()) Native.Raise(w);
             }
             await Task.Delay(20, token);
         }
+        return null;
+    }
+
+    /// <summary>The open windows of a program with their titles, front to back.</summary>
+    public static List<(nint Window, string Title)> WindowsOf(string exe) => exe.Length == 0 ? new()
+        : Windows().Where(h => string.Equals(Path.GetFileName(Native.ExePath(Native.Pid(h)) ?? ""), exe, StringComparison.OrdinalIgnoreCase)).Select(h => (h, Native.Title(h))).ToList();
+
+    /// <summary>The open windows with app, title and place, front to back. Password apps stay out.</summary>
+    public static List<(nint, Front, Place)> Places()
+    {
+        var list = new List<(nint, Front, Place)>();
+        foreach (var h in Windows())
+        {
+            if (Front.Of(h) is not { } f || Safety.IsPasswordApp(f.Name)) continue;
+            var r = Native.Rect(h);
+            if (r.Right - r.Left < 80 || r.Bottom - r.Top < 60) continue;
+            list.Add((h, f, new Place($"{f.Name}: {Native.Title(h)}", new RectD(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top), f.Pid)));
+            if (list.Count == 20) break;
+        }
+        return list;
+    }
+
+    public static List<RectD> Screens() => new() { new RectD(0, 0, System.Windows.SystemParameters.PrimaryScreenWidth, System.Windows.SystemParameters.PrimaryScreenHeight) };
+
+    private static List<nint> Windows()
+    {
+        var list = new List<nint>();
+        Native.EnumWindows((h, _) =>
+        {
+            if (Native.IsWindowVisible(h) && !Native.Cloaked(h) && Native.Title(h).Length > 0) list.Add(h);
+            return true;
+        }, 0);
+        return list;
+    }
+
+    /// <summary>
+    /// The window of the app that was just started, wherever it is. A Store app has no main window of its own: its window
+    /// belongs to ApplicationFrameHost, so <see cref="Running"/> never finds it and it stayed behind the front app.
+    /// Without a process ID, only a window that was not there before counts.
+    /// </summary>
+    private static nint? Started(int? pid, HashSet<nint> had)
+    {
+        try
+        {
+            foreach (var h in Windows())
+            {
+                if (pid is null && had.Contains(h)) continue;
+                if (Front.Of(h) is { } f && (pid is null || f.Pid == pid || f.AppPid == pid)) return h;
+            }
+        }
+        catch (Exception e) { Native.Log("started", e); }
+        return null;
     }
 
     /// <summary>The main window of a running copy of this program.</summary>
