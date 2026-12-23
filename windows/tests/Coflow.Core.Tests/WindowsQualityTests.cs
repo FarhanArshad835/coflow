@@ -154,6 +154,10 @@ public class WindowsQualityTests
         Assert.False(Watching.Holds("anything", ""));
         Assert.True(Watching.SpeedControl("Speed 2x")); Assert.True(Watching.SpeedControl("Playback speed")); Assert.True(Watching.SpeedControl("1.5x"));
         Assert.False(Watching.SpeedControl("Speedy delivery tips")); Assert.False(Watching.SpeedControl("Play")); Assert.False(Watching.SpeedControl("Max"));
+        Assert.True(Watching.Known("heard 0:01-0:03: They cost 40 rupees.", "0:08 First, the apples. They cost forty rupees."));
+        Assert.False(Watching.Known("heard 0:04-0:06: The door is open now.", "0:08 First, the apples. They cost forty rupees."));
+        Assert.False(Watching.Known("heard 0:01-0:03: They cost 40 rupees.", ""));
+        Assert.True(Watching.TranscriptControl("Show transcript")); Assert.False(Watching.TranscriptControl("Hide transcript")); Assert.False(Watching.TranscriptControl("Transcript"));
         Assert.Equal(2.0, Watching.Rate("Speed 2x")); Assert.Equal(1.5, Watching.Rate("1.5x")); Assert.Null(Watching.Rate("Playback speed"));
         Assert.True(Watching.AsItIs("play my song at normal speed")); Assert.False(Watching.AsItIs("tell me the code word in the video"));
     }
@@ -175,6 +179,7 @@ public class WindowsQualityTests
         Assert.False(Watching.Stopped(true, "Talk - Audio playing - Brave", 9));
         Assert.False(Watching.Stopped(false, "Talk - Brave", 9));
         Assert.False(Watching.Stopped(true, "Talk - Brave", 0.3));
+        Assert.True(Watching.Stopped(true, false, 1.5)); Assert.False(Watching.Stopped(true, true, 9));
         Assert.True(Watching.Heard(0.02)); Assert.False(Watching.Heard(0.0005));
         float[] Tone(double s) => Enumerable.Range(0, (int)(s * 16000)).Select(i => (float)(0.1 * Math.Sin(i / 5.0))).ToArray();
         float[] Hush(double s) => new float[(int)(s * 16000)];

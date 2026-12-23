@@ -197,6 +197,22 @@ internal static class Eyes
         catch (Exception e) { Native.Log("differs", e); return true; }
     }
 
+    /// <summary>
+    /// A new scene: a large part of the picture changed. A clock, a time counter or a button label changes a few hundred pixels
+    /// and is no scene; a cut in a video, or a new slide, changes many thousands.
+    /// </summary>
+    public static bool NewScene(Glimpse a, Glimpse b)
+    {
+        if (a.Area != b.Area || a.Width != b.Width || a.Height != b.Height) return true;
+        try
+        {
+            using var ma = new MemoryStream(a.Jpeg); using var mb = new MemoryStream(b.Jpeg);
+            using var x = new Bitmap(ma); using var y = new Bitmap(mb);
+            return Apart(x, y, 90, Math.Max(40, (int)(x.Width * x.Height * Watching.SceneShare)));
+        }
+        catch (Exception e) { Native.Log("scene", e); return true; }
+    }
+
     /// <summary>True when at least <paramref name="most"/> pixels of two equally large pictures are further apart than <paramref name="far"/>.</summary>
     private static bool Apart(Bitmap x, Bitmap y, int far, int most)
     {

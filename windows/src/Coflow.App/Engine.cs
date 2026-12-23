@@ -99,7 +99,9 @@ internal sealed partial class Engine
         public Viewing? Viewing;
         /// <summary>Windows this request watched a video in. A change there is the video going on or ending, not news.</summary>
         public readonly HashSet<nint> Watched = new();
-        public bool SpeedTold;
+        public bool SpeedTold, TranscriptTold;
+        /// <summary>The page text the AI was last given, so words it can already read are not news when heard.</summary>
+        public string Seen = "";
         public TaskCompletionSource<(bool Ok, string Said)>? Result;
         /// <summary>All of its text is selected, so the next words replace it.</summary>
         public bool Selected;
@@ -899,6 +901,7 @@ internal sealed partial class Engine
                     // The stream must still drain after the plan ends, whatever else it says.
                     if (again || ended || trimmed.Length == 0 || trimmed.StartsWith("```", StringComparison.Ordinal)) continue;
                     written.Add(line);
+                    if (written.Count == 1) Trace?.Invoke($"  BRAIN first line after {sent.ElapsedMilliseconds} ms, turn {turn.Length} chars, picture {(picture is null ? "none" : picture.Also.Count + 1 + " ")}");
                     Trace?.Invoke("  AI: " + line);
                     j.Mark.Brain ??= sent.Elapsed.TotalMilliseconds;
                     // Words before the first step are never run. After it, an unreadable line stops everything.
@@ -953,6 +956,19 @@ internal sealed partial class Engine
                                 if (fastest is { } f && await Perform(j, new Step.Click(f + 1), shot) is { } did)
                                     history.Add(did + ", the fastest speed up to 2x, as the owner wants something out of the video (they can say normal speed)");
                                 else { history.Add($"not watched yet: this player has a speed control ({Prompt.Quote(speed.Label, 30)}). For an answer, set its fastest speed up to 2x first, in the same turn as watch"); break; }
+                            }
+                            // Before the first watch, too: the video's words as text, when the player offers them, are exact and need no waiting.
+                            // They are opened and read first, once; the AI then watches only for what they cannot tell.
+                            if (j.Viewing is null && !j.TranscriptTold && !Watching.AsItIs(j.Text) && !history.Any(h => h.Contains("transcript", StringComparison.OrdinalIgnoreCase))
+                                && Enumerable.Range(0, shot.Items.Count).Where(i => Watching.TranscriptControl(shot.Targets[i].Label)).Cast<int?>().FirstOrDefault() is { } words)
+                            {
+                                j.TranscriptTold = true;
+                                if (await Perform(j, new Step.Click(words + 1), shot) is { } opened)
+                                {
+                                    history.Add(opened + " before watching: the video's words are in the text now. Answer from them if they tell the owner's answer; watch only for what they cannot tell");
+                                    reading = true; text.Clear();
+                                    break;
+                                }
                             }
                             watchFor = wt; break;
                         // Later: the window list and several requests at once. The AI hears why and plans another way.
@@ -1033,6 +1049,7 @@ internal sealed partial class Engine
                 if (++slips > 2) throw;
                 again = true; started = true;
             }
+            Trace?.Invoke($"  BRAIN turn done after {sent.ElapsedMilliseconds} ms");
             // A stopped run ends the stream early. That is not a bad plan.
             token.ThrowIfCancellationRequested();
             // A reply of words with no step gets one more turn. A fast model sometimes answers in a sentence.
@@ -1086,8 +1103,9 @@ internal sealed partial class Engine
             }
             // The page may have changed by itself since the last look, as when a session runs out. An answer from before would be out of date.
             // A page that keeps changing by itself (a video, a clock, a live feed) is not news: only a change that then holds still is.
+            // A program that is playing sound is such a page, watched or not.
             static string Sig(string title, Shot? s) => title + "\n" + string.Join("|", s?.Targets.Select(t => t.Label) ?? Array.Empty<string>());
-            if (!again && j.Quiet && !rechecked && !j.Watched.Contains(shot.Front.Hwnd) && await Task.Run(() => screen.Scan(shot.Front), token) is { } now
+            if (!again && j.Quiet && !rechecked && !j.Watched.Contains(shot.Front.Hwnd) && !Watching.Playing(Native.Title(shot.Front.Hwnd)) && !Ears.Sounding(shot.Front.Exe) && await Task.Run(() => screen.Scan(shot.Front), token) is { } now
                 && Sig(Native.Title(shot.Front.Hwnd), now) != Sig(titleNow, shot)
                 && await Task.Delay(400, token).ContinueWith(_ => Sig(Native.Title(shot.Front.Hwnd), screen.Scan(shot.Front)), token) == Sig(Native.Title(shot.Front.Hwnd), now))
             {
@@ -1118,6 +1136,7 @@ internal sealed partial class Engine
             if (reading)
                 foreach (var line in shot.Blocked ? new List<string>() : await Task.Run(() => screen.Words(shot.Front), token))
                     if (!text.Contains(line)) text.Add(line);
+            if (text.Count > 0) j.Seen = string.Join("\n", text);
             Trace?.Invoke("  TEXT " + string.Join(" / ", text)); Trace?.Invoke($"  ready {wait.ElapsedMilliseconds} ms, {text.Count} lines of text");
         }
         // Checking may have changed the line on screen. The answer is what the owner wants to read.

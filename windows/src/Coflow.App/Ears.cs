@@ -18,6 +18,35 @@ internal sealed class Ears : IDisposable
     private double lastLoud;
     private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
 
+    private static readonly Dictionary<string, (long At, bool Is)> sounding = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether a program plays sound now, by its Windows audio sessions. A browser's window title does not say so (only its tab does),
+    /// so this is how a video is known to play, and to have stopped. Asked at most once a second for each program.
+    /// </summary>
+    public static bool Sounding(string exe)
+    {
+        lock (sounding)
+            if (sounding.TryGetValue(exe, out var known) && Environment.TickCount64 - known.At < 1000) return known.Is;
+        var found = false;
+        try
+        {
+            using var devices = new MMDeviceEnumerator();
+            using var device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            var sessions = device.AudioSessionManager.Sessions;
+            for (var i = 0; i < sessions.Count && !found; i++)
+            {
+                var s = sessions[i];
+                if (s.State != NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateActive) continue;
+                try { using var p = System.Diagnostics.Process.GetProcessById((int)s.GetProcessID); found = exe.Equals(p.ProcessName + ".exe", StringComparison.OrdinalIgnoreCase); }
+                catch (ArgumentException) { }
+            }
+        }
+        catch (Exception e) { Native.Log("sound", e); }
+        lock (sounding) sounding[exe] = (Environment.TickCount64, found);
+        return found;
+    }
+
     public Ears()
     {
         capture = new WasapiLoopbackCapture();

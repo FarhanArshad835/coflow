@@ -13,6 +13,9 @@ public static class Watching
     public const int Piece = 10;
 
     /// <summary>"1:05" for 65 seconds.</summary>
+    /// <summary>The share of a picture that has to change for a new scene: a cut or a new slide, not a ticking clock.</summary>
+    public const double SceneShare = 0.015;
+
     public static string Time(double seconds)
     {
         var s = Math.Max(0, (int)Math.Round(seconds));
@@ -38,7 +41,9 @@ public static class Watching
     /// Chromium browsers add "Audio playing" to the window title while a tab plays sound. When it was there and is gone, and
     /// the sound is quiet, the video ended or was paused: no need to wait for the usual quiet.
     /// </summary>
-    public static bool Stopped(bool wasPlaying, string title, double quietFor) => wasPlaying && quietFor >= 1 && !Playing(title);
+    public static bool Stopped(bool wasPlaying, string title, double quietFor) => Stopped(wasPlaying, Playing(title), quietFor);
+
+    public static bool Stopped(bool wasPlaying, bool playing, double quietFor) => wasPlaying && quietFor >= 1 && !playing;
 
     public static bool Playing(string title) => title.Contains("Audio playing", StringComparison.OrdinalIgnoreCase);
 
@@ -70,6 +75,16 @@ public static class Watching
         return need.Count > 0 && need.All(have.Contains);
     }
 
+    /// <summary>Words heard that the AI can already read, as in a transcript or captions on the page: most of them are in that text.</summary>
+    public static bool Known(string heard, string seen)
+    {
+        static IEnumerable<string> Words(string s) => System.Text.RegularExpressions.Regex.Matches(s.ToLowerInvariant(), @"[\p{L}\p{N}]{3,}").Select(m => m.Value);
+        var said = Words(heard.StartsWith("heard ", StringComparison.Ordinal) && heard.IndexOf(": ", StringComparison.Ordinal) is var c and > 0 ? heard[(c + 2)..] : heard).ToList();
+        if (said.Count == 0 || seen.Length == 0) return false;
+        var have = Words(seen).ToHashSet();
+        return said.Count(have.Contains) >= 0.6 * said.Count;
+    }
+
     /// <summary>A player control that sets the playback speed, by its name: "Speed 2x", "Playback speed", "1.5x".</summary>
     public static bool SpeedControl(string label) => System.Text.RegularExpressions.Regex.IsMatch(label, @"(?i)\b(speed|playback rate)\b|^\s*[0-9](\.[0-9]+)?\s*x\s*$");
 
@@ -78,6 +93,9 @@ public static class Watching
         && double.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var r) ? r : null;
 
     /// <summary>The owner wants the video as it is, not just something out of it.</summary>
+    /// <summary>A player's button that opens the video's words as text: "Show transcript", "Open transcript".</summary>
+    public static bool TranscriptControl(string label) => System.Text.RegularExpressions.Regex.IsMatch(label, @"(?i)^\s*(show|open)\s+transcript\s*$");
+
     public static bool AsItIs(string request) => System.Text.RegularExpressions.Regex.IsMatch(request, @"(?i)normal speed|real time|listen to|enjoy|play (me )?(some|the|a) (song|music)");
 
     /// <summary>Loud enough to be someone speaking or a video playing, as root mean square of samples from -1 to 1.</summary>

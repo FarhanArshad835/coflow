@@ -25,7 +25,7 @@ internal sealed partial class Engine
         public readonly List<string> Heard = new();
         public double HeardTo, StillSince;
         public int FramesTold, HeardTold;
-        public bool Reminded;
+        public bool Reminded, CheckedIn;
         public Task? Loop;
         public readonly SemaphoreSlim Hearing = new(1, 1);
         public Viewing(Front front, bool quiet) { Front = front; Quiet = quiet; }
@@ -75,7 +75,7 @@ internal sealed partial class Engine
         var pictures = settings.Pictures != "off";
         v.Loop = Task.Run(async () =>
         {
-            Glimpse? last = null;
+            Glimpse? last = null, before = null;
             while (!v.Stop.IsCancellationRequested)
             {
                 var tick = Stopwatch.StartNew();
@@ -84,7 +84,10 @@ internal sealed partial class Engine
                     try
                     {
                         var now = Eyes.Take(v.Front, false, v.Quiet);
-                        if (last is null || Eyes.Differs(last, now)) { lock (v.Frames) v.Frames.Add((v.Clock.Elapsed.TotalSeconds, now)); last = now; v.StillSince = v.Clock.Elapsed.TotalSeconds; }
+                        // Any change means the video still moves; only a new scene is kept, so a ticking time counter neither ends a watch nor fills the turn with pictures.
+                        if (before is null || Eyes.Differs(before, now)) v.StillSince = v.Clock.Elapsed.TotalSeconds;
+                        before = now;
+                        if (last is null || Eyes.NewScene(last, now)) { lock (v.Frames) v.Frames.Add((v.Clock.Elapsed.TotalSeconds, now)); last = now; }
                     }
                     catch (Exception e) when (e is Miss or InvalidOperationException) { }
                 }
@@ -106,23 +109,26 @@ internal sealed partial class Engine
         var until = v.Clock.Elapsed.TotalSeconds + w.Seconds;
         int heardBefore; lock (v.Heard) heardBefore = v.Heard.Count;
         int framesBefore; lock (v.Frames) framesBefore = v.Frames.Count;
-        var wasPlaying = false;
+        var wasPlaying = false; var checkingIn = false;
         while (v.Clock.Elapsed.TotalSeconds < until)
         {
             await Task.Delay(200, j.Token);
             var t = v.Clock.Elapsed.TotalSeconds;
             var title = Native.Title(front.Hwnd);
-            wasPlaying |= Watching.Playing(title);
-            if (w.ToEnd && (Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, title, v.Ears?.QuietFor ?? 99))) break;
+            var playing = Watching.Playing(title) || Ears.Sounding(front.Exe);
+            wasPlaying |= playing;
+            if (w.ToEnd && (Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, playing, v.Ears?.QuietFor ?? 99))) break;
+            // To the end, but once at the first new scene the AI gets a look: what it wanted may be shown there, and the rest can wait.
+            if (w.ToEnd && !v.CheckedIn) { int scenes; lock (v.Frames) scenes = v.Frames.Count; if (scenes > Math.Max(framesBefore, 1)) { v.CheckedIn = checkingIn = true; break; } }
             // Live: new words are news. The AI hears them now, not at the end of the time it asked for.
             if (!w.ToEnd)
             {
                 List<string> newWords; lock (v.Heard) newWords = v.Heard.Skip(heardBefore).ToList();
-                // Waiting for something: only those words end it, or the video's end. Else any new words do.
+                // Waiting for something: only those words end it, or the video's end. Else new words do, unless the page already shows them as text.
                 // A new scene is news too, for what is shown rather than said. The first picture is the start, not a change.
                 int framesNow; lock (v.Frames) framesNow = v.Frames.Count;
                 var newScene = framesNow > Math.Max(framesBefore, 1);
-                if (w.For is { } wanted ? newWords.Any(l => Watching.Holds(l, wanted)) || Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, title, v.Ears?.QuietFor ?? 99) : newWords.Count > 0 || newScene) break;
+                if (w.For is { } wanted ? newWords.Any(l => Watching.Holds(l, wanted)) || Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, playing, v.Ears?.QuietFor ?? 99) : newWords.Any(l => !Watching.Known(l, j.Seen)) || newScene) break;
             }
         }
         // Going on later: only up to the last pause, so the next piece starts at a word. Ending: everything.
@@ -148,6 +154,6 @@ internal sealed partial class Engine
             j.PictureFront = front; j.PictureWindow = Eyes.WindowArea(front.Hwnd); j.Looks += picked.Count;
         }
         history.Add($"watched until {at}: {words.Count} new pieces of words heard, {picked.Count} pictures where the image changed" + (picked.Count > 0 ? $" (the first at {Watching.Time(picked[0].At)})" : "")
-            + ". Answer or act as soon as you can; write watch again to go on");
+            + (checkingIn ? ". A new scene began before the end. If it shows what the owner wants, answer now; else write watch end again to go on to the end" : ". Answer or act as soon as you can; write watch again to go on"));
     }
 }
