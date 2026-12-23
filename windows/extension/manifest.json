@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Coflow",
+  "version": "0.1.0",
+  "description": "Lets Coflow, on this PC only, read and use web pages for you: page text, forms, scripts, tabs, zoom, files, console and network.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArhztfYHvTQvna8tc6grv7RKam1tS6ISV6R0eRlc0JeLHawnXQxXTQ6sVQQrXA3KHCGSE09fjpWTGC+/PVkT6vBlfPm4KyT5LFW541NSgmsc9X0eWRTQMG/U9V0MrIOA0p1vUPAwdvwEEuTao4dTnxAAWtIxvrsgOwZgCC7jtcd/Rv5+02+P73CNzzLwav82dVGO79DY0TpmE3LF2eekjm1vDBoc7W9dTXbddJio6RXia1oPhELTyuJQG7/yDOaYr0ZCQaPX8xyxF38L6ExulBPU5/GoFGFVmlUGGSWXHLWA1L4sXClKz5VQcaEhagCCKaxcW6Wsg2AM23iWkv3iKZQIDAQAB",
+  "minimum_chrome_version": "116",
+  "background": { "service_worker": "bridge.js" },
+  "permissions": ["nativeMessaging", "tabs", "scripting", "debugger", "alarms"],
+  "host_permissions": ["<all_urls>"]
+}

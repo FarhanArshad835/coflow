@@ -1,0 +1,26 @@
+<!doctype html><meta charset=utf-8><title>P</title>
+<style>body{font:16px sans-serif;margin:12px}label{display:block;margin:6px 0}#box,#bin{display:inline-block;width:90px;height:60px;border:2px solid #333;margin:8px;text-align:center;line-height:60px;user-select:none}#box{background:#fde68a;position:relative}#bin{background:#bfdbfe}</style>
+<h1>Order form</h1>
+<label>Name <input id=name></label>
+<label>Email <input id=email type=email></label>
+<label>Password <input id=pw type=password></label>
+<label>City <select id=city><option value="">Choose</option><option>Delhi</option><option>Pune</option><option>Mumbai</option></select></label>
+<label><input id=gift type=checkbox> Gift wrap</label>
+<label>Invoice <input id=file type=file></label>
+<p><span id=box>Box</span> <span id=bin>Bin</span> <span id=card draggable=true>Card</span> <span id=done>Done column</span></p>
+<p><button id=ping>Ping</button> <button id=save>Save</button></p>
+<div style="height:3000px"></div>
+<p><button id=deal>Hidden deal</button> <span id=code></span></p>
+<script>
+const $=i=>document.getElementById(i),st={name:'',email:'',city:'',gift:false,file:'',dropped:0,moved:0,k:0,saved:0,deal:''};
+const show=()=>document.title='P '+JSON.stringify(st);
+$('save').onclick=()=>{st.name=$('name').value;st.email=$('email').value;st.city=$('city').value;st.gift=$('gift').checked;st.saved=1;show()};
+$('file').onchange=()=>{st.file=$('file').files[0]?$('file').files[0].name:'';show()};
+$('deal').onclick=()=>{$('code').textContent='Your code is DEAL42';st.deal='DEAL42';show()};
+$('ping').onclick=()=>fetch(location.href.split('?')[0]+'?ping=1').catch(()=>{});
+addEventListener('keydown',e=>{if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='k'){st.k=1;show()}});
+let held=false;$('box').addEventListener('mousedown',()=>held=true);
+addEventListener('mouseup',e=>{if(!held)return;held=false;const r=$('bin').getBoundingClientRect();if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom){st.dropped=1;show()}});
+$('card').addEventListener('dragstart',e=>e.dataTransfer.setData('text','card'));$('done').addEventListener('dragover',e=>e.preventDefault());$('done').addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.getData('text')==='card'){st.moved=1;show()}});
+console.log('coflow-console-check 7');console.error('boom happened');show();
+</script>

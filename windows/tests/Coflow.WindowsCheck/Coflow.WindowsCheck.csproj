@@ -35,5 +35,5 @@
     <ProjectReference Include="../../src/Coflow.App/Coflow.App.csproj" />
   </ItemGroup>
 
-  <ItemGroup><None Update="behind.html;edges.html;shop.html;video.html" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><None Update="behind.html;edges.html;shop.html;video.html;page.html" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

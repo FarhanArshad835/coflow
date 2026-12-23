@@ -376,6 +376,9 @@ internal sealed class Apps
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Process32NextW(nint snapshot, ref PROCESSENTRY32W entry);
 
+    /// <summary>The process that started this one, or 0.</summary>
+    public static int ParentOf(int pid) => Parents().TryGetValue(pid, out var parent) ? parent : 0;
+
     /// <summary>Process ID to parent process ID, from one snapshot of all processes.</summary>
     private static Dictionary<int, int> Parents()
     {

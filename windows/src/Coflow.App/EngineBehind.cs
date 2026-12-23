@@ -206,11 +206,11 @@ internal sealed partial class Engine
         j.Trail.Add(Quietly.Note);
         job = j;
         j.Cts.CancelAfter(TimeSpan.FromSeconds(limitSeconds));
-        try { await Plan(j, await Look(j)); return j.Line; }
+        try { await Plan(j, await Look(j)); Wrap(j); return j.Line; }
         catch (Miss m) { return "miss: " + m.Text; }
         catch (DiveError e) { return "stopped: " + e.Message; }
         catch (OperationCanceledException) { return $"took over {limitSeconds} seconds"; }
-        finally { stepsDone += j.Mark.Steps; turnsDone += j.Mark.Rounds; j.Ended = true; if (job == j) job = null; }
+        finally { Wrap(j); stepsDone += j.Mark.Steps; turnsDone += j.Mark.Rounds; j.Ended = true; if (job == j) job = null; }
     }
 
     /// <summary>The request goes on in this window.</summary>
