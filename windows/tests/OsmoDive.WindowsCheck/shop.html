@@ -24,7 +24,7 @@ let w;$('f').oninput=e=>{clearTimeout(w);w=setTimeout(()=>{q=e.target.value;page
 $('nt').onkeydown=e=>{if(e.key=='Enter'&&e.target.value.trim()){tasks.push([e.target.value.trim(),0]);e.target.value='';draw()}};
 $('cont').onclick=()=>{const e=!$('name').value?'Name is missing':!/^\S+@\S+\.\S+$/.test($('email').value)?'Email is not valid':$('city').selectedIndex==0?'Choose a city':!$('ok').checked?'Accept the terms':'';$('err').textContent=e;if(!e){$('s1').hidden=true;$('s2').hidden=false}};
 $('place').onclick=()=>{$('box').style.display='block'};$('no').onclick=()=>{$('box').style.display=''};$('yes').onclick=()=>{$('box').style.display='';order=[$('name').value,$('email').value,$('city').value,$('addr').value];show()};
-$('steel').onclick=()=>{$('msg').textContent='Steel bottle is out of stock';setTimeout(()=>$('msg').textContent='',4000)};
+$('steel').onclick=()=>{$('msg').textContent='Steel bottle is out of stock'};
 $('apply').onclick=()=>{const c=$('coupon').value.trim();if(c=='ARM1'){$('coupon').value='';$('msg').textContent='';armed=1;return}if(c=='SAVE10'+'PERCENT')coupon=c;$('msg').textContent=coupon?'Coupon applied':'Coupon '+c+' is not valid';show()};
 $('save').onclick=()=>{saves++;$('msg').textContent='Saving...';show();setTimeout(()=>{saved=$('dnote').value;$('msg').textContent='Note saved';show()},1500)};
 $('refresh').onclick=()=>{};

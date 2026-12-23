@@ -1043,6 +1043,8 @@ internal sealed partial class Engine
             if (!again && reviews < 3 && remembered is null && ((acted > 0 && (did1 || acted > 1 || !clean)) || told))
             {
                 reviews++; again = true; checkingAnswer = acted == 0;
+                // The check needs the page as it is now. Reading it here saves a turn that would only ask to read.
+                if (j.Quiet) { reading = true; text.Clear(); }
                 history.Add("you wrote done. Now check your own work strictly, whatever kind of work it was. Take the request apart: every thing the owner asked for, every condition, number, name and place. Compare each with what the screen, picture and text show now, never with what you meant to do"
                     + (answer is null ? "" : $". You answered {Prompt.Quote(answer, 300)}: check every fact and sum in it")
                     + (j.Quiet ? ". The owner did not watch this window: if all is right, write say with what you did and what the page shows now, in a few words, then done" : ". If all is right, write only done") + (clean ? "" : ", with one learn line before it if you found out how to do what failed")
@@ -1053,7 +1055,7 @@ internal sealed partial class Engine
             // In the background nobody saw it happen. A request that ends without a word leaves the last step, such as Typing, on the pill.
             if (!again && j.Quiet && !j.Mark.Said && !reported)
             {
-                reported = true; again = true; checkingAnswer = true;
+                reported = true; again = true; checkingAnswer = true; reading = true; text.Clear();
                 history.Add("the owner did not watch this window, so tell them: write say with what you did and what the page shows now, in a few words, or what did not work, then done. Write no other step");
             }
             // The page may have changed by itself since the last look, as when a session runs out. An answer from before would be out of date.
