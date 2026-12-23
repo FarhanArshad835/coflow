@@ -42,6 +42,25 @@ public static class Watching
 
     public static bool Playing(string title) => title.Contains("Audio playing", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Where the sound may be cut without cutting a word: the end of the last pause of at least <paramref name="pauseMs"/>
+    /// that follows speech, in samples of 16 kHz sound. -1 when there is none.
+    /// </summary>
+    public static int LastPause(IReadOnlyList<float> audio, int pauseMs = 300)
+    {
+        const int Window = AudioMath.SpeechRate / 50; // 20 ms
+        var need = Math.Max(1, pauseMs / 20);
+        int quiet = 0; var spoke = false; var cut = -1;
+        for (int w = 0; (w + 1) * Window <= audio.Count; w++)
+        {
+            double power = 0;
+            for (int i = w * Window; i < (w + 1) * Window; i++) power += audio[i] * audio[i];
+            if (Heard(Math.Sqrt(power / Window))) { spoke = true; quiet = 0; }
+            else if (spoke && ++quiet >= need) cut = (w + 1) * Window;
+        }
+        return cut;
+    }
+
     /// <summary>Loud enough to be someone speaking or a video playing, as root mean square of samples from -1 to 1.</summary>
     public static bool Heard(double rms) => rms > 0.004;
 }

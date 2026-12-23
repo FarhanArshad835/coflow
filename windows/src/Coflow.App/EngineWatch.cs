@@ -25,6 +25,7 @@ internal sealed partial class Engine
         public readonly List<string> Heard = new();
         public double HeardTo, StillSince;
         public int FramesTold, HeardTold;
+        public bool Reminded;
         public Task? Loop;
         public readonly SemaphoreSlim Hearing = new(1, 1);
         public Viewing(Front front, bool quiet) { Front = front; Quiet = quiet; }
@@ -38,6 +39,8 @@ internal sealed partial class Engine
         v.Dispose();
     }
 
+    private static double Rms(float[] a) { double p = 0; foreach (var x in a) p += x * x; return a.Length == 0 ? 0 : Math.Sqrt(p / a.Length); }
+
     /// <summary>Turns the sound since the last piece into a line of text with its times.</summary>
     private async Task HearUpTo(Viewing v, bool all)
     {
@@ -45,10 +48,15 @@ internal sealed partial class Engine
         await v.Hearing.WaitAsync();
         try
         {
-            if (!all && ears.Seconds - v.HeardTo < Watching.Piece) return;
             var from = v.HeardTo;
             var (audio, end) = ears.Since(from);
             if (audio.Length < AudioMath.SpeechRate / 2) return;
+            // Sentence by sentence: a piece ends at a pause, so it is there as soon as the sentence is, and no word is cut in two.
+            // Without a pause it ends after Piece seconds; all takes everything, as when the watching stops.
+            var pause = Watching.LastPause(audio);
+            if (!all && pause < 0 && audio.Length < Watching.Piece * AudioMath.SpeechRate) return;
+            if (!all && pause > 0) { audio = audio[..pause]; end = from + pause / (double)AudioMath.SpeechRate; }
+            if (!all && pause < 0 && Watching.Heard(Rms(audio)) == false) { v.HeardTo = end; return; }
             v.HeardTo = end;
             var words = (await hear(audio, v.Stop.Token)).Trim();
             if (words.Length > 0) lock (v.Heard) v.Heard.Add($"heard {Watching.Time(from)}-{Watching.Time(end)}: {words}");
@@ -108,12 +116,14 @@ internal sealed partial class Engine
             // Live: new words are news. The AI hears them now, not at the end of the time it asked for.
             if (!w.ToEnd) { int heardNow; lock (v.Heard) heardNow = v.Heard.Count; if (heardNow > heardBefore) break; }
         }
-        await HearUpTo(v, true);
+        // Going on later: only up to the last pause, so the next piece starts at a word. Ending: everything.
+        await HearUpTo(v, w.ToEnd);
         List<string> words; List<(double At, Glimpse Picture)> fresh;
         lock (v.Heard) { words = v.Heard.Skip(v.HeardTold).ToList(); v.HeardTold = v.Heard.Count; }
         lock (v.Frames) { fresh = v.Frames.Skip(v.FramesTold).ToList(); v.FramesTold = v.Frames.Count; }
         var at = Watching.Time(v.Clock.Elapsed.TotalSeconds);
         if (v.Deaf is { } deaf && v.HeardTold == 0) history.Add("note: " + deaf + "; only pictures were kept");
+        if (!v.Reminded && !j.Text.Contains("normal speed", StringComparison.OrdinalIgnoreCase)) { v.Reminded = true; history.Add("note: if the owner wants something out of this video and its player has a speed control, set it to the fastest up to 2x now, before you watch on"); }
         if (words.Count == 0 && fresh.Count == 0) { history.Add($"watched until {at}: nothing new was heard or shown. The video may be paused, muted or over"); return; }
         foreach (var line in words) text.Add(line);
         // The words stay for the whole request; only the newest pictures go along, as they cost far more.

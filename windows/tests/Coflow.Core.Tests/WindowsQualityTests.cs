@@ -166,6 +166,13 @@ public class WindowsQualityTests
         Assert.False(Watching.Stopped(false, "Talk - Brave", 9));
         Assert.False(Watching.Stopped(true, "Talk - Brave", 0.3));
         Assert.True(Watching.Heard(0.02)); Assert.False(Watching.Heard(0.0005));
+        float[] Tone(double s) => Enumerable.Range(0, (int)(s * 16000)).Select(i => (float)(0.1 * Math.Sin(i / 5.0))).ToArray();
+        float[] Hush(double s) => new float[(int)(s * 16000)];
+        Assert.Equal(-1, Watching.LastPause(Hush(2)));
+        Assert.Equal(-1, Watching.LastPause(Tone(2)));
+        Assert.Equal(-1, Watching.LastPause(Tone(1).Concat(Hush(0.1)).ToArray()));
+        var cut = Watching.LastPause(Tone(1).Concat(Hush(0.5)).Concat(Tone(0.5)).ToArray());
+        Assert.InRange(cut, 16000 + 4500, 16000 + 8000);
     }
 
     [Fact]
