@@ -105,6 +105,7 @@ internal sealed partial class Engine
         Show(j, w.ToEnd ? "Watching until it ends" : w.For is { } f ? "Listening for " + Prompt.Quote(f, 30) : "Watching");
         var until = v.Clock.Elapsed.TotalSeconds + w.Seconds;
         int heardBefore; lock (v.Heard) heardBefore = v.Heard.Count;
+        int framesBefore; lock (v.Frames) framesBefore = v.Frames.Count;
         var wasPlaying = false;
         while (v.Clock.Elapsed.TotalSeconds < until)
         {
@@ -118,7 +119,10 @@ internal sealed partial class Engine
             {
                 List<string> newWords; lock (v.Heard) newWords = v.Heard.Skip(heardBefore).ToList();
                 // Waiting for something: only those words end it, or the video's end. Else any new words do.
-                if (w.For is { } wanted ? newWords.Any(l => Watching.Holds(l, wanted)) || Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, title, v.Ears?.QuietFor ?? 99) : newWords.Count > 0) break;
+                // A new scene is news too, for what is shown rather than said. The first picture is the start, not a change.
+                int framesNow; lock (v.Frames) framesNow = v.Frames.Count;
+                var newScene = framesNow > Math.Max(framesBefore, 1);
+                if (w.For is { } wanted ? newWords.Any(l => Watching.Holds(l, wanted)) || Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, title, v.Ears?.QuietFor ?? 99) : newWords.Count > 0 || newScene) break;
             }
         }
         // Going on later: only up to the last pause, so the next piece starts at a word. Ending: everything.
