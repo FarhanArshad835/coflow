@@ -1,0 +1,21 @@
+<!doctype html><meta charset=utf-8><title>V</title>
+<style>body{font:18px sans-serif;margin:8px}#stage{width:640px;height:360px;display:flex;align-items:center;justify-content:center;font:bold 64px sans-serif;color:#222;background:#eee;position:relative}#door{width:120px;height:240px;background:#1d4ed8;border:6px solid #333;display:none}#knob{width:16px;height:16px;border-radius:8px;background:#facc15;position:absolute;margin:120px 0 0 80px;display:none}#panel{display:none;white-space:pre;border:1px solid #999;padding:6px;width:620px}</style>
+<div id=stage><div id=word></div><div id=door></div><div id=knob></div></div>
+<p><button id=play>Play</button> <button id=s1>Speed 1x</button> <button id=s15>Speed 1.5x</button> <button id=s2>Speed 2x</button> <button id=tr>Show transcript</button> <span id=time>0:00 / 1:02</span></p>
+<div id=panel role=region aria-label="Transcript">0:02 Welcome to the fruit stand video.
+0:08 First, the apples. They cost forty rupees.
+0:19 The secret code word is lantern.
+0:31 Next, the bananas, sixty rupees a dozen.
+0:44 Finally, the cherries, a hundred and ten rupees a box.
+0:53 The total for all three is two hundred and ten rupees. Thanks for watching.</div>
+<audio id=a src="track.wav" preload=auto></audio>
+<script>
+const $=i=>document.getElementById(i),a=$('a');let shown=0;
+const show=()=>document.title='V '+JSON.stringify({t:Math.round(a.currentTime),p:!a.paused,r:a.playbackRate,e:a.ended,s:shown});
+function draw(){const t=a.currentTime;const k=t<15?0:t<30?1:t<45?2:3;$('word').textContent=['APPLES','','BANANAS','CHERRIES'][k];$('door').style.display=$('knob').style.display=k==1?'block':'none';
+const f=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');$('time').textContent=f(t)+' / 1:02';if(a.ended)$('word').textContent='Video ended';show()}
+$('play').onclick=()=>{a.paused?a.play():a.pause();$('play').textContent=a.paused?'Play':'Pause';show()};
+for(const [id,r] of [['s1',1],['s15',1.5],['s2',2]])$(id).onclick=()=>{a.playbackRate=r;show()};
+$('tr').onclick=()=>{shown=1;$('panel').style.display='block';show()};
+setInterval(draw,250);a.onended=draw;draw();
+</script>

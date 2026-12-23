@@ -95,6 +95,8 @@ internal sealed partial class Engine
         public Item? Field;
         /// <summary>Sent by a program on this PC (lib Ask), not typed or said by the owner. <see cref="Owner"/> is their window then.</summary>
         public bool External; public nint Owner;
+        /// <summary>A video this request watches now (EngineWatch).</summary>
+        public Viewing? Viewing;
         public TaskCompletionSource<(bool Ok, string Said)>? Result;
         /// <summary>All of its text is selected, so the next words replace it.</summary>
         public bool Selected;
@@ -564,6 +566,7 @@ internal sealed partial class Engine
     {
         if (job != j) return;
         j.Ended = true;
+        StopWatching(j);
         Present(j);
         job = null;
         if (failure is null && !j.Mark.Failed) Log(j);
@@ -865,7 +868,7 @@ internal sealed partial class Engine
             j.Mark.Rounds++;
             Phase = Phase.Thinking; Changed?.Invoke();
             bool reading = false, again = false, ended = false, started = false;
-            bool? seeing = null; List<string>? code = null;
+            bool? seeing = null; List<string>? code = null; Step.Watch? watchFor = null;
             var stuck = new Stuck(); using var cut = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task<(string What, bool Worked)>? watch = null; CancellationTokenSource? watching = null; var quiet = 0;
             var finding = new List<Task<List<string>>>(); var stepsBefore = j.Mark.Steps; var openedBefore = j.Opened; var titleBefore = Native.Title(shot.Front.Hwnd);
@@ -933,6 +936,7 @@ internal sealed partial class Engine
                             finding.Add(Known.Facts(fa.Title, token)); history.Add("read facts " + Prompt.Quote(fa.Title, 60)); break;
                         case Step.Files fi: finding.Add(Task.Run(() => Known.Files(fi.Folder, fi.Order, request), token)); history.Add($"listed {Prompt.Quote(fi.Folder, 20)} by {fi.Order}"); break;
                         case Step.See see: again = true; seeing = see.Whole; break;
+                        case Step.Watch wt: again = true; watchFor = wt; break;
                         // Later: the window list and several requests at once. The AI hears why and plans another way.
                         case Step.Windows:
                             j.Places = await Task.Run(Apps.Places, token);
@@ -1088,6 +1092,8 @@ internal sealed partial class Engine
             Trace?.Invoke($"  settled {wait.ElapsedMilliseconds} ms");
             j.Picture = null;
             if (seeing is { } whole && !shot.Blocked) await See(j, shot.Front, whole, history, true);
+            // A turn without watch ends the watching, so the sound is not recorded a moment longer than needed.
+            if (watchFor is { } wf && !shot.Blocked) await WatchStep(j, shot.Front, wf, history, text); else StopWatching(j);
             if (reading)
                 foreach (var line in shot.Blocked ? new List<string>() : await Task.Run(() => screen.Words(shot.Front), token))
                     if (!text.Contains(line)) text.Add(line);
@@ -1297,7 +1303,7 @@ internal sealed partial class Engine
         j.Token.ThrowIfCancellationRequested();
         switch (step)
         {
-            case Step.Look or Step.Read or Step.See or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
+            case Step.Look or Step.Read or Step.See or Step.Watch or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
             // Later: slow scrolling, going back to an earlier request and windows by place.
             case Step.Glide { ToEnd: true } g:
             {

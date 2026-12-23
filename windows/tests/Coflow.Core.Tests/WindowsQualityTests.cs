@@ -137,6 +137,33 @@ public class WindowsQualityTests
     public void LongerTasksGoToTheModel(string said) => Assert.Null(new Router().Match(said, 0));
 
     [Fact]
+    public void WatchSteps()
+    {
+        Assert.Equal(new Step.Watch(Watching.Chunk, false), Step.Parse("watch"));
+        Assert.Equal(new Step.Watch(20, false), Step.Parse("watch 20"));
+        Assert.Equal(new Step.Watch(20, false), Step.Parse("watch 20s"));
+        Assert.Equal(new Step.Watch(Watching.Longest, true), Step.Parse("watch end"));
+        Assert.Equal(new Step.Watch(Watching.Longest, false), Step.Parse("watch 99999"));
+        Assert.Null(Step.Parse("watch 0"));
+        Assert.Null(Step.Parse("watch the video"));
+    }
+
+    [Fact]
+    public void WatchKeepsFewPicturesAndKnowsTheEnd()
+    {
+        Assert.Equal(new[] { 0, 1, 2 }, Watching.Pick(3));
+        var many = Watching.Pick(40);
+        Assert.Equal(Watching.Frames, many.Count);
+        Assert.Equal(0, many[0]); Assert.Equal(39, many[^1]);
+        Assert.Empty(Watching.Pick(0));
+        Assert.Equal("1:05", Watching.Time(65)); Assert.Equal("0:00", Watching.Time(-3));
+        Assert.False(Watching.Ended(4, 9, 9));
+        Assert.False(Watching.Ended(30, 2, 9));
+        Assert.True(Watching.Ended(30, 6, 6));
+        Assert.True(Watching.Heard(0.02)); Assert.False(Watching.Heard(0.0005));
+    }
+
+    [Fact]
     public void NotificationsKeyByBuild()
     {
         Assert.Equal(new[] { "win", "n" }, Launch.NotificationKeys(22631));

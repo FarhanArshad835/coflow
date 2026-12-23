@@ -311,11 +311,15 @@ public sealed class ClaudeSession : IBrain, IDisposable
         turnId++; answers = 0; lastWord = Environment.TickCount64;
         if (req.Picture is not null) pictured = true;
         Watch(turnId, req.Picture is not null);
-        JsonNode content = req.Picture is { } g
-            ? new JsonArray(
-                new JsonObject { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = "image/jpeg", ["data"] = g.Base64 } },
-                new JsonObject { ["type"] = "text", ["text"] = req.Turn })
-            : JsonValue.Create(req.Turn)!;
+        JsonNode content = JsonValue.Create(req.Turn)!;
+        if (req.Picture is { } g)
+        {
+            static JsonObject Image(Glimpse p) => new() { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = "image/jpeg", ["data"] = p.Base64 } };
+            var parts = new JsonArray(Image(g));
+            foreach (var (p, label) in g.Also) { parts.Add(new JsonObject { ["type"] = "text", ["text"] = label + ":" }); parts.Add(Image(p)); }
+            parts.Add(new JsonObject { ["type"] = "text", ["text"] = req.Turn });
+            content = parts;
+        }
         var message = new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = content } };
         try
         {
