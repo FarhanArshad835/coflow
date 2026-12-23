@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using Coflow.Core;
 
 namespace Coflow.App;
@@ -13,6 +14,9 @@ internal sealed partial class Engine
     /// <summary>Speech to text for the sound of a video, on this PC. Set by the app; null where no speech engine is set up.</summary>
     public Func<float[], CancellationToken, Task<string>>? Hearing { get; set; }
 
+    /// <summary>For checks only: a folder where each kept scene is written, to see what the AI was shown.</summary>
+    internal static string? FramesFolder;
+
     internal sealed class Viewing : IDisposable
     {
         public readonly Front Front;
@@ -25,7 +29,7 @@ internal sealed partial class Engine
         public readonly List<string> Heard = new();
         public double HeardTo, StillSince;
         public int FramesTold, HeardTold;
-        public bool Reminded, CheckedIn;
+        public bool Reminded, CheckedIn, Sounded, ToldMuted;
         public Task? Loop;
         public readonly SemaphoreSlim Hearing = new(1, 1);
         public Viewing(Front front, bool quiet) { Front = front; Quiet = quiet; }
@@ -59,7 +63,7 @@ internal sealed partial class Engine
             if (!all && pause < 0 && Watching.Heard(Rms(audio)) == false) { v.HeardTo = end; return; }
             v.HeardTo = end;
             var words = (await hear(audio, v.Stop.Token)).Trim();
-            if (words.Length > 0) lock (v.Heard) v.Heard.Add($"heard {Watching.Time(from)}-{Watching.Time(end)}: {words}");
+            if (words.Length > 0) lock (v.Heard) v.Heard.Add($"heard at watch {Watching.Time(from)}-{Watching.Time(end)}: {words}");
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { Native.Log("hear", e); }
@@ -69,7 +73,7 @@ internal sealed partial class Engine
     private Viewing StartWatching(Job j, Front front)
     {
         var v = new Viewing(front, j.Quiet);
-        try { v.Ears = new Ears(); }
+        try { v.Ears = new Ears(Native.Pid(front.Hwnd)); }
         catch (Exception e) { v.Deaf = "the sound of the PC could not be recorded"; Native.Log("ears", e); }
         if (Hearing is null) v.Deaf = "speech to text is not set up in Coflow, so nothing was heard";
         var pictures = settings.Pictures != "off";
@@ -87,7 +91,11 @@ internal sealed partial class Engine
                         // Any change means the video still moves; only a new scene is kept, so a ticking time counter neither ends a watch nor fills the turn with pictures.
                         if (before is null || Eyes.Differs(before, now)) v.StillSince = v.Clock.Elapsed.TotalSeconds;
                         before = now;
-                        if (last is null || Eyes.NewScene(last, now)) { lock (v.Frames) v.Frames.Add((v.Clock.Elapsed.TotalSeconds, now)); last = now; }
+                        if (last is null || Eyes.NewScene(last, now))
+                        {
+                            lock (v.Frames) v.Frames.Add((v.Clock.Elapsed.TotalSeconds, now)); last = now;
+                            if (FramesFolder is { } keep) try { File.WriteAllBytes(Path.Combine(keep, $"scene-{j.Id}-{v.Clock.Elapsed.TotalSeconds:000.0}.jpg"), now.Jpeg); } catch (IOException) { }
+                        }
                     }
                     catch (Exception e) when (e is Miss or InvalidOperationException) { }
                 }
@@ -109,17 +117,28 @@ internal sealed partial class Engine
         var until = v.Clock.Elapsed.TotalSeconds + w.Seconds;
         int heardBefore; lock (v.Heard) heardBefore = v.Heard.Count;
         int framesBefore; lock (v.Frames) framesBefore = v.Frames.Count;
-        var wasPlaying = false; var checkingIn = false;
+        var checkingIn = false; var why = "the time asked"; bool? wasNow = null; var began = v.Clock.Elapsed.TotalSeconds; var muted = false; var repeating = false; var gone = false;
         while (v.Clock.Elapsed.TotalSeconds < until)
         {
             await Task.Delay(200, j.Token);
             var t = v.Clock.Elapsed.TotalSeconds;
+            // The window was closed: nothing more can play there.
+            if (!Native.IsWindow(front.Hwnd)) { why = "the window closing"; gone = true; break; }
             var title = Native.Title(front.Hwnd);
             var playing = Watching.Playing(title) || Ears.Sounding(front.Exe);
-            wasPlaying |= playing;
-            if (w.ToEnd && (Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, playing, v.Ears?.QuietFor ?? 99))) break;
+            if (playing != wasNow) { Trace?.Invoke($"  SOUND {(playing ? "playing" : "not playing")} at {t:0.0} s"); wasNow = playing; }
+            v.Sounded |= playing;
+            var quiet = v.Ears?.QuietFor ?? 99;
+            var over = Watching.Ended(t, quiet, t - v.StillSince, playing, v.Sounded) ? "the end (quiet and still)" : Watching.Stopped(v.Sounded, playing, quiet) ? "the sound stopping" : null;
+            if (w.ToEnd && over is not null) { why = over; break; }
+            // The first words heard come again: it started over from the beginning. To the end means once through, so that is the end.
+            // Only the start counts, so a chorus or a repeated phrase in the middle does not.
+            if (w.ToEnd) { List<string> all; lock (v.Heard) all = v.Heard.ToList(); if (all.Count > heardBefore && all.Count > 3 && Watching.Again(all[^1], all.Take(3))) { why = "the video repeating"; repeating = true; break; } }
+            // It plays, yet not a sound came: a muted player (as sites autoplay) or the volume at 0. Waiting longer hears nothing more.
+            int heardSoFar; lock (v.Heard) heardSoFar = v.Heard.Count;
+            if (!v.ToldMuted && v.Ears is not null && v.Deaf is null && playing && heardSoFar == 0 && t - began >= 5 && quiet >= 5) { v.ToldMuted = muted = true; why = "silence while it plays"; break; }
             // To the end, but once at the first new scene the AI gets a look: what it wanted may be shown there, and the rest can wait.
-            if (w.ToEnd && !v.CheckedIn) { int scenes; lock (v.Frames) scenes = v.Frames.Count; if (scenes > Math.Max(framesBefore, 1)) { v.CheckedIn = checkingIn = true; break; } }
+            if (w.ToEnd && !v.CheckedIn) { int scenes; lock (v.Frames) scenes = v.Frames.Count; if (scenes > Math.Max(framesBefore, 1)) { v.CheckedIn = checkingIn = true; why = "a first new scene"; break; } }
             // Live: new words are news. The AI hears them now, not at the end of the time it asked for.
             if (!w.ToEnd)
             {
@@ -128,9 +147,16 @@ internal sealed partial class Engine
                 // A new scene is news too, for what is shown rather than said. The first picture is the start, not a change.
                 int framesNow; lock (v.Frames) framesNow = v.Frames.Count;
                 var newScene = framesNow > Math.Max(framesBefore, 1);
-                if (w.For is { } wanted ? newWords.Any(l => Watching.Holds(l, wanted)) || Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, playing, v.Ears?.QuietFor ?? 99) : newWords.Any(l => !Watching.Known(l, j.Seen)) || newScene) break;
+                if (w.For is { } wanted)
+                {
+                    if (newWords.Any(l => Watching.Holds(l, wanted))) { why = "the words waited for"; break; }
+                    if (over is not null) { why = over; break; }
+                }
+                else if (newWords.Any(l => !Watching.Known(l, j.Seen))) { why = "new words"; break; }
+                else if (newScene) { why = "a new scene"; break; }
             }
         }
+        Trace?.Invoke($"  WATCH ended by {why} at {v.Clock.Elapsed.TotalSeconds:0.0} s" + (v.Ears is { OwnSound: true } ? ", the program's own sound" : ""));
         // Going on later: only up to the last pause, so the next piece starts at a word. Ending: everything.
         await HearUpTo(v, w.ToEnd);
         List<string> words; List<(double At, Glimpse Picture)> fresh;
@@ -139,6 +165,12 @@ internal sealed partial class Engine
         var at = Watching.Time(v.Clock.Elapsed.TotalSeconds);
         if (v.Deaf is { } deaf && v.HeardTold == 0) history.Add("note: " + deaf + "; only pictures were kept");
         if (!v.Reminded && !j.Text.Contains("normal speed", StringComparison.OrdinalIgnoreCase)) { v.Reminded = true; history.Add("note: if the owner wants something out of this video and its player has a speed control, set it to the fastest up to 2x now, before you watch on"); }
+        // A dialog over the video that no step of the AI's opened: the owner's doing (closing the window) or the app's. Theirs to answer.
+        if (!gone && j.Quiet && Behind.Top(front.Hwnd) is var top && top != 0 && top != front.Hwnd)
+            history.Add("note: a window came up over the video while you watched, not from a step of yours (perhaps the owner closing it). Do not answer it for them: tell the owner what it asks, with what you heard and saw until then");
+        if (gone) history.Add("failed: the window of the video was closed while watching; say what was heard and seen until then");
+        if (repeating) history.Add("note: words heard before came again, so the video started over (it may play in a loop). You have heard it once through");
+        if (muted) history.Add("note: the video plays but no sound is heard. It may be muted or its volume at 0: unmute it or turn the volume up, then watch again. If it has no sound, say so and watch the pictures");
         if (words.Count == 0 && fresh.Count == 0) { history.Add($"watched until {at}: nothing new was heard or shown. The video may be paused, muted or over"); return; }
         foreach (var line in words) text.Add(line);
         // The words stay for the whole request; only the newest pictures go along, as they cost far more.

@@ -33,9 +33,11 @@ public static class Watching
 
     /// <summary>
     /// Watch end stops when the sound has been quiet and the picture still for this long, after at least a few seconds,
-    /// as when a video ended. A pause in a talk is shorter.
+    /// as when a video ended. A pause in a talk is shorter. A program that still plays sound (its audio session is active)
+    /// has not ended, whatever the pause; one that never made a sound, such as a silent slide show, needs a longer stillness.
     /// </summary>
-    public static bool Ended(double watched, double quietFor, double stillFor) => watched >= 4 && quietFor >= 3 && stillFor >= 3;
+    public static bool Ended(double watched, double quietFor, double stillFor, bool playing = false, bool sounded = true) =>
+        watched >= 4 && !playing && quietFor >= 3 && stillFor >= (sounded ? 3 : 8);
 
     /// <summary>
     /// Chromium browsers add "Audio playing" to the window title while a tab plays sound. When it was there and is gone, and
@@ -72,7 +74,11 @@ public static class Watching
         static IEnumerable<string> Words(string s) => System.Text.RegularExpressions.Regex.Matches(s.ToLowerInvariant(), @"[\p{L}\p{N}]+").Select(m => m.Value);
         var have = Words(heard).ToHashSet();
         var need = Words(wanted).ToList();
-        return need.Count > 0 && need.All(have.Contains);
+        if (need.Count == 0) return false;
+        if (need.All(have.Contains)) return true;
+        // Speech to text writes some pairs as one word or with a hyphen: "codeword", "code-word" for "code word".
+        static string Squash(string s) => System.Text.RegularExpressions.Regex.Replace(s.ToLowerInvariant(), @"[^\p{L}\p{N}]", "");
+        return Squash(heard).Contains(Squash(wanted), StringComparison.Ordinal);
     }
 
     /// <summary>Words heard that the AI can already read, as in a transcript or captions on the page: most of them are in that text.</summary>
@@ -83,6 +89,18 @@ public static class Watching
         if (said.Count == 0 || seen.Length == 0) return false;
         var have = Words(seen).ToHashSet();
         return said.Count(have.Contains) >= 0.6 * said.Count;
+    }
+
+    /// <summary>
+    /// A piece of words heard again: the video started over, as one that plays in a loop. Only a piece of a few words
+    /// counts, nearly all of them the same as one heard before.
+    /// </summary>
+    public static bool Again(string heard, IEnumerable<string> before)
+    {
+        static List<string> Words(string s) => System.Text.RegularExpressions.Regex.Matches((s.IndexOf(": ", StringComparison.Ordinal) is var c and > 0 && s.StartsWith("heard ", StringComparison.Ordinal) ? s[(c + 2)..] : s).ToLowerInvariant(), @"[\p{L}\p{N}]{3,}").Select(m => m.Value).ToList();
+        var now = Words(heard);
+        if (now.Count < 3) return false;
+        return before.Any(b => Words(b) is var w && w.Count >= 3 && now.Count(w.Contains) >= 0.8 * now.Count && w.Count(now.Contains) >= 0.8 * w.Count);
     }
 
     /// <summary>A player control that sets the playback speed, by its name: "Speed 2x", "Playback speed", "1.5x".</summary>

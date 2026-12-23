@@ -93,8 +93,8 @@ internal sealed partial class Engine
         public bool Touched, Borrowed, Refused;
         /// <summary>The field the last background click put the cursor in.</summary>
         public Item? Field;
-        /// <summary>Sent by a program on this PC (lib Ask), not typed or said by the owner. <see cref="Owner"/> is their window then.</summary>
-        public bool External; public nint Owner;
+        /// <summary>Sent by a program on this PC (lib Ask), not typed or said by the owner. <see cref="Owners"/> are that program's windows.</summary>
+        public bool External; public HashSet<nint> Owners = new();
         /// <summary>A video this request watches now (EngineWatch).</summary>
         public Viewing? Viewing;
         /// <summary>Windows this request watched a video in. A change there is the video going on or ending, not news.</summary>
@@ -1361,9 +1361,9 @@ internal sealed partial class Engine
         }
         if (shot is not null && shot.Front.Hwnd == j.Opened) Keep(j);
         var home = Here(j) ?? throw new DiveError("No app in front.");
-        // A program asked from the owner's window. That window, often the very app that asked, is theirs.
-        if (j.External && j.Owner != 0 && home.Hwnd == j.Owner && step is not (Step.Open or Step.Web or Step.Window or Step.Notifications))
-            throw new Miss("that window is the owner's, where the request came from. Open the app you need with open or web, or use windows and window N");
+        // The program that asked never gets driven through its own window, as Claude Code in VS Code typing into its own chat.
+        if (j.External && j.Owners.Contains(home.Hwnd) && step is not (Step.Open or Step.Web or Step.Window or Step.Notifications))
+            throw new Miss("that window belongs to the program that sent the request. Open the app you need with open or web, or use windows and window N");
         // The list came from another window, so it needs a new look.
         if (shot is not null && (!shot.Front.Same(home) || (j.Quiet && shot.Front.Hwnd != home.Hwnd))) return null;
         Phase = Phase.Acting;

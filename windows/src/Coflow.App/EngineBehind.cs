@@ -23,21 +23,24 @@ internal sealed partial class Engine
     }
 
     /// <summary>
-    /// A request from a program on this PC: it runs in the background, never in the owner's window, every risky step waits for the
-    /// owner's own yes, and the task ends with what it did. Null when Coflow is busy or not ready.
+    /// A request from a program on this PC: it runs in the background, never in the asking program's own windows, every risky
+    /// step waits for the owner's own yes, and the task ends with what it did. Null when Coflow is busy or not ready.
+    /// Which window is in front does not matter: a window is the owner's when they take it over with their own mouse or keyboard,
+    /// and that stops the request.
     /// </summary>
-    public Task<(bool Ok, string Said)>? Ask(string text)
+    /// <param name="asker">The process that sent it, or 0 when not known.</param>
+    public Task<(bool Ok, string Said)>? Ask(string text, int asker = 0)
     {
         text = text.Trim();
         if (text.Length == 0 || text.Length > 2000 || job is not null || Question is not null || apps is null || fast is null || strong is null) return null;
-        var owner = OwnerForChecks != 0 ? OwnerForChecks : Native.GetForegroundWindow();
-        // It starts in the window used last that is not the owner's, with the list of open windows, so the first step can go to the right one.
+        var owners = OwnerForChecks != 0 ? new HashSet<nint> { OwnerForChecks } : Apps.WindowsOfAsker(asker);
+        // It starts in the window used last that is not the asking program's, with the list of open windows, so the first step can go to the right one.
         var places = Apps.Places();
-        var start = places.Select(p => p.Item1).FirstOrDefault(h => h != owner);
-        if (start == 0) return Task.FromResult((false, "No other window is open, and the window in front is yours. Ask me to open the app you mean."));
-        var j = new Job(++count, text) { External = true, Owner = owner, Touched = true, Quiet = true, Behind = start, Places = places, Result = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var start = places.Select(p => p.Item1).FirstOrDefault(h => !owners.Contains(h));
+        if (start == 0) return Task.FromResult((false, "No other window is open than the one of the program that asked. Ask me to open the app you mean."));
+        var j = new Job(++count, text) { External = true, Owners = owners, Touched = true, Quiet = true, Behind = start, Places = places, Result = new(TaskCreationOptions.RunContinuationsAsynchronously) };
         j.Trail.Add(Quietly.Note);
-        j.Trail.Add("note: a program on this PC sent this request, not the owner. The windows list shows what is open; the owner's own window must not be used. Go to the app the request means with window N, open or web first");
+        j.Trail.Add("note: a program on this PC sent this request, not the owner. The windows list shows what is open; the window of the program that sent it must not be used. Go to the app the request means with window N, open or web first");
         job = j;
         Show(j, text);
         _ = Run(j, null);
@@ -63,7 +66,7 @@ internal sealed partial class Engine
     /// <summary>Asks for the real mouse and keyboard once. After a yes the request goes on in front, as without background work.</summary>
     private async Task Borrow(Job j, string why)
     {
-        const string no = "failed: that needs the owner's mouse and keyboard, and they are using them. Do it another way or say that it is not possible in the background";
+        const string no = "failed: that needs the owner's mouse and keyboard, and they are using them. Do it with clicks instead (the app's menu, toolbar or settings), or say that it is not possible in the background";
         if (j.Refused || (!settings.Asks && j.Touched)) throw new Miss(no);
         if (settings.Asks)
         {
@@ -139,12 +142,10 @@ internal sealed partial class Engine
             {
                 if (w.N < 1 || w.N > j.Places.Count) throw new Miss("That window is not on the list. Use windows first.");
                 var (hwnd, of, place) = j.Places[w.N - 1];
-                if (j.External && hwnd == j.Owner) throw new Miss("that window is the owner's, where the request came from. Use another window, or open the app you need");
+                if (j.External && j.Owners.Contains(hwnd)) throw new Miss("that window belongs to the program that sent the request. Use another window, or open the app you need");
                 if (!j.Been.Contains(hwnd)) await Settle(j, Safety.CheckWindow(of.Name, of.Exe, j.Text, place.App), once: true);
                 token.ThrowIfCancellationRequested();
                 if (!Native.IsWindow(hwnd)) throw new Miss("That window is gone. Use windows again.");
-                // The window the owner is busy in is theirs.
-                if (j.Touched && hwnd == Native.GetForegroundWindow()) throw new Miss("the owner is using that window right now. Use another one or say so");
                 j.Acted();
                 Work(j, hwnd);
                 return (true, "went to the window " + Prompt.Quote(place.App, 80));

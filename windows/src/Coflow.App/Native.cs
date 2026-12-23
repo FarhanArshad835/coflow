@@ -185,6 +185,8 @@ internal static class Native
 
     public static int Pid(nint hwnd) { GetWindowThreadProcessId(hwnd, out var pid); return pid; }
 
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
+
     public static string Title(nint hwnd)
     {
         var sb = new StringBuilder(512);
