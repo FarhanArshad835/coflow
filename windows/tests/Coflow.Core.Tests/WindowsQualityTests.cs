@@ -146,6 +146,16 @@ public class WindowsQualityTests
         Assert.Equal(new Step.Watch(Watching.Longest, false), Step.Parse("watch 99999"));
         Assert.Null(Step.Parse("watch 0"));
         Assert.Null(Step.Parse("watch the video"));
+        Assert.Equal(new Step.Watch(Watching.Longest, false, "code word"), Step.Parse("watch for \"code word\""));
+        Assert.Equal(new Step.Watch(30, false, "price"), Step.Parse("watch 30 for \"price\""));
+        Assert.True(Watching.Holds("heard 0:06-0:10: The secret code word is Lantern.", "code word"));
+        Assert.True(Watching.Holds("the word code, it said", "code word"));
+        Assert.False(Watching.Holds("the secret code is out", "code word"));
+        Assert.False(Watching.Holds("anything", ""));
+        Assert.True(Watching.SpeedControl("Speed 2x")); Assert.True(Watching.SpeedControl("Playback speed")); Assert.True(Watching.SpeedControl("1.5x"));
+        Assert.False(Watching.SpeedControl("Speedy delivery tips")); Assert.False(Watching.SpeedControl("Play")); Assert.False(Watching.SpeedControl("Max"));
+        Assert.Equal(2.0, Watching.Rate("Speed 2x")); Assert.Equal(1.5, Watching.Rate("1.5x")); Assert.Null(Watching.Rate("Playback speed"));
+        Assert.True(Watching.AsItIs("play my song at normal speed")); Assert.False(Watching.AsItIs("tell me the code word in the video"));
     }
 
     [Fact]

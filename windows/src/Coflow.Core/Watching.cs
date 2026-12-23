@@ -61,6 +61,25 @@ public static class Watching
         return cut;
     }
 
+    /// <summary>Words heard that hold what was waited for: every word of it, in any order, letters only, so "Lantern," counts for "lantern".</summary>
+    public static bool Holds(string heard, string wanted)
+    {
+        static IEnumerable<string> Words(string s) => System.Text.RegularExpressions.Regex.Matches(s.ToLowerInvariant(), @"[\p{L}\p{N}]+").Select(m => m.Value);
+        var have = Words(heard).ToHashSet();
+        var need = Words(wanted).ToList();
+        return need.Count > 0 && need.All(have.Contains);
+    }
+
+    /// <summary>A player control that sets the playback speed, by its name: "Speed 2x", "Playback speed", "1.5x".</summary>
+    public static bool SpeedControl(string label) => System.Text.RegularExpressions.Regex.IsMatch(label, @"(?i)\b(speed|playback rate)\b|^\s*[0-9](\.[0-9]+)?\s*x\s*$");
+
+    /// <summary>The speed a control sets, from its name ("Speed 2x" is 2), or null when it does not say.</summary>
+    public static double? Rate(string label) => System.Text.RegularExpressions.Regex.Match(label, @"([0-9](?:\.[0-9]+)?)\s*x\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
+        && double.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var r) ? r : null;
+
+    /// <summary>The owner wants the video as it is, not just something out of it.</summary>
+    public static bool AsItIs(string request) => System.Text.RegularExpressions.Regex.IsMatch(request, @"(?i)normal speed|real time|listen to|enjoy|play (me )?(some|the|a) (song|music)");
+
     /// <summary>Loud enough to be someone speaking or a video playing, as root mean square of samples from -1 to 1.</summary>
     public static bool Heard(double rms) => rms > 0.004;
 }

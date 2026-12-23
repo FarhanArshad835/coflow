@@ -99,6 +99,7 @@ internal sealed partial class Engine
         public Viewing? Viewing;
         /// <summary>Windows this request watched a video in. A change there is the video going on or ending, not news.</summary>
         public readonly HashSet<nint> Watched = new();
+        public bool SpeedTold;
         public TaskCompletionSource<(bool Ok, string Said)>? Result;
         /// <summary>All of its text is selected, so the next words replace it.</summary>
         public bool Selected;
@@ -938,7 +939,22 @@ internal sealed partial class Engine
                             finding.Add(Known.Facts(fa.Title, token)); history.Add("read facts " + Prompt.Quote(fa.Title, 60)); break;
                         case Step.Files fi: finding.Add(Task.Run(() => Known.Files(fi.Folder, fi.Order, request), token)); history.Add($"listed {Prompt.Quote(fi.Folder, 20)} by {fi.Order}"); break;
                         case Step.See see: again = true; seeing = see.Whole; break;
-                        case Step.Watch wt: again = true; watchFor = wt; break;
+                        case Step.Watch wt:
+                            again = true;
+                            // Before the first watch: a player with a speed control the AI did not use yet plays at its normal speed.
+                            // For an answer the fastest speed halves the wait, so the AI hears that first, once.
+                            if (j.Viewing is null && !j.SpeedTold && !Watching.AsItIs(j.Text) && shot.Targets.FirstOrDefault(t => Watching.SpeedControl(t.Label)) is { } speed
+                                && !history.Any(h => Watching.SpeedControl(h)))
+                            {
+                                j.SpeedTold = true;
+                                // A button that names its speed: the fastest up to 2x is pressed here, which saves a turn. Else the AI hears of it first.
+                                var fastest = Enumerable.Range(0, shot.Items.Count).Where(i => Watching.Rate(shot.Targets[i].Label) is <= 2.0 and > 1.0)
+                                    .OrderByDescending(i => Watching.Rate(shot.Targets[i].Label)).Cast<int?>().FirstOrDefault();
+                                if (fastest is { } f && await Perform(j, new Step.Click(f + 1), shot) is { } did)
+                                    history.Add(did + ", the fastest speed up to 2x, as the owner wants something out of the video (they can say normal speed)");
+                                else { history.Add($"not watched yet: this player has a speed control ({Prompt.Quote(speed.Label, 30)}). For an answer, set its fastest speed up to 2x first, in the same turn as watch"); break; }
+                            }
+                            watchFor = wt; break;
                         // Later: the window list and several requests at once. The AI hears why and plans another way.
                         case Step.Windows:
                             j.Places = await Task.Run(Apps.Places, token);

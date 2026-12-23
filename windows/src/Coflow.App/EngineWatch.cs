@@ -102,7 +102,7 @@ internal sealed partial class Engine
         if (j.Viewing is { } old && old.Front.Hwnd != front.Hwnd) StopWatching(j);
         var v = j.Viewing ??= StartWatching(j, front);
         j.Watched.Add(front.Hwnd);
-        Show(j, w.ToEnd ? "Watching until it ends" : "Watching");
+        Show(j, w.ToEnd ? "Watching until it ends" : w.For is { } f ? "Listening for " + Prompt.Quote(f, 30) : "Watching");
         var until = v.Clock.Elapsed.TotalSeconds + w.Seconds;
         int heardBefore; lock (v.Heard) heardBefore = v.Heard.Count;
         var wasPlaying = false;
@@ -114,7 +114,12 @@ internal sealed partial class Engine
             wasPlaying |= Watching.Playing(title);
             if (w.ToEnd && (Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, title, v.Ears?.QuietFor ?? 99))) break;
             // Live: new words are news. The AI hears them now, not at the end of the time it asked for.
-            if (!w.ToEnd) { int heardNow; lock (v.Heard) heardNow = v.Heard.Count; if (heardNow > heardBefore) break; }
+            if (!w.ToEnd)
+            {
+                List<string> newWords; lock (v.Heard) newWords = v.Heard.Skip(heardBefore).ToList();
+                // Waiting for something: only those words end it, or the video's end. Else any new words do.
+                if (w.For is { } wanted ? newWords.Any(l => Watching.Holds(l, wanted)) || Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, title, v.Ears?.QuietFor ?? 99) : newWords.Count > 0) break;
+            }
         }
         // Going on later: only up to the last pause, so the next piece starts at a word. Ending: everything.
         await HearUpTo(v, w.ToEnd);
