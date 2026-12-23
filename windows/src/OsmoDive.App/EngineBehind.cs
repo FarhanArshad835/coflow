@@ -267,7 +267,8 @@ internal sealed partial class Engine
                 shown = await Task.Run(() => screen.TextOf(it.Element), token);
                 if (shown is null || (shown.Contains(Screen.Even(body), StringComparison.Ordinal) && (!replace || shown == Screen.Even(body)))) break;
                 same = shown == last ? same + 1 : 0; last = shown;
-                if (same >= (shown == start ? 8 : 4)) break;
+                // Letters that have not come yet must not look like a field that took none: putting the text there whole would get past a length limit.
+                if (same >= (shown == start ? 25 : 4)) break;
             }
             return shown;
         }
