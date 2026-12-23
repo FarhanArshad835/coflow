@@ -155,9 +155,14 @@ public class WindowsQualityTests
         Assert.True(Watching.SpeedControl("Speed 2x")); Assert.True(Watching.SpeedControl("Playback speed")); Assert.True(Watching.SpeedControl("1.5x"));
         Assert.False(Watching.SpeedControl("Speedy delivery tips")); Assert.False(Watching.SpeedControl("Play")); Assert.False(Watching.SpeedControl("Max"));
         Assert.True(Watching.Known("heard 0:01-0:03: They cost 40 rupees.", "0:08 First, the apples. They cost forty rupees."));
+        Assert.True(Watching.Known("heard at watch 0:01-0:03: They cost 40 rupees.", "0:08 First, the apples. They cost forty rupees.")); Assert.True(Watching.Holds("heard at watch 0:06-0:10: The secret code word", "code word"));
         Assert.False(Watching.Known("heard 0:04-0:06: The door is open now.", "0:08 First, the apples. They cost forty rupees."));
         Assert.False(Watching.Known("heard 0:01-0:03: They cost 40 rupees.", ""));
         Assert.True(Watching.TranscriptControl("Show transcript")); Assert.False(Watching.TranscriptControl("Hide transcript")); Assert.False(Watching.TranscriptControl("Transcript"));
+        Assert.True(Watching.Again("heard 1:02-1:04: Welcome to the fruit stand video.", new[] { "heard 0:00-0:02: Welcome to the Fruit Stand video." }));
+        Assert.False(Watching.Again("heard 0:04-0:06: First, the apples.", new[] { "heard 0:00-0:02: Welcome to the fruit stand video." }));
+        Assert.False(Watching.Again("heard 0:04-0:06: Yes.", new[] { "heard 0:00-0:02: Yes." }));
+        Assert.True(Watching.Holds("heard 0:04-0:08: secret codeword is Lantern.", "code word")); Assert.True(Watching.Holds("the code-word is", "code word")); Assert.False(Watching.Holds("the codex is out", "code word"));
         Assert.Equal(2.0, Watching.Rate("Speed 2x")); Assert.Equal(1.5, Watching.Rate("1.5x")); Assert.Null(Watching.Rate("Playback speed"));
         Assert.True(Watching.AsItIs("play my song at normal speed")); Assert.False(Watching.AsItIs("tell me the code word in the video"));
     }
@@ -175,6 +180,8 @@ public class WindowsQualityTests
         Assert.False(Watching.Ended(30, 2, 9));
         Assert.False(Watching.Ended(30, 9, 2));
         Assert.True(Watching.Ended(30, 3, 3));
+        Assert.False(Watching.Ended(30, 9, 9, playing: true));
+        Assert.False(Watching.Ended(30, 9, 5, sounded: false)); Assert.True(Watching.Ended(30, 9, 8, sounded: false));
         Assert.True(Watching.Stopped(true, "Talk - Brave", 1.5));
         Assert.False(Watching.Stopped(true, "Talk - Audio playing - Brave", 9));
         Assert.False(Watching.Stopped(false, "Talk - Brave", 9));

@@ -48,7 +48,9 @@ internal sealed class AskServer(Engine engine, Dispatcher ui, string? name = nul
                 var line = await reader.ReadLineAsync(stop.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
                 var text = line is null ? null : (string?)JsonNode.Parse(line)?["ask"];
                 if (string.IsNullOrWhiteSpace(text)) { await Send(new() { ["done"] = true, ["ok"] = false, ["said"] = "Send one line: {\"ask\": \"what to do\"}" }); return; }
-                var started = await ui.InvokeAsync(() => engine.Ask(text));
+                // Which program asks: its own windows are the ones Coflow stays out of.
+                var asker = Native.GetNamedPipeClientProcessId(server.SafePipeHandle, out var pid) ? (int)pid : 0;
+                var started = await ui.InvokeAsync(() => engine.Ask(text, asker));
                 if (started is null) { await Send(new() { ["done"] = true, ["ok"] = false, ["busy"] = true, ["said"] = "Coflow is busy with another request or still starting. Try again in a moment." }); return; }
                 string? told = null;
                 while (!started.IsCompleted)

@@ -326,6 +326,28 @@ internal sealed class Apps
         return list;
     }
 
+    /// <summary>
+    /// The windows of the program that sent a request, from the process at the other end of the pipe: the nearest process up
+    /// its tree that has windows (VS Code for Claude Code in it, the terminal for a script), all of that process's windows.
+    /// The Windows shell is never one: a script started from File Explorer does not make every folder window its own.
+    /// </summary>
+    public static HashSet<nint> WindowsOfAsker(int pid)
+    {
+        var set = new HashSet<nint>();
+        if (pid <= 4) return set;
+        var parents = Parents();
+        var byPid = Windows().GroupBy(h => Native.Pid(h)).ToDictionary(g => g.Key, g => g.ToList());
+        var seen = new HashSet<int>();
+        for (int depth = 0; depth < 12 && pid > 4 && seen.Add(pid); depth++)
+        {
+            string name; try { using var p = Process.GetProcessById(pid); name = p.ProcessName; } catch (Exception) { name = ""; }
+            if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase)) break;
+            if (byPid.TryGetValue(pid, out var windows)) { set.UnionWith(windows); break; }
+            if (!parents.TryGetValue(pid, out pid)) break;
+        }
+        return set;
+    }
+
     private const uint TH32CS_SNAPPROCESS = 0x2;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

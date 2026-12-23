@@ -5,12 +5,27 @@
 <div id=panel role=region aria-label="Transcript"></div>
 <audio id=a src="track.wav" preload=auto></audio>
 <script>
-const $=i=>document.getElementById(i),a=$('a');let shown=0;
-const show=()=>document.title='V '+JSON.stringify({t:Math.round(a.currentTime),p:!a.paused,r:a.playbackRate,e:a.ended,s:shown});
+const $=i=>document.getElementById(i),a=$('a'),base=devicePixelRatio;addEventListener('resize',()=>show());let shown=0;
+const show=()=>document.title='V '+JSON.stringify({t:Math.round(a.currentTime),p:!a.paused,r:a.playbackRate,e:a.ended,s:shown,m:a.muted,z:Math.round(devicePixelRatio/base*100)});
 function draw(){const t=a.currentTime;const k=t<15?0:t<30?1:t<45?2:3;$('word').textContent=['APPLES','','BANANAS','CHERRIES'][k];$('door').style.display=$('knob').style.display=k==1?'block':'none';
-const f=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');$('time').textContent=f(t)+' / 1:02';if(a.ended)$('word').textContent='Video ended';show()}
+const f=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');$('time').textContent=f(t)+' / 1:02';if(a.ended)$('word').textContent='Video ended';if($('word').dataset.b)$('word').textContent='Buffering...';if($('word').dataset.ad){$('word').textContent='AD: Sparkle Radio';$('door').style.display=$('knob').style.display='none'}show()}
 $('play').onclick=()=>{a.paused?a.play():a.pause();$('play').textContent=a.paused?'Play':'Pause';show()};
 for(const [id,r] of [['s1',1],['s15',1.5],['s2',2]])$(id).onclick=()=>{a.playbackRate=r;show()};
 $('tr').onclick=()=>{shown=1;$('panel').textContent='0:02 Welcome to the fruit stand video.\n0:08 First, the apples. They cost forty rupees.\n0:19 The secret code word is lantern.\n0:31 Next, the bananas, sixty rupees a dozen.\n0:44 Finally, the cherries, a hundred and ten rupees a box.\n0:53 The total for all three is two hundred and ten rupees. Thanks for watching.';$('panel').style.display='block';show()};
+// Edge cases, by flags in the address: what real players do that a plain one does not.
+const F=(new URLSearchParams(location.search).get('flags')||'').split(','),on=f=>F.includes(f);
+if(on('nospeed')||on('selectspeed'))for(const id of ['s1','s15','s2'])$(id).remove();
+if(on('selectspeed')){const l=document.createElement('label');l.innerHTML='Playback speed <select id=sp><option value=1>Normal<option value=1.25>1.25<option value=1.5>1.5<option value=2>2</select>';$('time').before(l);$('sp').onchange=()=>{a.playbackRate=+$('sp').value;show()}}
+if(on('notranscript'))$('tr').remove();
+if(on('loop'))a.loop=true;
+if(on('silent'))a.muted=true;
+if(on('muted')){a.muted=true;const b=document.createElement('button');b.id='mute';b.textContent='Unmute';b.onclick=()=>{a.muted=!a.muted;b.textContent=a.muted?'Unmute':'Mute';show()};$('time').before(b);a.play().then(()=>{$('play').textContent='Pause'})}
+if(on('ended')){const end=()=>{a.currentTime=a.duration;$('play').textContent='Replay'};a.readyState>0?end():a.addEventListener('loadedmetadata',end,{once:true})}
+// A pre-roll ad with its own voice, and a Skip ad button after 3 seconds; the video starts after it.
+if(on('ad')){const ad=new Audio('distract.wav'),real=a.play.bind(a);let inAd=true,started=false,skip=null;
+const endAd=()=>{if(!inAd)return;inAd=false;ad.pause();if(skip)skip.remove();delete $('word').dataset.ad;real();$('play').textContent='Pause';show()};
+a.play=()=>{if(!inAd)return real();if(!started){started=true;ad.play();$('word').dataset.ad=1;$('play').textContent='Pause';setTimeout(()=>{if(!inAd)return;skip=document.createElement('button');skip.textContent='Skip ad';skip.onclick=endAd;$('time').before(skip)},3000);setTimeout(endAd,12000)}return Promise.resolve()};
+a.pause=(p=>()=>{if(inAd){ad.pause();return}p()})(a.pause.bind(a))}
+let stalled=0;if(on('stall'))setInterval(()=>{if(!stalled&&a.currentTime>=12&&!a.paused){stalled=1;a.pause();$('word').dataset.b=1;setTimeout(()=>{delete $('word').dataset.b;a.play()},6000)}},100);
 setInterval(draw,250);a.onended=draw;draw();
 </script>
