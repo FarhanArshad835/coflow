@@ -230,12 +230,28 @@ internal sealed class Apps
 
     public static List<RectD> Screens() => new() { new RectD(0, 0, System.Windows.SystemParameters.PrimaryScreenWidth, System.Windows.SystemParameters.PrimaryScreenHeight) };
 
+    /// <summary>Some programs park a window far off every screen. The owner cannot see or use it. A minimized one is fine.</summary>
+    private static bool OnScreen(nint h) => Native.IsIconic(h) || Native.MonitorFromWindow(h, 0) != 0;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (bool Robot, long Until)> robots = new();
+
+    /// <summary>True for a browser that another program drives. Remembered for a minute, as windows are listed many times a second.</summary>
+    private static bool Robot(int pid)
+    {
+        var now = Environment.TickCount64;
+        if (robots.TryGetValue(pid, out var known) && known.Until > now) return known.Robot;
+        if (robots.Count > 500) robots.Clear();
+        var robot = Engine.IsBrowser(Path.GetFileName(Native.ExePath(pid) ?? "")) && Launch.IsRobot(Native.CommandLine(pid));
+        robots[pid] = (robot, now + 60_000);
+        return robot;
+    }
+
     private static List<nint> Windows()
     {
         var list = new List<nint>();
         Native.EnumWindows((h, _) =>
         {
-            if (Native.IsWindowVisible(h) && !Native.Cloaked(h) && Native.Title(h).Length > 0) list.Add(h);
+            if (Native.IsWindowVisible(h) && !Native.Cloaked(h) && Native.Title(h).Length > 0 && OnScreen(h) && !Robot(Native.Pid(h))) list.Add(h);
             return true;
         }, 0);
         return list;
@@ -260,14 +276,15 @@ internal sealed class Apps
         return null;
     }
 
-    /// <summary>The main window of a running copy of this program.</summary>
-    private static nint? Running(string? exe)
+    /// <summary>A window of a running copy of this program that the owner can use, or null: then the app is started.</summary>
+    internal static nint? Running(string? exe)
     {
         if (exe is null || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase) || Launch.IsStub(exe)) return null;
         try
         {
-            foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
-                using (p) if (p.MainWindowHandle != 0 && Native.IsWindowVisible(p.MainWindowHandle)) return p.MainWindowHandle;
+            var own = WindowsOf(exe);
+            // The one used last comes first.
+            if (own.Count > 0) return own[0].Window;
         }
         catch (Exception e) { Native.Log("running", e); }
         return null;

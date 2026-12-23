@@ -324,6 +324,30 @@ internal static class Native
         return AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, "https", null, sb, ref size) == 0 ? sb.ToString() : null;
     }
 
+    [DllImport("ntdll.dll")] private static extern int NtQueryInformationProcess(nint process, int what, nint buffer, int size, out int needed);
+
+    /// <summary>How a program was started, or null when Windows does not tell. Never logged: it can hold private paths.</summary>
+    public static string? CommandLine(int pid)
+    {
+        var process = OpenProcess(0x1000, false, pid);
+        if (process == 0) return null;
+        nint buffer = 0;
+        try
+        {
+            const int commandLine = 60;
+            NtQueryInformationProcess(process, commandLine, 0, 0, out var size);
+            if (size is <= 0 or > 1_000_000) return null;
+            buffer = Marshal.AllocHGlobal(size);
+            if (NtQueryInformationProcess(process, commandLine, buffer, size, out _) != 0) return null;
+            // A UNICODE_STRING: the length in bytes, then a pointer to the text.
+            var bytes = (ushort)Marshal.ReadInt16(buffer);
+            var text = Marshal.ReadIntPtr(buffer, nint.Size);
+            return text == 0 ? "" : Marshal.PtrToStringUni(text, bytes / 2);
+        }
+        catch (Exception e) { Log("command line", e); return null; }
+        finally { if (buffer != 0) Marshal.FreeHGlobal(buffer); CloseHandle(process); }
+    }
+
     /// <summary>The first n characters, never half of one (Swift String.prefix).</summary>
     public static string Prefix(string s, int n)
     {

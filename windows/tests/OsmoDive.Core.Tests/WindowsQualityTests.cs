@@ -108,6 +108,17 @@ public class WindowsQualityTests
     }
 
     [Fact]
+    public void ABrowserThatAProgramDrivesIsNotTheOwners()
+    {
+        Assert.True(Launch.IsRobot("\"C:\\x\\brave.exe\" --user-data-dir=C:\\y --remote-debugging-pipe about:blank"));
+        Assert.True(Launch.IsRobot("chrome.exe --headless=new"));
+        Assert.True(Launch.IsRobot("chrome.exe --enable-automation"));
+        Assert.False(Launch.IsRobot("\"C:\\x\\brave.exe\" --source-shortcut-location=start-menu"));
+        Assert.False(Launch.IsRobot("chrome.exe https://example.com/?q=--headless-tips"));
+        Assert.False(Launch.IsRobot(null));
+    }
+
+    [Fact]
     public void NotificationsKeyByBuild()
     {
         Assert.Equal(new[] { "win", "n" }, Launch.NotificationKeys(22631));

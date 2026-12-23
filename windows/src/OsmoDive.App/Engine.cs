@@ -147,6 +147,7 @@ internal sealed partial class Engine
     {
         "chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe", "comet.exe",
     };
+    public static bool IsBrowser(string exe) => Browsers.Contains(exe) || exe.Equals("chromium.exe", StringComparison.OrdinalIgnoreCase);
     private static readonly string[] YesWords = { "yes", "yes please", "yeah", "yep", "do it", "go ahead", "confirm" };
 
     /// <summary>Raised on a worker thread when the installed app names are known.</summary>
