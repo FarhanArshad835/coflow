@@ -17,10 +17,38 @@ internal sealed partial class Engine
     /// <summary>From here on this request stays in <paramref name="window"/> and leaves the owner's mouse and keyboard alone.</summary>
     private void Withdraw(Job j, nint window)
     {
-        if (!settings.Background || j.Quiet || j.Borrowed || window == 0) return;
+        if ((!settings.Background && !j.External) || j.Quiet || j.Borrowed || window == 0) return;
         j.Quiet = true; j.Behind = window;
         j.Trail.Add(Quietly.Note);
     }
+
+    /// <summary>
+    /// A request from a program on this PC: it runs in the background, never in the owner's window, every risky step waits for the
+    /// owner's own yes, and the task ends with what it did. Null when OsmoDive is busy or not ready.
+    /// </summary>
+    public Task<(bool Ok, string Said)>? Ask(string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0 || text.Length > 2000 || job is not null || Question is not null || apps is null || fast is null || strong is null) return null;
+        var owner = OwnerForChecks != 0 ? OwnerForChecks : Native.GetForegroundWindow();
+        // It starts in the window used last that is not the owner's, with the list of open windows, so the first step can go to the right one.
+        var places = Apps.Places();
+        var start = places.Select(p => p.Item1).FirstOrDefault(h => h != owner);
+        if (start == 0) return Task.FromResult((false, "No other window is open, and the window in front is yours. Ask me to open the app you mean."));
+        var j = new Job(++count, text) { External = true, Owner = owner, Touched = true, Quiet = true, Behind = start, Places = places, Result = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        j.Trail.Add(Quietly.Note);
+        j.Trail.Add("note: a program on this PC sent this request, not the owner. The windows list shows what is open; the owner's own window must not be used. Go to the app the request means with window N, open or web first");
+        job = j;
+        Show(j, text);
+        _ = Run(j, null);
+        return j.Result.Task;
+    }
+
+    /// <summary>For the checks, which run where no window is in front: the window that stands for the owner's.</summary>
+    internal static nint OwnerForChecks;
+
+    /// <summary>The question OsmoDive waits for an answer to, if any.</summary>
+    public string? Asking => Question;
 
     /// <summary>True when the owner's click or key belongs to them alone and the request goes on.</summary>
     private bool Theirs(nint window, bool switching)
@@ -111,6 +139,7 @@ internal sealed partial class Engine
             {
                 if (w.N < 1 || w.N > j.Places.Count) throw new Miss("That window is not on the list. Use windows first.");
                 var (hwnd, of, place) = j.Places[w.N - 1];
+                if (j.External && hwnd == j.Owner) throw new Miss("that window is the owner's, where the request came from. Use another window, or open the app you need");
                 if (!j.Been.Contains(hwnd)) await Settle(j, Safety.CheckWindow(of.Name, of.Exe, j.Text, place.App), once: true);
                 token.ThrowIfCancellationRequested();
                 if (!Native.IsWindow(hwnd)) throw new Miss("That window is gone. Use windows again.");

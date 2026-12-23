@@ -93,6 +93,9 @@ internal sealed partial class Engine
         public bool Touched, Borrowed, Refused;
         /// <summary>The field the last background click put the cursor in.</summary>
         public Item? Field;
+        /// <summary>Sent by a program on this PC (lib Ask), not typed or said by the owner. <see cref="Owner"/> is their window then.</summary>
+        public bool External; public nint Owner;
+        public TaskCompletionSource<(bool Ok, string Said)>? Result;
         /// <summary>All of its text is selected, so the next words replace it.</summary>
         public bool Selected;
         /// <summary>The drop-down this request opened. Choosing without the mouse leaves some of them open.</summary>
@@ -566,6 +569,7 @@ internal sealed partial class Engine
         if (failure is null && !j.Mark.Failed) Log(j);
         // The next request may depend on the one that failed, such as "send it" after a missed chat.
         if (failure is not null) waiting.RemoveAll(OpenTalk.Follows);
+        j.Result?.TrySetResult((failure is null && !j.Mark.Failed, failure ?? j.Line));
         Finish(failure ?? j.Line, j.Mark.Said && failure is null);
         if (Question is null && waiting.Count > 0) { var next = waiting[0]; waiting.RemoveAt(0); Begin(next); }
     }
@@ -1122,9 +1126,10 @@ internal sealed partial class Engine
         // one until OsmoDive restarts. Money, programs, rights and system settings are asked every time.
         if (verdict is Verdict.Confirm c)
         {
-            if (Safety.Said(step, target, bundle, j.Text, focus)) return;
+            // A program's words are not the owner's: they never stand in for a yes.
+            if (!j.External && Safety.Said(step, target, bundle, j.Text, focus)) return;
             var title = Native.Title(j.Home?.Hwnd ?? 0);
-            if (Safety.OneYes(step, target, focus, bundle, j.Text) is { } one)
+            if (!j.External && Safety.OneYes(step, target, focus, bundle, j.Text) is { } one)
             {
                 var here = (one.Key, bundle, one.Lasting ? title : "");
                 var now = $"{one.Key}|{bundle}|{j.Home?.Hwnd ?? 0}";
@@ -1144,7 +1149,7 @@ internal sealed partial class Engine
     private async Task Settle(Job j, Verdict verdict, bool once = false)
     {
         if (once && verdict is Verdict.Confirm { Text: var text } && j.Agreed.Contains(text)) return;
-        switch (verdict.InMode(settings.Asks))
+        switch (verdict.InMode(settings.Asks || j.External))
         {
             case Verdict.Allow: return;
             case Verdict.Deny d: throw new DiveError(d.Text);
@@ -1310,6 +1315,9 @@ internal sealed partial class Engine
         }
         if (shot is not null && shot.Front.Hwnd == j.Opened) Keep(j);
         var home = Here(j) ?? throw new DiveError("No app in front.");
+        // A program asked from the owner's window. That window, often the very app that asked, is theirs.
+        if (j.External && j.Owner != 0 && home.Hwnd == j.Owner && step is not (Step.Open or Step.Web or Step.Window or Step.Notifications))
+            throw new Miss("that window is the owner's, where the request came from. Open the app you need with open or web, or use windows and window N");
         // The list came from another window, so it needs a new look.
         if (shot is not null && (!shot.Front.Same(home) || (j.Quiet && shot.Front.Hwnd != home.Hwnd))) return null;
         Phase = Phase.Acting;

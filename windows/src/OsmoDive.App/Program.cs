@@ -74,6 +74,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private Tray? tray;
     public Updater? Updater { get; private set; }
     private Hooks? hooks;
+    private AskServer? asks;
     private Speech speech = null!;
     private HwndSource? messages;
     private Desktop.Combo? typeCombo;
@@ -120,6 +121,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             Engine.Changed += () => { overlay?.Show(Engine); window?.Refresh(); };
             Engine.Halted += () => { CancelTalk(); speech.Stop(); };
             Engine.AppsLoaded += names => ui.BeginInvoke(() => speech.Vocabulary = names);
+            asks = new AskServer(Engine, ui); asks.Start();
         });
         if (Engine is null) { UpdateTray(); return; }
         Try("overlay", () =>
@@ -359,6 +361,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         Screen.RestoreAppAccessibility();
         try { Engine?.Shutdown(); } catch (Exception e) { Log("shutdown", e); }
         hooks?.Dispose();
+        asks?.Dispose();
         speech?.Dispose();
         if (messages is not null)
         {
