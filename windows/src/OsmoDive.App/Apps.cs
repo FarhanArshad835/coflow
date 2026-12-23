@@ -140,8 +140,10 @@ internal sealed class Apps
     /// the app is already the front app.
     /// </summary>
     /// <returns>Whether the app is in front, its window, and whether that window is a new one.</returns>
-    public async Task<Opening> Open(AppEntry e, CancellationToken token)
+    /// <param name="behind">True while the owner is busy in another window: the app then stays behind it.</param>
+    public async Task<Opening> Open(AppEntry e, CancellationToken token, Func<bool>? behind = null)
     {
+        if (behind?.Invoke() == true) return await OpenBehind(e, token);
         if (Front.Current() is { } current && Launch.AlreadyFront(e.Kind, e.Exe, current.Exe)) return new(Came.Front, current.Hwnd, false);
         var before = Native.GetForegroundWindow();
         var had = Windows().ToHashSet();
@@ -186,6 +188,22 @@ internal sealed class Apps
         if (Front.Current() is { } end && Front.Of(theirs) is { } of && (end.AppPid == of.AppPid || end.Exe.Equals(of.Exe, StringComparison.OrdinalIgnoreCase)))
             return new(Came.Front, end.Hwnd, !had.Contains(end.Hwnd));
         return new(Came.Behind, theirs, !had.Contains(theirs));
+    }
+
+    /// <summary>Finds or starts the app without taking the front from the owner for longer than a moment.</summary>
+    private async Task<Opening> OpenBehind(AppEntry e, CancellationToken token)
+    {
+        if (e.Kind is not ("folder" or "store" or "url") && Running(e.Exe) is { } there) return new(Came.Behind, there, false);
+        var user = Native.GetForegroundWindow();
+        var had = Windows().ToHashSet();
+        var pid = e.Kind == "store" ? Activate(e.Target) : Shell(e.Kind == "apps" ? "shell:AppsFolder\\" + e.Target : e.Target);
+        nint own = 0;
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 8000 && own == 0) { await Task.Delay(20, token); own = Started(pid, had) ?? Started(null, had) ?? 0; }
+        if (own == 0) return new(Came.NotSeen, 0, false);
+        // It may come forward again while it is still starting.
+        for (int n = 0; n < 40; n++) { Behind.GiveBack(user, own); await Task.Delay(20, token); }
+        return new(Came.Behind, own, true);
     }
 
     /// <summary>What <see cref="Open"/> did. <paramref name="Window"/> is 0 when no window of the app was seen.</summary>

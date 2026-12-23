@@ -54,6 +54,7 @@ internal static class Native
 
     [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(nint hwnd, uint msg, nint w, nint l);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool AllowSetForegroundWindow(uint pid);
     public const uint ASFW_ANY = 0xFFFFFFFF;
     [DllImport("user32.dll")] public static extern bool IsHungAppWindow(nint hwnd);

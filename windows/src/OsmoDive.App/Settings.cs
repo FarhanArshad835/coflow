@@ -29,6 +29,8 @@ internal sealed class Settings
     /// of the front window goes with every round, so the AI watches the screen as it works).
     /// </summary>
     [JsonPropertyName("pictures")] public string Pictures { get; set; } = "live";
+    /// <summary>Work in a window behind the owner's, without their mouse and keyboard, so they can go on meanwhile.</summary>
+    [JsonPropertyName("background")] public bool Background { get; set; } = true;
     /// <summary>Ask GitHub once a day for a newer OsmoDive. On by default.</summary>
     [JsonPropertyName("checkUpdates")] public bool CheckUpdates { get; set; } = true;
     /// <summary>Share anonymous usage data (off by default). See <see cref="Usage"/> and the README's privacy section.</summary>

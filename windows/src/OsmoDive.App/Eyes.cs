@@ -66,8 +66,10 @@ internal static class Eyes
     }
 
     /// <summary>One picture of the front window, or of the whole screen it is on. Throws a <see cref="Miss"/> the AI can hear.</summary>
-    public static Glimpse Take(Front front, bool whole)
+    /// <param name="behind">Draws the window itself, so nothing of the owner's windows that cover it is in the picture.</param>
+    public static Glimpse Take(Front front, bool whole, bool behind = false)
     {
+        if (whole && behind) throw new Miss("In the background I only look at the window I work in.");
         if (IsSecret(front.Exe)) throw new Miss("I never take pictures of password apps.");
         if (Native.IsIconic(front.Hwnd)) throw new Miss("That window is minimised.");
         var screen = ScreenOf(front.Hwnd);
@@ -79,8 +81,13 @@ internal static class Eyes
             using var full = new Bitmap(w, h, PixelFormat.Format24bppRgb);
             using (var g = Graphics.FromImage(full))
             {
-                g.CopyFromScreen((int)area.X, (int)area.Y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
-                foreach (var s in SecretWindows())
+                if (behind)
+                {
+                    using var own = Behind.Picture(front.Hwnd, area) ?? throw new Miss("This app gives no picture in the background. Use its controls.");
+                    g.DrawImageUnscaled(own, 0, 0);
+                }
+                else g.CopyFromScreen((int)area.X, (int)area.Y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
+                if (!behind) foreach (var s in SecretWindows())
                 {
                     var hide = Intersect(s, area);
                     if (hide.Width > 0) g.FillRectangle(Brushes.Black, (float)(hide.X - area.X), (float)(hide.Y - area.Y), (float)hide.Width, (float)hide.Height);

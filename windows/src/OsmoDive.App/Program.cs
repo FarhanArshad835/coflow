@@ -145,7 +145,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             hooks = new Hooks(ui, Settings.Hotkey);
             hooks.Talk += (down, alone) => { if (down) TalkDown(); else _ = TalkUp(alone); };
             hooks.TalkJoined += TalkJoined;
-            hooks.Touched += escape => Engine.Touched(escape);
+            hooks.Touched += (escape, window, switching) => Engine.Touched(escape, window, switching);
             hooks.Front += hwnd => Engine.LastApp = hwnd;
             hooks.Health += _ => { UpdateTray(); window?.Refresh(); };
             if (Front.Current() is { } f) Engine.LastApp = f.Hwnd;

@@ -35,4 +35,5 @@
     <ProjectReference Include="../../src/OsmoDive.App/OsmoDive.App.csproj" />
   </ItemGroup>
 
+  <ItemGroup><None Update="behind.html" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

@@ -34,7 +34,7 @@ internal sealed class Hooks : IDisposable
     /// <summary>Another key went down while the talk key was held: a shortcut such as right Ctrl+C, not talk.</summary>
     public event Action? TalkJoined;
     /// <summary>A key or click by the owner. True for Escape.</summary>
-    public event Action<bool>? Touched;
+    public event Action<bool, nint, bool>? Touched;
     /// <summary>A window of another app came to the front. Shell surfaces such as the taskbar never count.</summary>
     public event Action<nint>? Front;
     /// <summary>The hooks failed to start, or came back. Null means they work.</summary>
@@ -210,7 +210,10 @@ internal sealed class Hooks : IDisposable
             {
                 Input.OwnerTouched();
                 var escape = k.vkCode == 0x1B;
-                Post(() => Touched?.Invoke(escape));
+                // Alt+Tab and the Windows key change windows. The window is the one that gets the key.
+                var switching = ((GetAsyncKeyState(0x12) | GetAsyncKeyState(0x5B) | GetAsyncKeyState(0x5C)) & 0x8000) != 0;
+                var to = GetForegroundWindow();
+                Post(() => Touched?.Invoke(escape, to, switching));
             }
         }
         return CallNextHookEx(keyboard, code, wParam, lParam);
@@ -230,7 +233,7 @@ internal sealed class Hooks : IDisposable
                 if (Pid(hit) != Environment.ProcessId && !App.Front.IsShell(hit))
                 {
                     Input.OwnerTouched();
-                    Post(() => Touched?.Invoke(false));
+                    Post(() => Touched?.Invoke(false, hit, false));
                 }
             }
         }
