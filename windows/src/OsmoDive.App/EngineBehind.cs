@@ -290,7 +290,11 @@ internal sealed partial class Engine
                 }
                 await Letters(body);
                 end = await Shown();
-                if (end is not null && end != Screen.Even(body) && (end == start || replace)) { await Set(body, replace || now.Role == "search"); end = await Shown(); }
+                // Nothing came yet: a busy PC can be slow, so the letters go once more. Only a field that takes no letters at all gets the text put in
+                // whole, which can pass a length limit.
+                if (end is not null && end == start) { await PressBehind(j, it, after, front); await Letters(body); end = await Shown(); }
+                // A field that held text and shows the same again may simply be full: putting the text there whole would pass its limit.
+                if (end is not null && end.Length == 0 && string.IsNullOrEmpty(start)) { await Set(body, replace || now.Role == "search"); end = await Shown(); }
             }
             else
             {

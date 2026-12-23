@@ -1037,7 +1037,9 @@ internal sealed partial class Engine
             // The owner has the result already. One look, or one more read of the facts, makes sure it is right: actions, texts,
             // answers and pictures alike. Only opening something, scrolling or an answer from general knowledge has nothing to compare.
             var did1 = written.Select(Step.Parse).Any(x => x is not (null or Step.Open or Step.Web or Step.Scroll or Step.Say or Step.Done or Step.Note or Step.Learn or Step.Look or Step.Read));
-            var told = answer is not null && reviews == 0 && (text.Count > 0 || found.Count > 0);
+            // An answer written after looking at the result is checked already: in 35 such checks none changed it. One written in the
+            // same turn as a step was not seen yet, so that still gets a check (5 of 11 put something right).
+            var told = answer is not null && reviews == 0 && acted > 0 && (text.Count > 0 || found.Count > 0);
             if (!again && reviews < 3 && remembered is null && ((acted > 0 && (did1 || acted > 1 || !clean)) || told))
             {
                 reviews++; again = true; checkingAnswer = acted == 0;

@@ -10,11 +10,11 @@
 <script>
 const P=[['Blue mug',250],['Red scarf',400],['Green lamp',1200],['Black pen',40],['White plate',180],['Yellow bag',900],['Pink soap',60],['Grey hat',350],['Brown belt',500],['Silver ring',1500],['Gold clock',2200],['Paper fan',35]];
 const $=i=>document.getElementById(i);const P2=[['Linen towel',220],['Cotton bag',150],['Wool socks',120]];let page=0,cart={},tasks=[],order=null,view='products',q='';
-let coupon=null,saved=null,saves=0;const show=()=>document.title='A '+JSON.stringify({v:view,p:page,q,c:cart,t:tasks,o:order,k:coupon,n:saved,s:saves});
+let armed=0,coupon=null,saved=null,saves=0;const show=()=>document.title='A '+JSON.stringify({v:view,p:page,q,c:cart,t:tasks,o:order,k:coupon,n:saved,s:saves});
 function go(v){view=v;for(const s of document.querySelectorAll('section'))s.className=s.id==v?'on':'';draw()}
 function el(t,x,f){const e=document.createElement(t);e.textContent=x;if(f)e.onclick=f;return e}
 function draw(){let l=P.filter(p=>p[0].toLowerCase().includes(q.toLowerCase()));const o=$('sort').selectedIndex;l=[...l].sort(o==0?(a,b)=>a[0]<b[0]?-1:1:o==1?(a,b)=>a[1]-b[1]:(a,b)=>b[1]-a[1]);
-const pages=Math.max(1,Math.ceil(l.length/4));page=Math.min(page,pages-1);$('list').replaceChildren(...l.slice(page*4,page*4+4).map(p=>{const r=el('div',p[0]+' ₹'+p[1]+' ');r.className='row';r.append(el('button','Add '+p[0],()=>{cart[p[0]]=(cart[p[0]]||0)+1;setTimeout(draw,60)}));return r}));
+const pages=Math.max(1,Math.ceil(l.length/4));page=Math.min(page,pages-1);$('list').replaceChildren(...l.slice(page*4,page*4+4).map(p=>{const r=el('div',p[0]+' ₹'+p[1]+' ');r.className='row';r.append(el('button','Add '+p[0],()=>{cart[p[0]]=(cart[p[0]]||0)+1;setTimeout(draw,60);if(armed&&Object.keys(cart).length>=2){armed=0;setTimeout(()=>{cart={};$('gnote').textContent='Your session expired and the cart was emptied';draw()},300)}}));return r}));
 $('pg').textContent=` page ${page+1} of ${pages}`;$('prev').disabled=page==0;$('next').disabled=page>=pages-1;
 $('rows').replaceChildren(...Object.keys(cart).map(k=>{const r=el('div',k+' ');r.className='row';const n=document.createElement('input');n.setAttribute('aria-label','Quantity of '+k);n.value=cart[k];n.onchange=()=>{const v=parseInt(n.value);if(v>0)cart[k]=v;draw()};n.onkeydown=e=>{if(e.key=='Enter')n.blur()};r.append(n,el('button','Remove '+k,()=>{delete cart[k];draw()}));return r}));
 $('total').textContent='Total ₹'+Object.entries(cart).reduce((s,[k,n])=>s+n*[...P,...P2].find(p=>p[0]==k)[1],0);
@@ -25,11 +25,11 @@ $('nt').onkeydown=e=>{if(e.key=='Enter'&&e.target.value.trim()){tasks.push([e.ta
 $('cont').onclick=()=>{const e=!$('name').value?'Name is missing':!/^\S+@\S+\.\S+$/.test($('email').value)?'Email is not valid':$('city').selectedIndex==0?'Choose a city':!$('ok').checked?'Accept the terms':'';$('err').textContent=e;if(!e){$('s1').hidden=true;$('s2').hidden=false}};
 $('place').onclick=()=>{$('box').style.display='block'};$('no').onclick=()=>{$('box').style.display=''};$('yes').onclick=()=>{$('box').style.display='';order=[$('name').value,$('email').value,$('city').value,$('addr').value];show()};
 $('steel').onclick=()=>{$('msg').textContent='Steel bottle is out of stock';setTimeout(()=>$('msg').textContent='',4000)};
-$('apply').onclick=()=>{const c=$('coupon').value.trim();if(c=='ARM1'){$('coupon').value='';$('msg').textContent='';setTimeout(()=>{cart={};$('gnote').textContent='Your session expired and the cart was emptied';draw()},7000);return}if(c=='SAVE10'+'PERCENT')coupon=c;$('msg').textContent=coupon?'Coupon applied':'Coupon '+c+' is not valid';show()};
+$('apply').onclick=()=>{const c=$('coupon').value.trim();if(c=='ARM1'){$('coupon').value='';$('msg').textContent='';armed=1;return}if(c=='SAVE10'+'PERCENT')coupon=c;$('msg').textContent=coupon?'Coupon applied':'Coupon '+c+' is not valid';show()};
 $('save').onclick=()=>{saves++;$('msg').textContent='Saving...';show();setTimeout(()=>{saved=$('dnote').value;$('msg').textContent='Note saved';show()},1500)};
 $('refresh').onclick=()=>{};
 let sockTries=0;$('socks').onclick=()=>{if(++sockTries%2)return;cart['Wool socks']=(cart['Wool socks']||0)+1;draw()};
 $('cotton').onclick=()=>{cart['Cotton bag']=(cart['Cotton bag']||0)+2;draw()};
 $('towel').onclick=()=>{cart['Linen towel']=1;draw();setTimeout(()=>{delete cart['Linen towel'];$('gnote').textContent='Linen towel sold out and was removed from your cart';draw()},1000)};
-$('reset').onclick=()=>{sockTries=0;cart={};tasks=[];order=null;coupon=null;saved=null;saves=0;q='';page=0;$('f').value='';$('sort').selectedIndex=0;for(const i of ['name','email','addr','coupon','dnote','nt'])$(i).value='';$('city').selectedIndex=0;$('ok').checked=false;$('s1').hidden=false;$('s2').hidden=true;$('err').textContent='';$('msg').textContent='';$('gnote').textContent='';go('products')};
+$('reset').onclick=()=>{armed=0;sockTries=0;cart={};tasks=[];order=null;coupon=null;saved=null;saves=0;q='';page=0;$('f').value='';$('sort').selectedIndex=0;for(const i of ['name','email','addr','coupon','dnote','nt'])$(i).value='';$('city').selectedIndex=0;$('ok').checked=false;$('s1').hidden=false;$('s2').hidden=true;$('err').textContent='';$('msg').textContent='';$('gnote').textContent='';go('products')};
 go('products')</script>
