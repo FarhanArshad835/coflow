@@ -93,6 +93,10 @@ internal sealed partial class Engine
         public bool Touched, Borrowed, Refused;
         /// <summary>The field the last background click put the cursor in.</summary>
         public Item? Field;
+        /// <summary>All of its text is selected, so the next words replace it.</summary>
+        public bool Selected;
+        /// <summary>The drop-down this request opened. Choosing without the mouse leaves some of them open.</summary>
+        public Item? Unfolded;
         public void Acted() { Mark.Steps++; Mark.First ??= Clock.Elapsed.TotalMilliseconds; }
     }
 
@@ -650,6 +654,8 @@ internal sealed partial class Engine
         var token = j.Token;
         for (int n = 0; n < 25 && Now is null; n++) await Task.Delay(20, token);
         var front = Here(j) ?? throw new DiveError("No app in front.");
+        // The owner minimized it meanwhile. A page draws nothing then, and needs a moment after.
+        if (j.Quiet && Native.IsIconic(front.Hwnd)) { Behind.Unfold(front.Hwnd); await Task.Delay(500, token); head = null; }
         if (Blocked(front)) return new Shot(front, RectD.Zero, Array.Empty<Item>(), true, 0) { Blocked = true };
         if (head is not null && await head is { } ready && ready.Front.Same(front) && (ready.HasPage || awakeWindows.Contains(front.Hwnd))) { j.Mark.Scan = ready.Ms; return ready; }
         var found = await Task.Run(() => screen.Scan(front), token);
@@ -712,7 +718,8 @@ internal sealed partial class Engine
             // The result of a click is often there after 30 ms. Seeing it come saves the rest of the first wait. A new page or window
             // comes in parts, so it gets the whole wait.
             var was = j.Was; j.Was = null;
-            while (clock.ElapsedMilliseconds < Settling.FirstMs)
+            // Browsers slow down a page that is covered, so its result may take longer to show.
+            while (clock.ElapsedMilliseconds < (j.Quiet && was is not null ? 900 : Settling.FirstMs))
             {
                 await Task.Delay(15, j.Token);
                 if (was is not { } w || NowWindow != w.Window || Native.Title(w.Window) != w.Title || Now is not { } same) continue;
@@ -1214,7 +1221,7 @@ internal sealed partial class Engine
     }
 
     /// <summary>Clicks and keys that should show something. Typing reads its words back and scrolling checks the page itself.</summary>
-    private static bool Watched(Step step) => step is Step.Click or Step.Key { Keys: not (["ctrl", "c"] or ["ctrl", "s"] or ["escape"] or ["home"] or ["end"]) };
+    private static bool Watched(Step step) => step is Step.Click or Step.Key { Keys: not (["ctrl", "c"] or ["ctrl", "a"] or ["ctrl", "s"] or ["escape"] or ["home"] or ["end"]) };
 
     /// <summary>True as soon as anything in the window differs, or when it cannot be told. False when all stayed the same for 350 ms.</summary>
     private async Task<(string, bool)> Effect(Front front, Glance was, string what, CancellationToken token)
@@ -1697,6 +1704,9 @@ internal sealed partial class Engine
         NotBlocked(front);
         await Gate(j, step, it.Target, null, front.Exe);
         var now = await Task.Run(() => screen.Current(it.Element), token);
+        // A page that drew itself again has a new control in its place. The same kind and name, only once, is the one that was approved.
+        if (j.Quiet && now is null && it.Target.Label.Length > 0 && await Task.Run(() => screen.Scan(front), token) is { } fresh
+            && fresh.Items.Where(x => x.Target.Role == it.Target.Role && x.Target.Label == it.Target.Label).ToList() is [var one]) { it = one; now = one.Target; }
         if (now is null || !SameKind(now.Role, it.Target.Role) || now.Label != it.Target.Label) return false;
         token.ThrowIfCancellationRequested(); Same(front);
         if (j.Quiet) { await PressBehind(j, it, now, front); return true; }

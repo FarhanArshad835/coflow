@@ -456,6 +456,58 @@ internal sealed class Screen : IDisposable
     /// <summary>The control belongs to a web page, an Electron app or a web view.</summary>
     public bool IsWeb(AutomationElement el) => Read(el)?.Framework is "Chrome" or "Gecko";
 
+    /// <summary>
+    /// Chooses an entry of an open drop-down. One that is chosen already stays: pressing it again moves some browsers to the
+    /// next one. False when the list does not take it this way.
+    /// </summary>
+    public bool Choose(AutomationElement el)
+    {
+        try
+        {
+            if (!el.Patterns.SelectionItem.TryGetPattern(out var item)) return false;
+            if (item.IsSelected.ValueOrDefault) return true;
+            item.Select();
+            Thread.Sleep(40);
+            return item.IsSelected.ValueOrDefault;
+        }
+        catch (Exception e) { Native.Log("choose", e); return false; }
+    }
+
+    /// <summary>True when the control is a list or menu that is open now.</summary>
+    public bool IsOpen(AutomationElement el)
+    {
+        try { return el.Patterns.ExpandCollapse.TryGetPattern(out var fold) && fold.ExpandCollapseState.ValueOrDefault == ExpandCollapseState.Expanded; }
+        catch (Exception) { return false; }
+    }
+
+    public void Close(AutomationElement el)
+    {
+        try { if (el.Patterns.ExpandCollapse.TryGetPattern(out var fold)) fold.Collapse(); }
+        catch (Exception e) { Native.Log("collapse", e); }
+    }
+
+    /// <summary>Selects all text of a field.</summary>
+    /// <param name="end">Only puts the cursor behind the last letter.</param>
+    public bool SelectAll(AutomationElement el, bool end = false)
+    {
+        try
+        {
+            if (!el.Patterns.Text.TryGetPattern(out var text)) return false;
+            var all = text.DocumentRange;
+            if (end) all.MoveEndpointByRange(TextPatternRangeEndpoint.Start, all, TextPatternRangeEndpoint.End);
+            all.Select();
+            return true;
+        }
+        catch (Exception e) { Native.Log("select", e); return false; }
+    }
+
+    /// <summary>The field of this window that has the cursor, also while another window is in front.</summary>
+    public Item? FieldIn(Front front)
+    {
+        var shot = Scan(front);
+        return shot?.Items.FirstOrDefault(i => { try { return (i.Target.IsField || i.Target.Role == "password") && i.Element.Properties.HasKeyboardFocus.ValueOrDefault; } catch (Exception) { return false; } });
+    }
+
     /// <summary>Gives a native field the cursor.</summary>
     public bool Enter(AutomationElement el)
     {
