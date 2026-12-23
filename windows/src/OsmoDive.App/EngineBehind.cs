@@ -167,7 +167,8 @@ internal sealed partial class Engine
     /// <summary>For the checks: a whole request with the AI in a window behind the owner's. Returns what it said or why it stopped.</summary>
     /// <summary>For the checks: steps acted on since the engine started.</summary>
     internal int StepsDone => stepsDone;
-    private int stepsDone;
+    internal int TurnsDone => turnsDone;
+    private int stepsDone, turnsDone;
 
     internal async Task<string> RunBehind(nint window, string text)
     {
@@ -179,7 +180,7 @@ internal sealed partial class Engine
         catch (Miss m) { return "miss: " + m.Text; }
         catch (DiveError e) { return "stopped: " + e.Message; }
         catch (OperationCanceledException) { return "took over 50 seconds"; }
-        finally { stepsDone += j.Mark.Steps; j.Ended = true; if (job == j) job = null; }
+        finally { stepsDone += j.Mark.Steps; turnsDone += j.Mark.Rounds; j.Ended = true; if (job == j) job = null; }
     }
 
     /// <summary>The request goes on in this window.</summary>

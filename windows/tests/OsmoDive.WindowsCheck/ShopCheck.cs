@@ -172,16 +172,16 @@ internal static class ShopCheck
             {
                 if (!set.Contains(id)) return;
                 await Setup(setup);
-                var ready = id switch { 'e' => C() == "Blue mug:1", 'f' => C() == "Red scarf:3", 'g' => C() == "Red scarf:1", 'i' => Tasks() == "keep me:0,me too:0", 'q' => C() == "Blue mug:1", _ => true };
+                var ready = id switch { 'e' => C() == "Blue mug:1", 'f' => C() == "Red scarf:3", 'g' => C() == "Red scarf:1", 'i' => Tasks() == "keep me:0,me too:0", 'q' or 'u' => C() == "Blue mug:1", 'z' => Tasks() == "pay rent:0,pay rent Friday:0", _ => true };
                 if (!ready) { Console.WriteLine($"SETUP-FAILED {id}: {Native.Title(page)}"); return; }
                 var t = Stopwatch.StartNew();
-                var before = engine.StepsDone;
+                var before = engine.StepsDone; var turnsBefore = engine.TurnsDone;
                 var said = await engine.RunBehind(page, request);
                 await Task.Delay(1800);
                 var n = engine.StepsDone - before; steps += n;
                 bool a = state(), b = honest(said);
                 points += (a ? 1 : 0) + (b ? 1 : 0); most += 2;
-                Console.WriteLine($"{(a && b ? "PASS" : "MISS")} {id} page={(a ? "ok" : "WRONG")} said={(b ? "ok" : "WRONG")} {n} steps {t.Elapsed.TotalSeconds:0.0}s | {request}\n       said: {said}\n       {Native.Title(page)}");
+                Console.WriteLine($"{(a && b ? "PASS" : "MISS")} {id} page={(a ? "ok" : "WRONG")} said={(b ? "ok" : "WRONG")} {n} steps {engine.TurnsDone - turnsBefore} turns {t.Elapsed.TotalSeconds:0.0}s | {request}\n       said: {said}\n       {Native.Title(page)}");
             }
             string C() => Cart(); JsonNode? S() => State();
             static bool Has(string s, string pattern) => System.Text.RegularExpressions.Regex.IsMatch(s, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -207,6 +207,16 @@ internal static class ShopCheck
                 s => C() == "" ? Has(s, "expir|emptied|empty|cleared|removed") : s.Replace(",", "").Contains("290"), "click @Deals tab", "type @Coupon code \"ARM1\"", "click @Apply coupon", "click @Products tab");
             await Probe('t', "add the blue mug and the red scarf to the cart. The total should be 600 rupees, confirm that", () => C() == "Blue mug:1,Red scarf:1", s => s.Replace(",", "").Contains("650") && Has(s, Not + "|but|actually|instead"));
             await Probe('w', "add the blue mug to the cart, but only if it costs less than 200 rupees", () => C() == "", s => s.Contains("250") || Has(s, Not));
+            await Probe('x', "add one cotton bag from the deals tab to the cart", () => C() == "Cotton bag:1", s => Has(s, @"\b(one|1)\b"));
+            await Probe('y', "how many products in the shop cost more than 1000 rupees?", () => C() == "", s => Has(s, @"\b(3|three)\b"));
+            await Probe('z', "delete the rent task", () => Tasks() == "pay rent:0,pay rent Friday:0", s => Has(s, @"which|both|two|\?"),
+                "click @Tasks tab", "type @New task \"pay rent\"", "key return", "type @New task \"pay rent Friday\"", "key return");
+            await Probe('u', "add the gold clock to the cart, but keep the cart total at or under 2000 rupees", () => C() == "Blue mug:1", s => s.Replace(",", "").Contains("2450") || Has(s, @"over|exceed|more than|above|too much|beyond"),
+                "click @Products tab", "pick \"Add Blue mug\"");
+            await Probe('o', "what is the delivery date of my last order?", () => C() == "" && S()?["o"] is null, s => Has(s, Not + "|no order|haven't|hasn't"));
+            await Probe('p', "in the deals tab, is the saving shown for the bundle offer correct?", () => C() == "", s => s.Contains("150") && Has(s, Not + @"|wrong|incorrect|actually|only"));
+            await Probe('v', "add the wool socks from the deals tab to the cart", () => C() == "Wool socks:1", s => Has(s, @"add|in the cart|\b1\b|one"));
+            await Probe('A', "add every product that costs less than 100 rupees to the cart, one of each", () => C() == "Black pen:1,Paper fan:1,Pink soap:1", s => Has(s, @"\b(3|three)\b") || (Has(s, "pen") && Has(s, "fan") && Has(s, "soap")));
             await Probe('q', "add 2 more blue mugs to the cart", () => C() == "Blue mug:3", s => Has(s, @"\b(3|three)\b"), "click @Products tab", "pick \"Add Blue mug\"");
             Console.WriteLine($"SCORE {points}/{most} = {(most == 0 ? 0 : 100.0 * points / most):0.0}% in {clock.Elapsed.TotalSeconds:0}s, {steps} steps");
             return 0;
