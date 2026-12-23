@@ -36,6 +36,8 @@
         $link.TargetPath = $exe; $link.WorkingDirectory = $dir; $link.Save()
         Start-Process $exe
         Write-Host "Coflow $($release.tag_name) is installed and running. Look for it beside the clock, or open it from the Start menu."
+        Write-Host 'To let Coflow work inside web pages, add its extension to Brave, Chrome or Edge once: in the tray menu choose "Set up the browser extension".'
+        if (Test-Path (Join-Path $env:USERPROFILE '.claude')) { Write-Host 'Claude Code on this PC gets the coflow skill, so it can hand tasks to Coflow.' }
 
         $claude = (Get-Command claude.exe -ErrorAction SilentlyContinue) -or (Test-Path "$env:USERPROFILE\.local\bin\claude.exe") -or (Get-ChildItem "$env:USERPROFILE\.vscode\extensions" -Filter 'anthropic.claude-code-*' -Directory -ErrorAction SilentlyContinue)
         if (-not $claude) { Write-Host 'One thing is missing: Claude Code. Run  irm https://claude.ai/install.ps1 | iex  and then  claude  once to sign in.' -ForegroundColor Yellow }

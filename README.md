@@ -239,31 +239,8 @@ Error messages are never sent, only type names, because a message can quote a wi
 
 **On your computer:** Mac `~/Library/Application Support/Dive/analytics/`, Windows `%LOCALAPPDATA%\OsmoDive\analytics\`. The folder holds `install-id`, `queue.jsonl` (events not sent yet), `last-active` (the day of the last daily event) and `running` (to notice a crash at the next start).
 
-## Watching a video (Windows)
-Ask about a video in a window, such as "play this video and tell me the code word as soon as you hear it" or "what does this video say about prices", and Coflow watches it with you:
-
-- **It hears the video.** The sound the PC plays (never the microphone) is recorded only while it watches, turned into text sentence by sentence on this PC with the speech model you downloaded, and then dropped.
-- **It sees the scenes.** With "Look at pictures" on, it keeps one picture at each new scene, not one per second, so a ticking clock or a button changing its label is not news.
-- **It answers as soon as it can.** It reports each new sentence or scene as it comes, or waits for the words you asked about, instead of waiting for the end.
-- **It reads first.** When the player has a "Show transcript" button, it opens and reads it before watching, and then watches only for what the words cannot tell.
-- **It saves time.** When you want something out of a video, it plays at the fastest speed up to 2x. Say "at normal speed", or ask it to play music, and it does not.
-- Your window stays yours: it watches a window behind yours too, and the sound plays as usual.
-
-## The browser extension (Windows)
-With the Coflow extension in Brave, Chrome or Edge, Coflow works inside web pages, behind your window and without your mouse and keyboard:
-
-- **It reads the whole page.** Every control with its value, and the page's text, including what is off screen.
-- **It fills forms in one go.** Text fields and drop-down lists, by name, then the button.
-- **It reaches more of the page.** Keys with Ctrl, Alt or Shift, drag and drop, file uploads, the page's console and network requests, zoom, and tabs.
-- **It runs scripts.** A script in the page when nothing else does it. Coflow asks you first.
-- **It can record.** Ask it to record what it does and it saves a GIF in Pictures\Coflow (this works in every app, with or without the extension).
-
-**Set it up once:** open your browser's extensions page (brave://extensions, chrome://extensions or edge://extensions), turn on **Developer mode**, choose **Load unpacked** and pick the `extension` folder in Coflow's program folder (`%LOCALAPPDATA%\Programs\Coflow\extension`). Coflow registers itself as the extension's helper when it starts; the extension talks to nothing but Coflow on this PC.
-
-**What it asks first:** the same as for clicks and typing (send, pay, delete and the like), and always before a script runs in a page or a file is uploaded. It never types into password fields, and it closes only tabs it opened. While it uses the console, keys, drag, uploads or a script, the browser shows a bar saying Coflow is debugging the browser; it goes away when the request ends.
-
 ## What it cannot do
-- Follow games live. It sees single pictures, and only with "Look at pictures" on. A video it can watch on Windows; see above.
+- Follow video or games live. It sees single pictures, and only with "Look at pictures" on.
 - Work well in apps that name their buttons badly while "Look at pictures" is off.
 - Track your eyes precisely. A webcam gives an area, not a point, and the accuracy has not been measured.
 

@@ -19,10 +19,37 @@ Coflow is a Mac app first. This folder holds the Windows version, which is newer
 - Ask before risky steps (the default), or Never ask. The same question does not come twice: one yes covers the same action in the same window for the whole request, and what your own words already say is not asked. Paying, installing, code apps and most system settings are asked every time. Password fields and dangerous commands are refused in both.
 - Works in the background (on by default, switch in settings): it keeps to its own window with window messages and UI Automation, so your mouse, keyboard and front window stay yours. Pages open in a browser window of their own. Click or type in the window it works in to stop it. Drags, shortcuts with Ctrl, Alt or Win, small programs and typing in terminals and code editors need your mouse and keyboard, so it asks first. A new window may come up for a moment before yours goes back in front.
 - With background work off, or after you lent it the mouse: any click or key press by you stops it. So does saying stop, locking the PC, or sleep.
+- Watch and listen to a video in a window, live: it hears the sound (only that program's, turned into text on this PC) and keeps a picture at each new scene. See [Watching a video](#watching-a-video).
+- Work inside web pages in Brave, Chrome or Edge with the Coflow extension: whole pages, forms, lists, keys with modifiers, drag, uploads, console, network, tabs, zoom and scripts. See [The browser extension](#the-browser-extension).
+- Record what it does as a GIF in Pictures\Coflow: ask it to record.
+- Claude Code on this PC can hand it tasks: Coflow puts its `coflow` skill in `%USERPROFILE%\.claude\skills` and keeps it up to date (delete the last line of that SKILL.md to keep your own changes). A request from a program never acts in that program's own windows; any other window, in front or behind, it may use until you take it over.
 - A pill at the bottom of the screen shows what it does. It stays on one screen for a whole request and is left out of screenshots and screen recordings.
 - Problems are written to `%LOCALAPPDATA%\Coflow\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
 - Timings of each request (speech, screen reads, Claude, first action), never your words, are written to `timings.jsonl` in the same folder.
 - Anonymous usage data (timings, errors, which features are used) goes to PostHog (the original author's project) only if you turn it on. It is off by default. Never your words, speech, screen, app names or files. The switch is in settings under "Share anonymous usage data"; to block it for good, set `COFLOW_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. Every event and property is listed in the main README under [Privacy and analytics](../README.md#privacy-and-analytics). The queue and the random install ID live in `%LOCALAPPDATA%\Coflow\analytics`. CI runs set `COFLOW_NO_ANALYTICS=1`.
+
+## Watching a video
+Ask about a video in a window, such as "play this video and tell me the code word as soon as you hear it" or "what does this video say about prices", and Coflow watches it with you:
+
+- **It hears the video.** The sound the PC plays (never the microphone) is recorded only while it watches, turned into text sentence by sentence on this PC with the speech model you downloaded, and then dropped.
+- **It sees the scenes.** With "Look at pictures" on, it keeps one picture at each new scene, not one per second, so a ticking clock or a button changing its label is not news.
+- **It answers as soon as it can.** It reports each new sentence or scene as it comes, or waits for the words you asked about, instead of waiting for the end.
+- **It reads first.** When the player has a "Show transcript" button, it opens and reads it before watching, and then watches only for what the words cannot tell.
+- **It saves time.** When you want something out of a video, it plays at the fastest speed up to 2x. Say "at normal speed", or ask it to play music, and it does not.
+- Your window stays yours: it watches a window behind yours too, and the sound plays as usual.
+
+## The browser extension
+With the Coflow extension in Brave, Chrome or Edge, Coflow works inside web pages, behind your window and without your mouse and keyboard:
+
+- **It reads the whole page.** Every control with its value, and the page's text, including what is off screen.
+- **It fills forms in one go.** Text fields and drop-down lists, by name, then the button.
+- **It reaches more of the page.** Keys with Ctrl, Alt or Shift, drag and drop, file uploads, the page's console and network requests, zoom, and tabs.
+- **It runs scripts.** A script in the page when nothing else does it. Coflow asks you first.
+- **It can record.** Ask it to record what it does and it saves a GIF in Pictures\Coflow (this works in every app, with or without the extension).
+
+**Set it up once:** in Coflow's tray menu choose **Set up the browser extension**. It opens the extension's folder and copies its path. In your browser open the extensions page (brave://extensions, chrome://extensions or edge://extensions), turn on **Developer mode**, choose **Load unpacked** and paste the path (`%LOCALAPPDATA%\Programs\Coflow\extension`). Coflow registers itself as the extension's helper each time it starts; the extension talks to nothing but Coflow on this PC.
+
+**What it asks first:** the same as for clicks and typing (send, pay, delete and the like), and always before a script runs in a page or a file is uploaded. It never types into password fields, and it closes only tabs it opened. While it uses the console, keys, drag, uploads or a script, the browser shows a bar saying Coflow is debugging the browser; it goes away when the request ends.
 
 ## What comes later
 
@@ -84,6 +111,8 @@ The functional check runs on Windows only and takes over the keyboard for a minu
 dotnet publish tests/Coflow.WindowsCheck -c Release -r win-x64 --self-contained false -o out/check-bin
 out/check-bin/Coflow.WindowsCheck.exe --out out/check
 ```
+
+To run the checks with the real AI on an invisible desktop (the browser extension, video watching, the shop traps and more), see [tests/run](tests/run/README.md).
 
 ## Manual test checklist
 

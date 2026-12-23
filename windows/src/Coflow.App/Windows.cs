@@ -668,11 +668,27 @@ internal sealed class Tray : IDisposable
         menu.Items.Add(typeItem);
         menu.Items.Add("Open settings", null, (_, _) => settings());
         menu.Items.Add("Open logs", null, (_, _) => logs());
+        menu.Items.Add("Set up the browser extension", null, (_, _) => Extension());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Quit Coflow", null, (_, _) => quit());
         image = Load();
         icon = new Forms.NotifyIcon { Text = "Coflow", Icon = image, ContextMenuStrip = menu, Visible = true };
         icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) settings(); };
+    }
+
+    /// <summary>
+    /// The Coflow extension goes into a browser by hand, once: its folder opens, its path is copied, and a note says where it
+    /// goes. Browsers do not let another program open their extensions page.
+    /// </summary>
+    private void Extension()
+    {
+        var folder = Bridge.Folder;
+        try { Forms.Clipboard.SetText(folder); } catch (Exception) { }
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true })?.Dispose(); }
+        catch (Exception e) { Native.Log("extension folder", e); }
+        icon.ShowBalloonTip(20000, "Add Coflow to your browser",
+            "In Brave, Chrome or Edge open the extensions page (brave://extensions), turn on Developer mode, choose Load unpacked and paste the folder path: it is copied.",
+            Forms.ToolTipIcon.Info);
     }
 
     /// <summary>Updates the menu with the real keys, and a line when something does not work.</summary>
