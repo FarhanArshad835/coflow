@@ -93,13 +93,20 @@ internal sealed partial class Engine
     {
         if (j.Viewing is { } old && old.Front.Hwnd != front.Hwnd) StopWatching(j);
         var v = j.Viewing ??= StartWatching(j, front);
+        j.Watched.Add(front.Hwnd);
         Show(j, w.ToEnd ? "Watching until it ends" : "Watching");
         var until = v.Clock.Elapsed.TotalSeconds + w.Seconds;
+        int heardBefore; lock (v.Heard) heardBefore = v.Heard.Count;
+        var wasPlaying = false;
         while (v.Clock.Elapsed.TotalSeconds < until)
         {
             await Task.Delay(200, j.Token);
             var t = v.Clock.Elapsed.TotalSeconds;
-            if (w.ToEnd && Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince)) break;
+            var title = Native.Title(front.Hwnd);
+            wasPlaying |= Watching.Playing(title);
+            if (w.ToEnd && (Watching.Ended(t, v.Ears?.QuietFor ?? 99, t - v.StillSince) || Watching.Stopped(wasPlaying, title, v.Ears?.QuietFor ?? 99))) break;
+            // Live: new words are news. The AI hears them now, not at the end of the time it asked for.
+            if (!w.ToEnd) { int heardNow; lock (v.Heard) heardNow = v.Heard.Count; if (heardNow > heardBefore) break; }
         }
         await HearUpTo(v, true);
         List<string> words; List<(double At, Glimpse Picture)> fresh;

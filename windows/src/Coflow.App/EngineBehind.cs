@@ -199,16 +199,16 @@ internal sealed partial class Engine
     internal int TurnsDone => turnsDone;
     private int stepsDone, turnsDone;
 
-    internal async Task<string> RunBehind(nint window, string text)
+    internal async Task<string> RunBehind(nint window, string text, int limitSeconds = 50)
     {
         var j = new Job(++count, text) { Quiet = true, Behind = window, Touched = true };
         j.Trail.Add(Quietly.Note);
         job = j;
-        j.Cts.CancelAfter(TimeSpan.FromSeconds(50));
+        j.Cts.CancelAfter(TimeSpan.FromSeconds(limitSeconds));
         try { await Plan(j, await Look(j)); return j.Line; }
         catch (Miss m) { return "miss: " + m.Text; }
         catch (DiveError e) { return "stopped: " + e.Message; }
-        catch (OperationCanceledException) { return "took over 50 seconds"; }
+        catch (OperationCanceledException) { return $"took over {limitSeconds} seconds"; }
         finally { stepsDone += j.Mark.Steps; turnsDone += j.Mark.Rounds; j.Ended = true; if (job == j) job = null; }
     }
 

@@ -97,6 +97,8 @@ internal sealed partial class Engine
         public bool External; public nint Owner;
         /// <summary>A video this request watches now (EngineWatch).</summary>
         public Viewing? Viewing;
+        /// <summary>Windows this request watched a video in. A change there is the video going on or ending, not news.</summary>
+        public readonly HashSet<nint> Watched = new();
         public TaskCompletionSource<(bool Ok, string Said)>? Result;
         /// <summary>All of its text is selected, so the next words replace it.</summary>
         public bool Selected;
@@ -1067,8 +1069,11 @@ internal sealed partial class Engine
                 history.Add("the owner did not watch this window, so tell them: write say with what you did and what the page shows now, in a few words, or what did not work, then done. Write no other step");
             }
             // The page may have changed by itself since the last look, as when a session runs out. An answer from before would be out of date.
-            if (!again && j.Quiet && !rechecked && await Task.Run(() => screen.Scan(shot.Front), token) is { } now
-                && (Native.Title(shot.Front.Hwnd) != titleNow || !now.Targets.Select(t => t.Label).SequenceEqual(shot.Targets.Select(t => t.Label))))
+            // A page that keeps changing by itself (a video, a clock, a live feed) is not news: only a change that then holds still is.
+            static string Sig(string title, Shot? s) => title + "\n" + string.Join("|", s?.Targets.Select(t => t.Label) ?? Array.Empty<string>());
+            if (!again && j.Quiet && !rechecked && !j.Watched.Contains(shot.Front.Hwnd) && await Task.Run(() => screen.Scan(shot.Front), token) is { } now
+                && Sig(Native.Title(shot.Front.Hwnd), now) != Sig(titleNow, shot)
+                && await Task.Delay(400, token).ContinueWith(_ => Sig(Native.Title(shot.Front.Hwnd), screen.Scan(shot.Front)), token) == Sig(Native.Title(shot.Front.Hwnd), now))
             {
                 rechecked = true; again = true; reading = true; text.Clear();
                 history.Add("the page changed after your last look, by itself or because of a step. Check what it shows now; if your answer or the work is not right any more, say so and put it right, then done");

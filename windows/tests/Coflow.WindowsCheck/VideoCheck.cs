@@ -93,7 +93,7 @@ internal static class VideoCheck
             if (page == 0) { Console.WriteLine("FAIL video: the page did not open"); return 1; }
             await Task.Delay(1500);
             var clock = Stopwatch.StartNew();
-            var said = await engine.RunBehind(page, ask);
+            var said = await engine.RunBehind(page, ask, 150);
             var secs = clock.Elapsed.TotalSeconds; total += secs;
             var ok = right(said); if (!ok) bad++;
             Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {id} {secs:0.0} s, {engine.TurnsDone} turns so far | said: {said}\n       {Native.Title(page)}");

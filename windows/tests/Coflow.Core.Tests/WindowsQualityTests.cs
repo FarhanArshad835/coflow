@@ -157,9 +157,14 @@ public class WindowsQualityTests
         Assert.Equal(0, many[0]); Assert.Equal(39, many[^1]);
         Assert.Empty(Watching.Pick(0));
         Assert.Equal("1:05", Watching.Time(65)); Assert.Equal("0:00", Watching.Time(-3));
-        Assert.False(Watching.Ended(4, 9, 9));
+        Assert.False(Watching.Ended(3, 9, 9));
         Assert.False(Watching.Ended(30, 2, 9));
-        Assert.True(Watching.Ended(30, 6, 6));
+        Assert.False(Watching.Ended(30, 9, 2));
+        Assert.True(Watching.Ended(30, 3, 3));
+        Assert.True(Watching.Stopped(true, "Talk - Brave", 1.5));
+        Assert.False(Watching.Stopped(true, "Talk - Audio playing - Brave", 9));
+        Assert.False(Watching.Stopped(false, "Talk - Brave", 9));
+        Assert.False(Watching.Stopped(true, "Talk - Brave", 0.3));
         Assert.True(Watching.Heard(0.02)); Assert.False(Watching.Heard(0.0005));
     }
 
