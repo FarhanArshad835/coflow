@@ -57,6 +57,17 @@ public class WindowsQualityTests
     }
 
     [Fact]
+    public void OpenedIsOnlySaidForAWindowInFront()
+    {
+        Assert.Equal("opened Brave", Launch.Record(Came.Front, "Brave"));
+        foreach (var came in new[] { Came.Behind, Came.NotSeen })
+        {
+            Assert.DoesNotContain("opened", Launch.Record(came, "Brave"));
+            Assert.Contains("Brave", Launch.Record(came, "Brave"));
+        }
+    }
+
+    [Fact]
     public void NotificationsKeyByBuild()
     {
         Assert.Equal(new[] { "win", "n" }, Launch.NotificationKeys(22631));

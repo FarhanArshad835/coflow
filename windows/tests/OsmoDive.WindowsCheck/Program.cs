@@ -19,6 +19,7 @@ namespace OsmoDive.WindowsCheck;
 // pass itself. Prints one PASS, FAIL or SKIP line per check with its timings and exits 1 on any FAIL.
 //
 //   OsmoDive.WindowsCheck.exe --out <folder> [--no-speech] [--no-whisper]
+//   OsmoDive.WindowsCheck.exe --out <folder> --open   (only opening apps; types nothing)
 //
 // The folder gets check.log, results.json, desktop-after-input.png and the test sentence as speech.wav.
 internal static class Program
@@ -36,9 +37,11 @@ internal static class Program
         if (args.Contains("--eyes")) return EyesCheck.Run(outDir, Arg(args, "--pictures") ?? "live", Arg(args, "--ask"));
         var r = new Report(outDir);
         r.Note($"OsmoDive Windows check on {Environment.OSVersion.VersionString}, {RuntimeInformation.ProcessArchitecture}, {Environment.ProcessorCount} cores");
+        if (args.Contains("--open")) { await OpenChecks(r); return r.Finish(); }
         Front? notepad = null;
         try
         {
+            await OpenChecks(r);
             notepad = await AppsChecks(r);
             await ScreenChecks(r, notepad);
             await InputChecks(r, notepad);
@@ -104,6 +107,63 @@ internal static class Program
         if (openMs > limitMs) { r.Fail("apps.open", openMs, $"Notepad came to the front, but after the {limitMs} ms limit"); return front; }
         r.Pass("apps.open", openMs, $"Notepad in front (pid {front.Pid}, \"{front.Title}\", name \"{front.Name}\")");
         return front;
+    }
+
+    /// <summary>
+    /// An app that runs already must come forward, and Open must tell the truth about it. Uses only Character Map and
+    /// About Windows and types nothing, so <c>--open</c> is safe on a PC in use, where Notepad may restore the owner's notes.
+    /// </summary>
+    private static async Task OpenChecks(Report r)
+    {
+        const string app = "charmap.exe", cover = "winver.exe";
+        if (Process.GetProcessesByName("charmap").Length + Process.GetProcessesByName("winver").Length > 0) { r.Skip("open", "Character Map or About Windows is open already"); return; }
+        static bool InFront(string exe) => Front.Current()?.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase) == true;
+        var apps = new Apps();
+        var entry = new AppEntry("Character Map", "lnk", app, app);
+        async Task Check(string name)
+        {
+            var clock = Stopwatch.StartNew();
+            var came = await apps.Open(entry, new CancellationTokenSource(TimeSpan.FromSeconds(20)).Token);
+            var ms = clock.ElapsedMilliseconds;
+            if (InFront(app) && came.Came == Came.Front && came.Window == Front.Current()!.Hwnd) r.Pass(name, ms, "Character Map is in front, and Open said so");
+            else r.Fail(name, ms, $"Open said {came.Came}, and {Front.Current()?.Exe ?? "no app"} is in front");
+        }
+        Process? over = null;
+        try
+        {
+            await Check("open.start");
+            await Check("open.already-front");
+            over = Process.Start(new ProcessStartInfo(cover) { UseShellExecute = true });
+            var wait = Stopwatch.StartNew();
+            while (wait.ElapsedMilliseconds < 5000 && !InFront(cover))
+            {
+                if (over is { HasExited: false }) { over.Refresh(); Native.Raise(over.MainWindowHandle); }
+                await Task.Delay(100);
+            }
+            if (!InFront(cover)) { r.Fail("open.covered", wait.ElapsedMilliseconds, "About Windows did not come up to cover it"); return; }
+            await Check("open.covered");
+            if (Front.Current() is { } f && InFront(app)) Native.ShowWindow(f.Hwnd, Native.SW_MINIMIZE);
+            await Task.Delay(500);
+            if (InFront(app)) r.Fail("open.minimized", 500, "Character Map did not minimize");
+            else await Check("open.minimized");
+            // The last try on its own: the window behind must come up through minimize and restore.
+            if (over is { HasExited: false }) { over.Refresh(); Native.Raise(over.MainWindowHandle); }
+            await Task.Delay(300);
+            var mine = Apps.WindowsOf(app).Select(w => w.Window).FirstOrDefault();
+            var hard = Stopwatch.StartNew();
+            var up = InFront(cover) && await Native.RaiseHardAsync(mine);
+            await Task.Delay(200);
+            if (up && InFront(app)) r.Pass("open.last-try", hard.ElapsedMilliseconds, "minimize and restore brought it forward");
+            else r.Fail("open.last-try", hard.ElapsedMilliseconds, $"{Front.Current()?.Exe ?? "no app"} is in front");
+        }
+        catch (Exception e) { r.Fail("open", 0, e.GetType().Name + ": " + e.Message); }
+        finally
+        {
+            // Neither was running before, so both are this check's own.
+            foreach (var p in Process.GetProcessesByName("charmap").Concat(Process.GetProcessesByName("winver")))
+                using (p) try { p.Kill(); } catch (Exception) { }
+            over?.Dispose();
+        }
     }
 
     // ---- 2. Screen -------------------------------------------------------------------------------------------------

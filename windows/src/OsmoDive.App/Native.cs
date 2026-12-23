@@ -87,7 +87,7 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
     public static readonly nint HWND_TOPMOST = -1;
     public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
-    public const int SW_RESTORE = 9;
+    public const int SW_MINIMIZE = 6, SW_RESTORE = 9;
 
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
 
@@ -253,6 +253,23 @@ internal static class Native
         var work = Task.Run(() => RaiseHere(hwnd));
         try { return work.Wait(1500) && work.Result; }
         catch (Exception e) { Log("raise", e); return false; }
+    }
+
+    /// <summary>
+    /// The last try when <see cref="Raise"/> keeps failing: minimize the window and restore it, which makes Windows activate it.
+    /// It flickers, so only an open that would fail uses it. A maximized window comes back maximized.
+    /// </summary>
+    public static async Task<bool> RaiseHardAsync(nint hwnd)
+    {
+        if (hwnd == 0 || !IsWindow(hwnd) || IsHungAppWindow(hwnd)) return false;
+        var work = Task.Run(() =>
+        {
+            ShowWindow(hwnd, SW_MINIMIZE);
+            ShowWindow(hwnd, SW_RESTORE);
+            return GetForegroundWindow() == hwnd || RaiseHere(hwnd);
+        });
+        // A window that hangs meanwhile must not hold up the request.
+        return await Task.WhenAny(work, Task.Delay(1500)) == work && await work;
     }
 
     /// <summary>The same as <see cref="Raise"/> without blocking the caller.</summary>

@@ -572,7 +572,12 @@ internal sealed class Engine
                 if (s.Items[0] is Step.Glide) break;
                 j.Mark.Lane = "instant";
                 if (s.Items[0] is Step.Web { Query: "" } w && apps!.Find(w.Site) is { Exact: true }) { await Perform(j, new Step.Open(w.Site), null); return; }
-                foreach (var step in s.Items) await Perform(j, step, null);
+                for (int n = 0; n < s.Items.Count; n++)
+                {
+                    await Perform(j, s.Items[n], null);
+                    // The keys after open are meant for that app. Without its window they would land in another one.
+                    if (s.Items[n] is Step.Open late && j.Opened == 0 && n + 1 < s.Items.Count) throw new Miss($"The window of {late.Name} has not shown yet, so I stopped there.");
+                }
                 return;
             case Local.ClickPointer cp:
             {
@@ -1579,8 +1584,13 @@ internal sealed class Engine
                 token.ThrowIfCancellationRequested();
                 j.Acted();
                 var came = await apps.Open(entry, token);
-                j.Opened = came?.Window ?? 0; j.Fading = came?.New == true;
-                return "opened " + o.Name;
+                // Also when it is behind: the next look tries once more to bring it up (Keep).
+                j.Opened = came.Window; j.Fading = came.New && came.Came == Came.Front;
+                if (came.Came != Came.Front) AppLog.Info("open", $"{entry.Exe ?? entry.Kind}: {(came.Came == Came.Behind ? "stayed behind" : "no window seen")}; in front: {Front.Current()?.Exe ?? "none"}");
+                // Never "opened" for a window the owner cannot see: the next keys would go to the app in front.
+                if (came.Came == Came.Behind) throw new Miss(Launch.Record(came.Came, entry.Name));
+                if (came.Came == Came.NotSeen) Show(j, $"I asked Windows to open {entry.Name}, but I don't see its window yet.");
+                return Launch.Record(came.Came, o.Name);
             }
             case Step.Window w:
             {
@@ -1625,6 +1635,21 @@ internal sealed class Engine
                         if (page != 0) { j.Opened = page; if (Native.Raise(page)) break; }
                     }
                     await Task.Delay(20, token);
+                }
+                if (!inBrowser && program.Length > 0)
+                {
+                    bool Seen() => Front.Of(Native.GetForegroundWindow())?.Exe.Equals(program, StringComparison.OrdinalIgnoreCase) == true;
+                    var behind = Apps.WindowsOf(program).Select(x => x.Window).ToList();
+                    if (behind.Count > 0 && !Seen())
+                    {
+                        await Native.RaiseHardAsync(behind.Contains(j.Opened) ? j.Opened : behind[0]);
+                        token.ThrowIfCancellationRequested();
+                        if (!Seen())
+                        {
+                            AppLog.Info("open", $"{program}: stayed behind; in front: {Front.Current()?.Exe ?? "none"}");
+                            throw new Miss("The page is open, but Windows kept the browser behind another window. Click it in the taskbar.");
+                        }
+                    }
                 }
                 return w.Query.Length == 0 ? "opened " + w.Site : "searched " + w.Site;
             }
