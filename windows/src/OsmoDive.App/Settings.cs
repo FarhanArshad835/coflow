@@ -37,7 +37,9 @@ internal sealed class Settings
     [JsonPropertyName("analytics")] public bool Analytics { get; set; }
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OsmoDive");
-    public static string LocalFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OsmoDive");
+    /// <summary>Set by the checks, so that they never write into the owner's lessons, programs or logs.</summary>
+    internal static string? CheckFolder;
+    public static string LocalFolder => CheckFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OsmoDive");
     private static string File => Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 

@@ -66,6 +66,15 @@ internal sealed partial class Engine
             case Step.Click: return (false, null);
             case Step.Type when Safety.RunsCode(front.Exe): await Borrow(j, "type in " + front.Name); return (false, null);
             case Step.Type t: return (true, await TypeBehind(j, t, shot, front));
+            case Step.Key { Keys: ["ctrl", "a"] }:
+            {
+                NotBlocked(front);
+                j.Field ??= await Task.Run(() => screen.FieldIn(front), token);
+                if (j.Field is not { } all) throw new Miss("Click into the field first, then key ctrl+a.");
+                await Task.Run(() => Behind.Stay(front.Hwnd, () => screen.SelectAll(all.Element)), token);
+                j.Selected = true; j.Acted();
+                return (true, "selected all text in the field");
+            }
             case Step.Key k:
             {
                 if (Quietly.Key(k.Keys) is not { } vk) { await Borrow(j, "press " + string.Join("+", k.Keys)); return (false, null); }
@@ -73,8 +82,12 @@ internal sealed partial class Engine
                 var was = j.Field is { } f ? await Task.Run(() => screen.Current(f.Element), token) : null;
                 await Gate(j, step, null, was, front.Exe);
                 token.ThrowIfCancellationRequested(); Same(front);
-                await Task.Run(() => Behind.Key(front.Hwnd, vk), token);
+                if (j.Selected && j.Field is { } full && vk is 0x08 or 0x2E) await Empty(j, full, front);
+                else await Task.Run(() => Behind.Key(front.Hwnd, vk), token);
+                j.Selected = false;
                 j.Acted();
+                // Tab and Enter move the cursor, so the next words belong to another field.
+                if (vk is 0x09 or 0x0D or 0x1B) { await Task.Delay(80, token); j.Field = vk == 0x09 ? await Task.Run(() => screen.FieldIn(front), token) : null; }
                 return (true, "pressed " + k.Keys[0]);
             }
             case Step.Point p: return (true, await PointBehind(j, p, shot, front));
@@ -121,31 +134,49 @@ internal sealed partial class Engine
     /// </summary>
     internal async Task<string> TryBehind(nint window, string line)
     {
-        var j = new Job(++count, line) { Quiet = true, Behind = window, Touched = true, Field = tried };
+        var j = new Job(++count, line) { Quiet = true, Behind = window, Touched = true, Field = tried, Selected = triedAll, Unfolded = triedList };
         job = j;
         try
         {
-            Behind.Unfold(window);
             var shot = await Look(j);
             var at = System.Text.RegularExpressions.Regex.Match(line, "@([^\"]+?)\\s*(?=\"|$)");
             if (at.Success)
             {
-                var i = shot.Items.ToList().FindIndex(x => x.Target.Label.StartsWith(at.Groups[1].Value, StringComparison.OrdinalIgnoreCase));
+                var i = shot.Items.ToList().FindIndex(x => x.Target.Label == at.Groups[1].Value);
+                if (i < 0) i = shot.Items.ToList().FindIndex(x => x.Target.Label.StartsWith(at.Groups[1].Value, StringComparison.OrdinalIgnoreCase));
                 if (i < 0) return $"not there: {at.Groups[1].Value} among {string.Join(", ", shot.Targets.Select(t => t.Label).TakeLast(40))}";
                 line = line.Replace(at.Value, (i + 1) + (line.Contains('"') ? " " : ""));
             }
             line = line.Replace(" ? ", " ");
             if (Step.Parse(line) is not { } step) return "not a step: " + line;
             if (step is Step.Pick pick) (step, shot) = await Picked(j, pick.Name, shot);
+            if (Watched(step) && await Task.Run(() => screen.Check(shot.Front)) is { Whole: true } was) j.Was = (shot.Front.Hwnd, Native.Title(shot.Front.Hwnd), was);
             var did = await Perform(j, step, shot) ?? "needs a new look";
             await Settled(j);
             return did;
         }
-        catch (Miss m) { return "miss: " + m.Text; }
+        catch (Miss m) { return "miss: " + m.Text + (line.StartsWith("pick", StringComparison.Ordinal) ? " among " + string.Join(", ", (await Look(j)).Targets.Select(t => t.Label).TakeLast(30)) : ""); }
         catch (DiveError e) { return "refused: " + e.Message; }
-        finally { tried = j.Field; if (job == j) job = null; }
+        finally { tried = j.Field; triedAll = j.Selected; triedList = j.Unfolded; if (job == j) job = null; }
     }
-    private Item? tried;
+    private Item? tried; private bool triedAll; private Item? triedList;
+
+    /// <summary>For the checks: the text of the window, as the AI gets it with read.</summary>
+    internal Task<List<string>> WordsBehind(nint window) => Task.Run(() => Front.Of(window) is { } f ? screen.Words(f) : new List<string>());
+
+    /// <summary>For the checks: a whole request with the AI in a window behind the owner's. Returns what it said or why it stopped.</summary>
+    internal async Task<string> RunBehind(nint window, string text)
+    {
+        var j = new Job(++count, text) { Quiet = true, Behind = window, Touched = true };
+        j.Trail.Add(Quietly.Note);
+        job = j;
+        j.Cts.CancelAfter(TimeSpan.FromSeconds(50));
+        try { await Plan(j, await Look(j)); return j.Line; }
+        catch (Miss m) { return "miss: " + m.Text; }
+        catch (DiveError e) { return "stopped: " + e.Message; }
+        catch (OperationCanceledException) { return "took over 50 seconds"; }
+        finally { j.Ended = true; if (job == j) job = null; }
+    }
 
     /// <summary>The request goes on in this window.</summary>
     private static void Work(Job j, nint hwnd)
@@ -153,6 +184,14 @@ internal sealed partial class Engine
         Behind.Unfold(hwnd);
         j.Behind = hwnd; j.Opened = hwnd; j.Field = null;
         if (!j.Touched) Native.Raise(hwnd);
+    }
+
+    /// <summary>Takes out what a field holds. Backspace on the selection tells the page; else the field is set empty.</summary>
+    private async Task Empty(Job j, Item it, Front front)
+    {
+        await Task.Run(() => Behind.Key(front.Hwnd, 0x08), j.Token);
+        for (int n = 0; n < 10; n++) { await Task.Delay(60, j.Token); if (string.IsNullOrWhiteSpace(await Task.Run(() => screen.TextOf(it.Element), j.Token))) return; }
+        if (!string.IsNullOrWhiteSpace(await Task.Run(() => screen.TextOf(it.Element), j.Token))) await Task.Run(() => Behind.Stay(front.Hwnd, () => screen.SetText(it.Element, "", true)), j.Token);
     }
 
     /// <summary>Presses a control, or puts the cursor in a field, without the mouse.</summary>
@@ -165,9 +204,16 @@ internal sealed partial class Engine
             // A page puts the cursor where the click lands. Native fields and buttons take UI Automation.
             if (field && screen.IsWeb(it.Element)) Behind.Click(front.Hwnd, at);
             else if (field) Behind.Stay(front.Hwnd, () => screen.Enter(it.Element));
+            else if (now.Role == "popup" && screen.IsOpen(it.Element)) { }
+            else if (now.Role == "listitem" && j.Unfolded is not null && Behind.Stay(front.Hwnd, () => screen.Choose(it.Element))) { }
             else if (!Behind.Stay(front.Hwnd, () => screen.Press(it))) Behind.Click(front.Hwnd, at);
+            if (now.Role is "listitem" or "menuitem" or "option" && j.Unfolded is { } list)
+            {
+                Thread.Sleep(60);
+                if (screen.IsOpen(list.Element)) Behind.Stay(front.Hwnd, () => { screen.Close(list.Element); return true; });
+            }
         }, j.Token);
-        j.Field = field ? it : null;
+        j.Field = field ? it : null; j.Selected = false; j.Unfolded = now.Role == "popup" ? it : null;
         j.Acted();
     }
 
@@ -193,7 +239,11 @@ internal sealed partial class Engine
         // The owner may have waited a while at the question: the field must be what was approved.
         var after = await Task.Run(() => screen.Current(it.Element), token);
         if (after is null || after.Role != now.Role || after.Label != now.Label) throw new Miss("That field changed. Look again.");
-        await PressBehind(j, it, after, front);
+        // After ctrl+a the words go over the selection, as a person would do it. Emptying the field first makes some pages redraw it.
+        static double Off(Target a, Target b) => Math.Abs(a.Rect.X - b.Rect.X) + Math.Abs(a.Rect.Y - b.Rect.Y);
+        var replace = j.Selected && (t.N is null || (j.Field is { } chosen && chosen.Target.Role == it.Target.Role && chosen.Target.Label == it.Target.Label && Off(chosen.Target, it.Target) < 6));
+        if (replace) { j.Selected = false; j.Acted(); }
+        else await PressBehind(j, it, after, front);
         await Task.Delay(60, token);
         var chars = new System.Globalization.StringInfo(t.Text).LengthInTextElements;
         // Enter at the end sends or moves on, so it stays a key.
@@ -204,8 +254,17 @@ internal sealed partial class Engine
         Task Letters(string text) => Task.Run(() => Behind.Text(front.Hwnd, text, Ok), token);
         async Task<string?> Shown()
         {
-            string? shown = null;
-            for (int n = 0; n < 8; n++) { await Task.Delay(60, token); shown = await Task.Run(() => screen.TextOf(it.Element), token); if (shown is null || shown != start) break; }
+            string? shown = null, last = null;
+            var same = 0;
+            // Letters arrive one after the other, so half a text is no answer yet.
+            for (int n = 0; n < 16; n++)
+            {
+                await Task.Delay(60, token);
+                shown = await Task.Run(() => screen.TextOf(it.Element), token);
+                if (shown is null || (shown.Contains(Screen.Even(body), StringComparison.Ordinal) && (!replace || shown == Screen.Even(body)))) break;
+                same = shown == last ? same + 1 : 0; last = shown;
+                if (same >= (shown == start ? 8 : 4)) break;
+            }
             return shown;
         }
         var web = await Task.Run(() => screen.IsWeb(it.Element), token);
@@ -215,22 +274,29 @@ internal sealed partial class Engine
             // Pages listen for letters: chat boxes miss text that is only put there, and a length limit counts letters only.
             if (web && body.Length <= 500 && !body.Contains('\n'))
             {
-                if (now.Role == "search" && !string.IsNullOrEmpty(start)) { await Set("", true); start = ""; }
-                await Task.Run(() => Behind.Key(front.Hwnd, 0x23), token);
+                // A new search replaces the old words.
+                if (now.Role == "search" && !replace && !string.IsNullOrEmpty(start)) replace = await Task.Run(() => Behind.Stay(front.Hwnd, () => screen.SelectAll(it.Element)), token);
+                // The click may have put the cursor in the middle. A browser can swallow the first letter after a key, so End is only the second choice.
+                if (!replace && !string.IsNullOrEmpty(start) && !await Task.Run(() => Behind.Stay(front.Hwnd, () => screen.SelectAll(it.Element, end: true)), token))
+                {
+                    await Task.Run(() => Behind.Key(front.Hwnd, 0x23), token);
+                    await Task.Delay(120, token);
+                }
                 await Letters(body);
                 end = await Shown();
-                if (end is not null && end == start) { await Set(body, false); end = await Shown(); }
+                if (end is not null && end != Screen.Even(body) && (end == start || replace)) { await Set(body, replace || now.Role == "search"); end = await Shown(); }
             }
             else
             {
                 // A line break as a key would send a chat message half way, so this text goes in whole.
-                var set = await Set(body, now.Role == "search");
+                var set = await Set(body, replace || now.Role == "search");
                 // One letter and Backspace tell the page about it.
                 if (set && web) { await Letters(" "); await Task.Run(() => Behind.Key(front.Hwnd, 0x08), token); }
                 else if (!set && (!web || !body.Contains('\n'))) await Letters(body);
                 end = await Shown();
             }
         }
+        if (body.Length > 0 && end is null && await Task.Run(() => screen.Current(it.Element), token) is null) { j.Field = null; return $"typed {chars} characters, but that field is gone now, so look whether they arrived"; }
         if (body.Length > 0 && end is not null && !end.Contains(Screen.Even(body), StringComparison.Ordinal))
             return end == start ? $"typed {chars} characters, but the field does not show them: it may not take text in the background" : $"typed {chars} characters, but the field does not show them as written: read it and correct it";
         for (int i = 0; i < enters; i++) await Task.Run(() => Behind.Key(front.Hwnd, 0x0D), token);

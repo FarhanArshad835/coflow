@@ -4,7 +4,7 @@ namespace OsmoDive.Core;
 public static class Quietly
 {
     /// <summary>What the AI reads once when a request goes on in the background.</summary>
-    public const string Note = "note: you work in a window in the background while the owner uses the PC. Use click, type N \"text\", key return, tab, escape or an arrow, scroll, web, open, windows and window N. Avoid shortcuts with ctrl, alt or win, drag and programs: they need the owner's mouse and keyboard";
+    public const string Note = "note: you work in a window in the background while the owner uses the PC. Use click, type N \"text\", key return, tab, escape or an arrow, key ctrl+a to replace what a field holds, scroll, web, open, windows and window N. Avoid other shortcuts with ctrl, alt or win, drag and programs: they need the owner's mouse and keyboard";
 
     /// <summary>The names of <see cref="Keys"/>: delete is Backspace, as on the Mac.</summary>
     private static readonly Dictionary<string, int> Single = new(StringComparer.OrdinalIgnoreCase)

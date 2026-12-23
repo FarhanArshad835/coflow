@@ -76,8 +76,13 @@ internal static class EdgeCheck
             await Case("rich text", "rich", "bold idea", "type @Rich text \"bold idea\"");
             await Case("rich text, two lines", "rich", "bold idea\nnext", "type @Rich text \"\\nnext\"");
             await Case("long text", "multi", "length 1007", "type @Notes \"" + string.Concat(Enumerable.Repeat(" word", 200)) + "\"");
+            await Case("replaces rich text", "rich", "fresh", "click @Rich text", "key ctrl+a", "type ? \"fresh\"");
+            await Case("select all, then type with the number", "pre", "whole", "click @Prefilled", "key ctrl+a", "type @Prefilled \"whole\"");
+            await Case("tab goes to the next field", "uni", "tabbed", "click @Unicode", "key ctrl+a", "key backspace", "click @Prefilled", "key tab", "type ? \"tabbed\"");
             await Case("enter sends a form", "sent", "shoes", "type @Query \"shoes\"", "key return");
             await Case("drop-down list", "sel", "Blue", "click @Colour", "pick \"Blue\"");
+            await Case("same drop-down again", "sel", "Green", "click @Colour", "pick \"Blue\"", "click @Colour", "pick \"Green\"", "click @Go");
+            await Case("the option that is chosen already", "sel", "Green", "click @Colour", "pick \"Green\"", "click @Go");
             await Case("menu that opens on press", "item", "1", "click @Open menu", "pick \"Second item\"");
             await Told("two controls with one name", "no single", "pick \"Same\"");
             await Told("dead button is not offered", "not there", "click @Dead");

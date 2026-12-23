@@ -32,10 +32,12 @@ internal static class Program
         if (Arg(args, "--target") is { } target) return EyesCheck.Target(target);
         var outDir = Arg(args, "--out") ?? Path.Combine("out", "check");
         Directory.CreateDirectory(outDir);
+        if (args.Contains("--shop") || args.Contains("--edges") || args.Contains("--behind")) Settings.CheckFolder = Path.GetFullPath(Path.Combine(outDir, "data"));
         if (args.Contains("--games")) return await GamesCheck.Run(args[Array.IndexOf(args, "--games") + 1]);
         if (Arg(args, "--behind") is { } browser) return BehindCheck.Run(outDir, browser, Arg(args, "--case") ?? "page");
         // Only looks. Says which window "open" would use for a program.
         if (Arg(args, "--find") is { } wanted) { Console.WriteLine($"{wanted}: {(Apps.Running(wanted) is { } h ? $"window {h}" : "no window of the owner's, so it would be started")}; listed {Apps.WindowsOf(wanted).Count}"); return 0; }
+        if (Arg(args, "--shop") is { } at) return ShopCheck.Run(outDir, at, Arg(args, "--case") ?? "1");
         if (Arg(args, "--edges") is { } with) return EdgeCheck.Run(outDir, with);
         // Only looks. Says which installed app a name means.
         if (Arg(args, "--names") is { } names) { var all = await Apps.LoadAsync(); foreach (var n in names.Split(',')) Console.WriteLine($"{n} -> {(all.Find(n) is { } f ? $"{f.Entry.Name} (exact {f.Exact})" : "nothing")}"); return 0; }
