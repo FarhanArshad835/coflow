@@ -100,6 +100,16 @@ internal sealed partial class Engine
         /// <summary>Windows this request watched a video in. A change there is the video going on or ending, not news.</summary>
         public readonly HashSet<nint> Watched = new();
         public bool SpeedTold, TranscriptTold;
+        /// <summary>Page steps through the Coflow extension: the page read last, its controls by ref, the tab worked in.</summary>
+        public string PageUrl = "";
+        public readonly Dictionary<string, (string Role, string Name)> PageControls = new();
+        public readonly List<string> PageText = new();
+        public bool PageDebugger, PageNoted;
+        public int PageTab, PageBrowser;
+        public List<int> PageTabs = new();
+        public readonly HashSet<int> PageTabsOpened = new();
+        /// <summary>Recorded: the pictures for the GIF.</summary>
+        public bool Recording, Wrapped; public readonly List<byte[]> Film = new();
         /// <summary>The page text the AI was last given, so words it can already read are not news when heard.</summary>
         public string Seen = "";
         public TaskCompletionSource<(bool Ok, string Said)>? Result;
@@ -572,6 +582,7 @@ internal sealed partial class Engine
         if (job != j) return;
         j.Ended = true;
         StopWatching(j);
+        Wrap(j);
         Present(j);
         job = null;
         if (failure is null && !j.Mark.Failed) Log(j);
@@ -580,6 +591,20 @@ internal sealed partial class Engine
         j.Result?.TrySetResult((failure is null && !j.Mark.Failed, failure ?? j.Line));
         Finish(failure ?? j.Line, j.Mark.Said && failure is null);
         if (Question is null && waiting.Count > 0) { var next = waiting[0]; waiting.RemoveAt(0); Begin(next); }
+    }
+
+    /// <summary>What every request does when it ends, however it ran: the page's debugger comes off, a recording becomes a GIF.</summary>
+    private void Wrap(Job j)
+    {
+        if (j.Wrapped) return;
+        j.Wrapped = true;
+        ReleasePage(j, j.PageBrowser);
+        if (j.Film.Count == 0) return;
+        // The last picture is the result. The GIF is written meanwhile; its place goes with the answer.
+        if (Here(j) is { } last) try { j.Film.Add(Eyes.Take(last, false, j.Quiet).Jpeg); } catch (Exception e) when (e is Miss or InvalidOperationException) { }
+        var path = Film.NextPath(); var frames = j.Film.ToList();
+        Film.Start(frames, path);
+        j.Line = j.Line.TrimEnd() + $" The GIF is in {path}.";
     }
 
     // ---- deciding ----------------------------------------------------------------------------------------------
@@ -862,9 +887,19 @@ internal sealed partial class Engine
                 else if (!Eyes.Differs(j.Before, j.Picture)) history.Add("mistake noticed: after these steps nothing on the screen changed, not even the picture. Find out why and do it another way");
             }
             var titleNow = Native.Title(shot.Front.Hwnd); j.Been.Add(shot.Front.Hwnd);
+            // Recorded: what the window shows now, before the next steps.
+            if (j.Recording && j.Film.Count < Film.Most && !shot.Blocked)
+                try { j.Film.Add((j.Picture ?? await Task.Run(() => Eyes.Take(shot.Front, false, j.Quiet), token)).Jpeg); } catch (Exception e) when (e is Miss or InvalidOperationException) { }
+            // A browser with the Coflow extension: the AI hears once that it can work in the page itself.
+            if (!j.PageNoted && IsBrowser(shot.Front.Exe) && !shot.Blocked)
+            {
+                j.PageNoted = true;
+                if (await Task.Run(() => Bridge.For(shot.Front.Pid), token) is not null)
+                    history.Add("note: this browser has the Coflow extension, so page steps work here, behind the owner's window: page reads the whole page with a ref for each control, then page click, fill, choose, key, drag, upload, js, wait, console, network and zoom, and tabs, tab N, tab new, tab close");
+            }
             var picture = j.Picture;
             j.View = picture; j.ViewFront = j.PictureFront; j.ViewWindow = j.PictureWindow; j.Shifted = false; j.Dabs.Clear();
-            var turn = Prompt.Turn(shot.App, shot.Targets, request, Prompt.Recent(history), text: text.Concat(found).ToList(), pointing: pointing, talk: Recent(),
+            var turn = Prompt.Turn(shot.App, shot.Targets, request, Prompt.Recent(history), text: text.Concat(found).Concat(j.PageText).ToList(), pointing: pointing, talk: Recent(),
                                    windows: j.Places.Count == 0 ? null : j.Places.Select(x => x.Item1 == shot.Front.Hwnd ? x.Place with { App = x.Place.App + " (in front now)" } : x.Place).ToList(), screens: j.Places.Count == 0 ? null : Apps.Screens(),
                                    pictures: settings.Pictures != "off" && j.Looks < MostLooks, picture: picture, lessons: lessons.All, program: programs.Find(Programs.Name(shot.Front.Exe, titleNow)));
             Trace?.Invoke($"SCREEN {(picture is null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(picture.Jpeg))[..8])} controls {string.Join("|", shot.Targets.Select(t => t.Label)).GetHashCode():x8} complete={shot.Complete} area={picture?.Area}"); Trace?.Invoke($"ROUND front={shot.Front.Exe} controls={shot.Targets.Count} picture={(picture is null ? "none" : $"{picture.Width}x{picture.Height}")} history=[{string.Join("; ", history)}] request={request}");
@@ -942,6 +977,15 @@ internal sealed partial class Engine
                             finding.Add(Known.Facts(fa.Title, token)); history.Add("read facts " + Prompt.Quote(fa.Title, 60)); break;
                         case Step.Files fi: finding.Add(Task.Run(() => Known.Files(fi.Folder, fi.Order, request), token)); history.Add($"listed {Prompt.Quote(fi.Folder, 20)} by {fi.Order}"); break;
                         case Step.See see: again = true; seeing = see.Whole; break;
+                        case Step.Record:
+                            j.Recording = true; again = true;
+                            history.Add("recording: a picture after each step goes into a GIF when the request ends");
+                            break;
+                        case Step.Page pg:
+                            again = true; j.PageBrowser = shot.Front.Pid;
+                            try { history.Add(await PageStep(j, pg, shot)); Trace?.Invoke("  PAGE " + history[^1]); }
+                            catch (Miss m) { history.Add("failed: " + m.Message); Trace?.Invoke("  PAGE failed: " + m.Message); }
+                            break;
                         case Step.Watch wt:
                             again = true;
                             // Before the first watch: a player with a speed control the AI did not use yet plays at its normal speed.
@@ -1343,7 +1387,7 @@ internal sealed partial class Engine
         j.Token.ThrowIfCancellationRequested();
         switch (step)
         {
-            case Step.Look or Step.Read or Step.See or Step.Watch or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
+            case Step.Look or Step.Read or Step.See or Step.Watch or Step.Page or Step.Record or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
             // Later: slow scrolling, going back to an earlier request and windows by place.
             case Step.Glide { ToEnd: true } g:
             {

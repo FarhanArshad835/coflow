@@ -29,6 +29,13 @@ public abstract record Step
     public sealed record Glide(bool Down, bool ToEnd) : Step;
     /// <summary>Watches and listens to what plays in the window for this many seconds more, or until it ends. Live: the next turn gets what was new.</summary>
     public sealed record Watch(int Seconds, bool ToEnd, string? For = null) : Step;
+    /// <summary>
+    /// A step in a browser page through the Coflow extension: read (the whole page, its controls with refs such as e12),
+    /// click, fill, choose, key, drag, upload, js, wait, console, network, zoom; tabs, newtab, tab, closetab.
+    /// </summary>
+    public sealed record Page(string Verb, string? Ref = null, string? Text = null, string? To = null) : Step;
+    /// <summary>Keeps a picture after each step of the request and saves them as a GIF when it ends.</summary>
+    public sealed record Record : Step;
     /// <summary>Opens the notification panel. The app layer runs win+n.</summary>
     public sealed record Notifications : Step;
     /// <summary>To the app and window of an earlier request.</summary>
@@ -86,6 +93,36 @@ public abstract record Step
     {
         await foreach (var line in lines)
             foreach (var piece in Pieces(line)) yield return piece;
+    }
+
+    /// <summary>page, page click e12, page fill e12 "text", page choose e12 "option", page key ctrl+b, page drag e3 e9,
+    /// page upload e12 "C:\file", page js "code", page wait "text", page console, page network, page zoom 125.</summary>
+    private static Page? PageStep(string rest)
+    {
+        if (rest.Length == 0) return new Page("read");
+        var m = Regex.Match(rest, @"^(\w+)\s*(.*)$");
+        var verb = m.Groups[1].Value.ToLowerInvariant(); var tail = m.Groups[2].Value.Trim();
+        var r = Regex.Match(tail, @"^(e\d+)\b\s*(.*)$", RegexOptions.IgnoreCase);
+        string? Ref() => r.Success ? r.Groups[1].Value.ToLowerInvariant() : null;
+        string? After() => r.Success && Unquote(r.Groups[2].Value.Trim()) is { Length: > 0 } t ? t : null;
+        static string End(string s) => s.StartsWith('"') ? Unquote(s) ?? s : s.ToLowerInvariant();
+        switch (verb)
+        {
+            case "read": return tail.Length == 0 ? new Page("read") : null;
+            // A name after the ref, as page click e12 "Add to cart", only says what it is.
+            case "click": return Ref() is { } c ? new Page("click", c) : null;
+            case "fill": return Ref() is { } f && Unquote(r.Groups[2].Value.Trim()) is { } v ? new Page("fill", f, v) : null;
+            case "choose": return Ref() is { } ch && After() is { } o ? new Page("choose", ch, o) : null;
+            case "upload": return Ref() is { } u && After() is { } file ? new Page("upload", u, file) : null;
+            // Each end is a ref or the words a place shows, as page drag e3 "Bin".
+            case "drag": return Regex.Match(tail, @"^(e\d+|""[^""]+"")\s+(?:to\s+|onto\s+)?(e\d+|""[^""]+"")$", RegexOptions.IgnoreCase) is { Success: true } d ? new Page("drag", End(d.Groups[1].Value), To: End(d.Groups[2].Value)) : null;
+            case "key": return Regex.IsMatch(tail, @"^[a-z0-9]+(\+[a-z0-9]+)*$", RegexOptions.IgnoreCase) ? new Page("key", Text: tail.ToLowerInvariant()) : null;
+            case "js": return Unquote(tail) is { Length: > 0 } code ? new Page("js", Text: code) : null;
+            case "wait": return Unquote(tail) is { Length: > 0 } w ? new Page("wait", Text: w) : null;
+            case "console" or "network" when tail.Length == 0: return new Page(verb);
+            case "zoom": return Core.Text.Int(tail.TrimEnd('%', ' ')) is { } z && z is >= 25 and <= 500 ? new Page("zoom", Text: z.ToString()) : null;
+            default: return null;
+        }
     }
 
     /// <summary>One line of model output. Anything unrecognised is null and never runs.</summary>
@@ -147,6 +184,12 @@ public abstract record Step
             case "watch" when Regex.Match(rest, @"^(?:(\d+)\s*s?\s+)?for\s+(.+)$", RegexOptions.IgnoreCase) is { Success: true } f && Unquote(f.Groups[2].Value.Trim()) is { Length: > 0 } wanted:
                 return new Watch(f.Groups[1].Success ? Math.Clamp(int.Parse(f.Groups[1].Value), 1, Watching.Longest) : Watching.Longest, false, wanted);
             case "watch" when rest.ToLowerInvariant() == "end": return new Watch(Watching.Longest, true);
+            case "page": return PageStep(rest);
+            case "record" when rest.Length == 0: return new Record();
+            case "tabs" when rest.Length == 0: return new Page("tabs");
+            case "tab" when rest.ToLowerInvariant() == "close": return new Page("closetab");
+            case "tab" when Regex.Match(rest, @"^new\s+(.+)$", RegexOptions.IgnoreCase) is { Success: true } newTab && Unquote(newTab.Groups[1].Value.Trim()) is { Length: > 0 } address: return new Page("newtab", Text: address);
+            case "tab": return Core.Text.Int(rest) is { } tn && tn > 0 ? new Page("tab", Text: tn.ToString()) : null;
             case "watch": return Core.Text.Int(rest.TrimEnd('s', ' ')) is { } secs && secs > 0 ? new Watch(Math.Min(secs, Watching.Longest), false) : null;
             case "windows" when rest.Length == 0: return new Windows();
             case "window": return Core.Text.Int(rest) is { } w ? new Window(w) : null;
@@ -329,7 +372,9 @@ public static class Prompt
     - When the owner stopped the last request and then speaks, the words usually say what was wrong with it. Carry on with that request, changed as they say. Keep what was right and do not start over.
     - windows adds the list of open windows with their places. window 2 brings number 2 of that list to the front; then use look and go on there. For "the app above Claude" or "the window on the left", work it out from that list: above means a smaller top. To close an app or one window use key alt+f4, to close one tab or document key ctrl+w.
     - see adds one picture of the front window, see screen one of the whole screen. A picture costs more than everything else, so use it only when the turn says "Pictures: on" and the control names, read and the window list cannot answer: what an image, drawing, video or chart shows, how something looks, or a control that has no usable name. Never use it to check your own clicks. With "Pictures: off", say that you need "Look at pictures" switched on in the Coflow window.
-    - watch 15 watches and listens to what plays in the front window for 15 seconds more, live: the next turn gets the new words heard, with times, and the pictures where the image changed. Start the video first (its play button, or key space). When the owner wants something out of a video (an answer, a summary, the steps), also set the player's fastest speed up to 2x before you watch; keep normal speed only when they want to watch or listen to it. Each watch ends early as soon as new words were heard or the picture changed to a new scene. watch for \"words\" goes on until those words are heard or it ends, as when the owner asks to be told when something is said: use it instead of many short watches. It listens only, for words that are said; for something shown, use watch 15, which ends at the next new scene. The times of words heard (heard at watch 0:13-0:21) count from when you began watching, not the video's own time: when the owner asks at what time, read the player's time display. An ad before or inside the video (Ad, Sponsored, a Skip ad button) is not the video: press its Skip button as soon as it shows, and never take an answer from what an ad says or shows. When the page offers the video's words as text (a transcript or captions, as YouTube's Show transcript), open and read them first: that is faster and exact. Then watch only for what words cannot tell, such as what is shown, and stop as soon as you have everything asked. When the answer needs the whole video, use watch end at once; when only what is shown is still missing, watch in short steps and stop when you see it. Write watch again to go on; stop as soon as you can answer or act, and you may act while it keeps playing, as with a tutorial. watch end goes on until it stops. Use it only for videos, talks and calls the owner asks about
+    - In a browser with the Coflow extension (a note says so), page reads the whole page through it, also what is off screen: every control with a ref such as e12, its value and state, then the page's text. Then, behind the owner's window and without their mouse and keyboard: page click e12, page fill e12 "text" (replaces what the field holds), page choose e12 "option" (a list), page key ctrl+b (any keys, also with ctrl, alt or shift), page drag e3 e9, page upload e12 "C:\folder\file.pdf", page js "code" (a script in the page; its result comes back), page wait "text", page console, page network, page zoom 125, and tabs, tab 2, tab new "address", tab close. Prefer them there over click, type and key: they reach every control, a list sets in one step, and a form fills in one turn. Write page again to see the result of a step.
+    - record keeps a picture after each step of this request and saves them as a GIF in the owner's Pictures folder when it ends; write it first, only when the owner asks to record, film or make a GIF of what you do.
+    - watch 15 watches and listens to what plays in the front window for 15 seconds more, live: the next turn gets the new words heard, with times, and the pictures where the image changed. Start the video first (its play button, or key space). When the owner wants something out of a video (an answer, a summary, the steps), also set the player's fastest speed up to 2x before you watch; keep normal speed only when they want to watch or listen to it. Each watch ends early as soon as new words were heard or the picture changed to a new scene. watch for "words" goes on until those words are heard or it ends, as when the owner asks to be told when something is said: use it instead of many short watches. It listens only, for words that are said; for something shown, use watch 15, which ends at the next new scene. The times of words heard (heard at watch 0:13-0:21) count from when you began watching, not the video's own time: when the owner asks at what time, read the player's time display. An ad before or inside the video (Ad, Sponsored, a Skip ad button) is not the video: press its Skip button as soon as it shows, and never take an answer from what an ad says or shows. When the page offers the video's words as text (a transcript or captions, as YouTube's Show transcript), open and read them first: that is faster and exact. Then watch only for what words cannot tell, such as what is shown, and stop as soon as you have everything asked. When the answer needs the whole video, use watch end at once; when only what is shown is still missing, watch in short steps and stop when you see it. Write watch again to go on; stop as soon as you can answer or act, and you may act while it keeps playing, as with a tutorial. watch end goes on until it stops. Use it only for videos, talks and calls the owner asks about
     - point X Y "what is there" clicks a place in the newest picture, in picture pixels, with a short true name of what you click. Prefer click N when the control is listed. Several points may follow one picture in the same turn, for all the places you need: each one is checked to still look the same first. see again only after things moved.
     - "This", "that" and "here" mean what the owner is pointing at or looking at, when that is given.
     - drag X Y X Y X Y ... holds the mouse button and moves through those places of the newest picture, in straight lines. Use it to draw, move a slider or select. Many drags may follow one picture, with clicks on tools and colours between them. To draw: when the drawing program is in front, choose tool and colour with click N, then draw the whole thing in one turn, large and in the middle of the empty canvas, each closed shape as one drag that ends where it began. Make curves from many close places. drag with one place only clicks the canvas there, for a fill tool: fill only shapes that are closed, never with point. Draw all outlines first, then choose the fill tool once and for each colour write click N on the colour and a one-place drag inside every shape of that colour, all in the same turn. Before you draw, decide the whole scene: what is in it, where each thing stands, sizes, what is in front, and colours. Lines that cross cut a shape into parts that each need their own fill, so keep shapes apart or fill each part. A line that only runs up to the edge of the canvas leaves a gap there and the colour leaks through: give every area, also sky, land and water, its own fully closed outline with all its sides a little inside the canvas. Let areas share borders by using the very same coordinates. Drawing is not hard, never use hard for it.

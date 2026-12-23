@@ -249,6 +249,19 @@ Ask about a video in a window, such as "play this video and tell me the code wor
 - **It saves time.** When you want something out of a video, it plays at the fastest speed up to 2x. Say "at normal speed", or ask it to play music, and it does not.
 - Your window stays yours: it watches a window behind yours too, and the sound plays as usual.
 
+## The browser extension (Windows)
+With the Coflow extension in Brave, Chrome or Edge, Coflow works inside web pages, behind your window and without your mouse and keyboard:
+
+- **It reads the whole page.** Every control with its value, and the page's text, including what is off screen.
+- **It fills forms in one go.** Text fields and drop-down lists, by name, then the button.
+- **It reaches more of the page.** Keys with Ctrl, Alt or Shift, drag and drop, file uploads, the page's console and network requests, zoom, and tabs.
+- **It runs scripts.** A script in the page when nothing else does it. Coflow asks you first.
+- **It can record.** Ask it to record what it does and it saves a GIF in Pictures\Coflow (this works in every app, with or without the extension).
+
+**Set it up once:** open your browser's extensions page (brave://extensions, chrome://extensions or edge://extensions), turn on **Developer mode**, choose **Load unpacked** and pick the `extension` folder in Coflow's program folder (`%LOCALAPPDATA%\Programs\Coflow\extension`). Coflow registers itself as the extension's helper when it starts; the extension talks to nothing but Coflow on this PC.
+
+**What it asks first:** the same as for clicks and typing (send, pay, delete and the like), and always before a script runs in a page or a file is uploaded. It never types into password fields, and it closes only tabs it opened. While it uses the console, keys, drag, uploads or a script, the browser shows a bar saying Coflow is debugging the browser; it goes away when the request ends.
+
 ## What it cannot do
 - Follow games live. It sees single pictures, and only with "Look at pictures" on. A video it can watch on Windows; see above.
 - Work well in apps that name their buttons badly while "Look at pictures" is off.

@@ -1,0 +1,198 @@
+using System.Buffers.Binary;
+using System.IO;
+using System.IO.Pipes;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Win32;
+
+namespace Coflow.App;
+
+/// <summary>
+/// The link to the Coflow extension in a Chromium browser (Brave, Chrome, Edge). The browser starts Coflow.exe as the
+/// extension's native messaging host; that process only relays, through a named pipe of the current user named after the
+/// browser's process ID. The running Coflow connects to the browser whose window it works in. Messages are JSON, each
+/// with a 4-byte length first, the same on both sides.
+/// </summary>
+internal static class Bridge
+{
+    public const string Host = "com.coflow.bridge";
+    public const string ExtensionId = "nlmhdgmkdlafkknjpfgemkiephfaahna";
+
+    public static string PipeName(int browserPid) =>
+        $"Coflow.Bridge.{Environment.UserName}.{System.Diagnostics.Process.GetCurrentProcess().SessionId}.{browserPid}";
+
+    /// <summary>The browser started this process for the extension: its first argument is the extension's origin.</summary>
+    public static bool Started(string[] args) => args.Length > 1 && args[1].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Relays between the extension (standard input and output) and Coflow (the pipe), until the browser closes the port.
+    /// Only the extension named in the host manifest can start it; only the same user can open the pipe.
+    /// </summary>
+    public static int Relay()
+    {
+        var browser = BrowserOf(Environment.GetCommandLineArgs());
+        if (browser <= 0) return 1;
+        var input = Console.OpenStandardInput();
+        var output = Console.OpenStandardOutput();
+        var gate = new object();
+        NamedPipeServerStream? current = null;
+        // From the extension to Coflow: whole messages, dropped while Coflow is not connected.
+        var fromBrowser = new Thread(() =>
+        {
+            var head = new byte[4];
+            while (true)
+            {
+                if (!Fill(input, head)) Environment.Exit(0);
+                var size = BinaryPrimitives.ReadInt32LittleEndian(head);
+                if (size < 0 || size > 64 << 20) Environment.Exit(1);
+                var body = new byte[size];
+                if (!Fill(input, body)) Environment.Exit(0);
+                lock (gate)
+                    try { if (current is { IsConnected: true } c) { c.WriteAsync(head).AsTask().GetAwaiter().GetResult(); c.WriteAsync(body).AsTask().GetAwaiter().GetResult(); c.Flush(); } }
+                    catch (IOException) { }
+            }
+        }) { IsBackground = true };
+        fromBrowser.Start();
+        while (true)
+        {
+            try
+            {
+                // Overlapped, so a write from the browser's side never waits for the read that is open on Coflow's side.
+                using var server = new NamedPipeServerStream(PipeName(browser), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+                server.WaitForConnectionAsync().GetAwaiter().GetResult();
+                lock (gate) current = server;
+                // From Coflow to the extension: copied as it comes.
+                var buffer = new byte[64 * 1024];
+                int n;
+                while ((n = server.ReadAsync(buffer, 0, buffer.Length).GetAwaiter().GetResult()) > 0) { output.Write(buffer, 0, n); output.Flush(); }
+                lock (gate) current = null;
+            }
+            catch (IOException) { lock (gate) current = null; }
+            catch (Exception) { return 1; }
+        }
+    }
+
+    /// <summary>
+    /// The browser that started this host. Chromium names one of its windows (--parent-window=), whose process is the
+    /// browser's; else the first process up the tree that is not the cmd.exe it starts hosts through.
+    /// </summary>
+    private static int BrowserOf(string[] args)
+    {
+        if (args.FirstOrDefault(a => a.StartsWith("--parent-window=", StringComparison.Ordinal)) is { } w
+            && long.TryParse(w["--parent-window=".Length..], out var hwnd) && hwnd != 0 && Native.Pid((nint)hwnd) is var owner and > 0) return owner;
+        var pid = Apps.ParentOf(Environment.ProcessId);
+        for (int n = 0; n < 3 && pid > 0; n++)
+        {
+            string name; try { using var p = System.Diagnostics.Process.GetProcessById(pid); name = p.ProcessName; } catch (Exception) { return 0; }
+            if (!name.Equals("cmd", StringComparison.OrdinalIgnoreCase) && !name.Equals("conhost", StringComparison.OrdinalIgnoreCase)) return pid;
+            pid = Apps.ParentOf(pid);
+        }
+        return 0;
+    }
+
+    private static bool Fill(Stream s, byte[] into)
+    {
+        var at = 0;
+        while (at < into.Length) { var n = s.Read(into, at, into.Length - at); if (n <= 0) return false; at += n; }
+        return true;
+    }
+
+    /// <summary>
+    /// Tells Chromium browsers where the host is: a manifest that names this program and allows only the Coflow extension,
+    /// under the current user. Brave reads Chrome's key; its own is written too.
+    /// </summary>
+    public static void Register(string program, string? into = null)
+    {
+        try
+        {
+            var folder = into ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Coflow", "bridge");
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, Host + ".json");
+            var manifest = new JsonObject
+            {
+                ["name"] = Host,
+                ["description"] = "Coflow: lets the Coflow extension reach Coflow on this PC",
+                ["path"] = program,
+                ["type"] = "stdio",
+                ["allowed_origins"] = new JsonArray($"chrome-extension://{ExtensionId}/"),
+            }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            if (!File.Exists(file) || File.ReadAllText(file) != manifest) File.WriteAllText(file, manifest);
+            foreach (var key in Browsers)
+            {
+                using var k = Registry.CurrentUser.CreateSubKey($@"{key}\NativeMessagingHosts\{Host}");
+                if (k.GetValue(null) as string != file) k.SetValue(null, file);
+            }
+        }
+        catch (Exception e) { Native.Log("bridge register", e); }
+    }
+
+    /// <summary>The browsers' places for native messaging hosts, under the current user.</summary>
+    public static readonly string[] Browsers = { @"Software\Google\Chrome", @"Software\BraveSoftware\Brave-Browser", @"Software\Microsoft\Edge", @"Software\Chromium" };
+
+    /// <summary>Where the extension's files are, to load it in the browser (Developer mode, Load unpacked).</summary>
+    public static string Folder => Path.Combine(AppContext.BaseDirectory, "extension");
+
+    // ---- Coflow's side ----------------------------------------------------------------------------------------
+
+    private static readonly Dictionary<int, Link> links = new();
+
+    /// <summary>The link to the extension in the browser with this process ID, or null when it is not there.</summary>
+    public static Link? For(int browserPid)
+    {
+        lock (links)
+        {
+            if (links.TryGetValue(browserPid, out var known) && known.Alive) return known;
+            links.Remove(browserPid);
+        }
+        var pipe = new NamedPipeClientStream(".", PipeName(browserPid), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        try { pipe.Connect(150); }
+        catch (Exception) { pipe.Dispose(); return null; }
+        var link = new Link(pipe);
+        lock (links) links[browserPid] = link;
+        return link;
+    }
+
+    /// <summary>Every link closes, as when Coflow quits.</summary>
+    public static void CloseAll() { lock (links) { foreach (var l in links.Values) l.Dispose(); links.Clear(); } }
+}
+
+/// <summary>One open link to an extension: one request at a time, each answered by its id.</summary>
+internal sealed class Link(NamedPipeClientStream pipe) : IDisposable
+{
+    private readonly SemaphoreSlim one = new(1, 1);
+    private int next;
+
+    public bool Alive => pipe.IsConnected;
+
+    /// <summary>Sends one request and waits for its answer. A failed request throws with the extension's words.</summary>
+    public async Task<JsonNode?> Call(JsonObject request, CancellationToken token, int seconds = 20)
+    {
+        await one.WaitAsync(token);
+        try
+        {
+            var id = ++next;
+            request["id"] = id;
+            var body = System.Text.Encoding.UTF8.GetBytes(request.ToJsonString());
+            var head = new byte[4];
+            BinaryPrimitives.WriteInt32LittleEndian(head, body.Length);
+            using var time = CancellationTokenSource.CreateLinkedTokenSource(token);
+            time.CancelAfter(TimeSpan.FromSeconds(seconds));
+            await pipe.WriteAsync(head, time.Token); await pipe.WriteAsync(body, time.Token); await pipe.FlushAsync(time.Token);
+            while (true)
+            {
+                await pipe.ReadExactlyAsync(head, time.Token);
+                var size = BinaryPrimitives.ReadInt32LittleEndian(head);
+                var data = new byte[size];
+                await pipe.ReadExactlyAsync(data, time.Token);
+                if (JsonNode.Parse(data) is not JsonObject answer || answer["id"]?.GetValue<int>() != id) continue;
+                if (answer["ok"]?.GetValue<bool>() != true) throw new Miss("the page did not do it: " + (string?)answer["error"]);
+                return answer["result"];
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new Miss("the browser extension did not answer in time"); }
+        catch (IOException) { throw new Miss("the link to the browser extension closed; it reconnects within a minute"); }
+        finally { one.Release(); }
+    }
+
+    public void Dispose() => pipe.Dispose();
+}

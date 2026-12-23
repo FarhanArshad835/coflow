@@ -137,6 +137,51 @@ public class WindowsQualityTests
     public void LongerTasksGoToTheModel(string said) => Assert.Null(new Router().Match(said, 0));
 
     [Fact]
+    public void GifPlaysSlowAndLoops()
+    {
+        byte[] frame = { 0x21, 0xF9, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0x02, 0x02, 0x44, 0x01, 0x00 };
+        var gif = "GIF89a"u8.ToArray().Concat(new byte[] { 1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255 }).Concat(frame).Concat(frame).Append((byte)0x3B).ToArray();
+        var made = GifTimes.Rebuild(gif, 100);
+        var text = System.Text.Encoding.ASCII.GetString(made);
+        Assert.StartsWith("GIF89a", text);
+        Assert.Contains("NETSCAPE2.0", text);
+        Assert.Equal(2, Enumerable.Range(0, made.Length - 5).Count(i => made[i] == 0x21 && made[i + 1] == 0xF9 && made[i + 4] == 0x64 && made[i + 5] == 0));
+        Assert.Equal(0x3B, made[^1]);
+        Assert.Equal(new Step.Record(), Step.Parse("record"));
+        // One picture per file, each with its own colors, joined: two frames, each with a table of its own.
+        var single = "GIF89a"u8.ToArray().Concat(new byte[] { 1, 0, 1, 0, 0x80, 0, 0, 10, 20, 30, 255, 255, 255, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B }).ToArray();
+        var film = GifTimes.Join(new[] { single, single }, 100);
+        Assert.Equal(2, Enumerable.Range(0, film.Length - 9).Count(i => film[i] == 0x2C && (film[i + 9] & 0x80) != 0));
+        Assert.Contains("NETSCAPE2.0", System.Text.Encoding.ASCII.GetString(film));
+        Assert.Equal(0x3B, film[^1]);
+    }
+
+    [Fact]
+    public void PageSteps()
+    {
+        Assert.Equal(new Step.Page("read"), Step.Parse("page"));
+        Assert.Equal(new Step.Page("click", "e12"), Step.Parse("page click e12"));
+        Assert.Equal(new Step.Page("click", "e12"), Step.Parse("page click e12 \"Add to cart\""));
+        Assert.Equal(new Step.Page("fill", "e3", "asha@example.com"), Step.Parse("page fill e3 \"asha@example.com\""));
+        Assert.Equal(new Step.Page("fill", "e3", ""), Step.Parse("page fill e3 \"\""));
+        Assert.Equal(new Step.Page("choose", "e4", "Pune"), Step.Parse("page choose e4 \"Pune\""));
+        Assert.Equal(new Step.Page("key", Text: "ctrl+shift+k"), Step.Parse("page key ctrl+shift+K"));
+        Assert.Equal(new Step.Page("drag", "e3", To: "e9"), Step.Parse("page drag e3 to e9"));
+        Assert.Equal(new Step.Page("drag", "e3", To: "Bin"), Step.Parse("page drag e3 \"Bin\""));
+        Assert.Equal(new Step.Page("upload", "e7", @"C:\files\a.pdf"), Step.Parse(@"page upload e7 ""C:\\files\\a.pdf"""));
+        Assert.Equal(new Step.Page("js", Text: "document.title"), Step.Parse("page js \"document.title\""));
+        Assert.Equal(new Step.Page("zoom", Text: "125"), Step.Parse("page zoom 125%"));
+        Assert.Equal(new Step.Page("console"), Step.Parse("page console"));
+        Assert.Equal(new Step.Page("tabs"), Step.Parse("tabs"));
+        Assert.Equal(new Step.Page("tab", Text: "2"), Step.Parse("tab 2"));
+        Assert.Equal(new Step.Page("newtab", Text: "example.com"), Step.Parse("tab new \"example.com\""));
+        Assert.Equal(new Step.Page("closetab"), Step.Parse("tab close"));
+        Assert.Null(Step.Parse("page click 12"));
+        Assert.Null(Step.Parse("page zoom 9000"));
+        Assert.Null(Step.Parse("page fly e3"));
+    }
+
+    [Fact]
     public void WatchSteps()
     {
         Assert.Equal(new Step.Watch(Watching.Chunk, false), Step.Parse("watch"));

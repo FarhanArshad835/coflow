@@ -17,6 +17,8 @@ internal static class Program
     [STAThread]
     public static int Main()
     {
+        // Started by a browser for the Coflow extension: only relay, with nothing of the app.
+        if (Bridge.Started(Environment.GetCommandLineArgs())) return Bridge.Relay();
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             if (e.ExceptionObject is Exception ex) { Log("crash", ex); Usage.Error(ex, "crash", true); }
@@ -123,6 +125,8 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             Engine.Halted += () => { CancelTalk(); speech.Stop(); };
             Engine.AppsLoaded += names => ui.BeginInvoke(() => speech.Vocabulary = names);
             asks = new AskServer(Engine, ui); asks.Start();
+            // The Coflow extension's host is this program: browsers start it to relay. Written again at each start, so it follows an update.
+            if (Environment.ProcessPath is { } self) Bridge.Register(self);
             Engine.Hearing = (audio, token) => speech.Transcribe(audio, Settings.Speech, token);
         });
         if (Engine is null) { UpdateTray(); return; }
