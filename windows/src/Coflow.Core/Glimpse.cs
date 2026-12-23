@@ -21,6 +21,8 @@ public sealed class Glimpse
     public bool Whole { get; }
     /// <summary>What was measured in it, such as a board with its cells and their colours, so the AI need not work it out by eye. Never holds words from the screen.</summary>
     public string Measured { get; init; } = "";
+    /// <summary>More pictures that go with this one in the same turn, each with a short label, such as frames of a video.</summary>
+    public IReadOnlyList<(Glimpse Picture, string Label)> Also { get; init; } = Array.Empty<(Glimpse, string)>();
 
     public Glimpse(byte[] jpeg, int width, int height, RectD area, bool whole)
     {

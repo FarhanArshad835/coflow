@@ -123,6 +123,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             Engine.Halted += () => { CancelTalk(); speech.Stop(); };
             Engine.AppsLoaded += names => ui.BeginInvoke(() => speech.Vocabulary = names);
             asks = new AskServer(Engine, ui); asks.Start();
+            Engine.Hearing = (audio, token) => speech.Transcribe(audio, Settings.Speech, token);
         });
         if (Engine is null) { UpdateTray(); return; }
         Try("overlay", () =>

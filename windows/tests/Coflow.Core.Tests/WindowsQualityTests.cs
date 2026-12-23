@@ -137,6 +137,60 @@ public class WindowsQualityTests
     public void LongerTasksGoToTheModel(string said) => Assert.Null(new Router().Match(said, 0));
 
     [Fact]
+    public void WatchSteps()
+    {
+        Assert.Equal(new Step.Watch(Watching.Chunk, false), Step.Parse("watch"));
+        Assert.Equal(new Step.Watch(20, false), Step.Parse("watch 20"));
+        Assert.Equal(new Step.Watch(20, false), Step.Parse("watch 20s"));
+        Assert.Equal(new Step.Watch(Watching.Longest, true), Step.Parse("watch end"));
+        Assert.Equal(new Step.Watch(Watching.Longest, false), Step.Parse("watch 99999"));
+        Assert.Null(Step.Parse("watch 0"));
+        Assert.Null(Step.Parse("watch the video"));
+        Assert.Equal(new Step.Watch(Watching.Longest, false, "code word"), Step.Parse("watch for \"code word\""));
+        Assert.Equal(new Step.Watch(30, false, "price"), Step.Parse("watch 30 for \"price\""));
+        Assert.True(Watching.Holds("heard 0:06-0:10: The secret code word is Lantern.", "code word"));
+        Assert.True(Watching.Holds("the word code, it said", "code word"));
+        Assert.False(Watching.Holds("the secret code is out", "code word"));
+        Assert.False(Watching.Holds("anything", ""));
+        Assert.True(Watching.SpeedControl("Speed 2x")); Assert.True(Watching.SpeedControl("Playback speed")); Assert.True(Watching.SpeedControl("1.5x"));
+        Assert.False(Watching.SpeedControl("Speedy delivery tips")); Assert.False(Watching.SpeedControl("Play")); Assert.False(Watching.SpeedControl("Max"));
+        Assert.True(Watching.Known("heard 0:01-0:03: They cost 40 rupees.", "0:08 First, the apples. They cost forty rupees."));
+        Assert.False(Watching.Known("heard 0:04-0:06: The door is open now.", "0:08 First, the apples. They cost forty rupees."));
+        Assert.False(Watching.Known("heard 0:01-0:03: They cost 40 rupees.", ""));
+        Assert.True(Watching.TranscriptControl("Show transcript")); Assert.False(Watching.TranscriptControl("Hide transcript")); Assert.False(Watching.TranscriptControl("Transcript"));
+        Assert.Equal(2.0, Watching.Rate("Speed 2x")); Assert.Equal(1.5, Watching.Rate("1.5x")); Assert.Null(Watching.Rate("Playback speed"));
+        Assert.True(Watching.AsItIs("play my song at normal speed")); Assert.False(Watching.AsItIs("tell me the code word in the video"));
+    }
+
+    [Fact]
+    public void WatchKeepsFewPicturesAndKnowsTheEnd()
+    {
+        Assert.Equal(new[] { 0, 1, 2 }, Watching.Pick(3));
+        var many = Watching.Pick(40);
+        Assert.Equal(Watching.Frames, many.Count);
+        Assert.Equal(0, many[0]); Assert.Equal(39, many[^1]);
+        Assert.Empty(Watching.Pick(0));
+        Assert.Equal("1:05", Watching.Time(65)); Assert.Equal("0:00", Watching.Time(-3));
+        Assert.False(Watching.Ended(3, 9, 9));
+        Assert.False(Watching.Ended(30, 2, 9));
+        Assert.False(Watching.Ended(30, 9, 2));
+        Assert.True(Watching.Ended(30, 3, 3));
+        Assert.True(Watching.Stopped(true, "Talk - Brave", 1.5));
+        Assert.False(Watching.Stopped(true, "Talk - Audio playing - Brave", 9));
+        Assert.False(Watching.Stopped(false, "Talk - Brave", 9));
+        Assert.False(Watching.Stopped(true, "Talk - Brave", 0.3));
+        Assert.True(Watching.Stopped(true, false, 1.5)); Assert.False(Watching.Stopped(true, true, 9));
+        Assert.True(Watching.Heard(0.02)); Assert.False(Watching.Heard(0.0005));
+        float[] Tone(double s) => Enumerable.Range(0, (int)(s * 16000)).Select(i => (float)(0.1 * Math.Sin(i / 5.0))).ToArray();
+        float[] Hush(double s) => new float[(int)(s * 16000)];
+        Assert.Equal(-1, Watching.LastPause(Hush(2)));
+        Assert.Equal(-1, Watching.LastPause(Tone(2)));
+        Assert.Equal(-1, Watching.LastPause(Tone(1).Concat(Hush(0.1)).ToArray()));
+        var cut = Watching.LastPause(Tone(1).Concat(Hush(0.5)).Concat(Tone(0.5)).ToArray());
+        Assert.InRange(cut, 16000 + 4500, 16000 + 8000);
+    }
+
+    [Fact]
     public void NotificationsKeyByBuild()
     {
         Assert.Equal(new[] { "win", "n" }, Launch.NotificationKeys(22631));

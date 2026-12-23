@@ -95,6 +95,13 @@ internal sealed partial class Engine
         public Item? Field;
         /// <summary>Sent by a program on this PC (lib Ask), not typed or said by the owner. <see cref="Owner"/> is their window then.</summary>
         public bool External; public nint Owner;
+        /// <summary>A video this request watches now (EngineWatch).</summary>
+        public Viewing? Viewing;
+        /// <summary>Windows this request watched a video in. A change there is the video going on or ending, not news.</summary>
+        public readonly HashSet<nint> Watched = new();
+        public bool SpeedTold, TranscriptTold;
+        /// <summary>The page text the AI was last given, so words it can already read are not news when heard.</summary>
+        public string Seen = "";
         public TaskCompletionSource<(bool Ok, string Said)>? Result;
         /// <summary>All of its text is selected, so the next words replace it.</summary>
         public bool Selected;
@@ -564,6 +571,7 @@ internal sealed partial class Engine
     {
         if (job != j) return;
         j.Ended = true;
+        StopWatching(j);
         Present(j);
         job = null;
         if (failure is null && !j.Mark.Failed) Log(j);
@@ -865,7 +873,7 @@ internal sealed partial class Engine
             j.Mark.Rounds++;
             Phase = Phase.Thinking; Changed?.Invoke();
             bool reading = false, again = false, ended = false, started = false;
-            bool? seeing = null; List<string>? code = null;
+            bool? seeing = null; List<string>? code = null; Step.Watch? watchFor = null;
             var stuck = new Stuck(); using var cut = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task<(string What, bool Worked)>? watch = null; CancellationTokenSource? watching = null; var quiet = 0;
             var finding = new List<Task<List<string>>>(); var stepsBefore = j.Mark.Steps; var openedBefore = j.Opened; var titleBefore = Native.Title(shot.Front.Hwnd);
@@ -893,6 +901,7 @@ internal sealed partial class Engine
                     // The stream must still drain after the plan ends, whatever else it says.
                     if (again || ended || trimmed.Length == 0 || trimmed.StartsWith("```", StringComparison.Ordinal)) continue;
                     written.Add(line);
+                    if (written.Count == 1) Trace?.Invoke($"  BRAIN first line after {sent.ElapsedMilliseconds} ms, turn {turn.Length} chars, picture {(picture is null ? "none" : picture.Also.Count + 1 + " ")}");
                     Trace?.Invoke("  AI: " + line);
                     j.Mark.Brain ??= sent.Elapsed.TotalMilliseconds;
                     // Words before the first step are never run. After it, an unreadable line stops everything.
@@ -933,6 +942,35 @@ internal sealed partial class Engine
                             finding.Add(Known.Facts(fa.Title, token)); history.Add("read facts " + Prompt.Quote(fa.Title, 60)); break;
                         case Step.Files fi: finding.Add(Task.Run(() => Known.Files(fi.Folder, fi.Order, request), token)); history.Add($"listed {Prompt.Quote(fi.Folder, 20)} by {fi.Order}"); break;
                         case Step.See see: again = true; seeing = see.Whole; break;
+                        case Step.Watch wt:
+                            again = true;
+                            // Before the first watch: a player with a speed control the AI did not use yet plays at its normal speed.
+                            // For an answer the fastest speed halves the wait, so the AI hears that first, once.
+                            if (j.Viewing is null && !j.SpeedTold && !Watching.AsItIs(j.Text) && shot.Targets.FirstOrDefault(t => Watching.SpeedControl(t.Label)) is { } speed
+                                && !history.Any(h => Watching.SpeedControl(h)))
+                            {
+                                j.SpeedTold = true;
+                                // A button that names its speed: the fastest up to 2x is pressed here, which saves a turn. Else the AI hears of it first.
+                                var fastest = Enumerable.Range(0, shot.Items.Count).Where(i => Watching.Rate(shot.Targets[i].Label) is <= 2.0 and > 1.0)
+                                    .OrderByDescending(i => Watching.Rate(shot.Targets[i].Label)).Cast<int?>().FirstOrDefault();
+                                if (fastest is { } f && await Perform(j, new Step.Click(f + 1), shot) is { } did)
+                                    history.Add(did + ", the fastest speed up to 2x, as the owner wants something out of the video (they can say normal speed)");
+                                else { history.Add($"not watched yet: this player has a speed control ({Prompt.Quote(speed.Label, 30)}). For an answer, set its fastest speed up to 2x first, in the same turn as watch"); break; }
+                            }
+                            // Before the first watch, too: the video's words as text, when the player offers them, are exact and need no waiting.
+                            // They are opened and read first, once; the AI then watches only for what they cannot tell.
+                            if (j.Viewing is null && !j.TranscriptTold && !Watching.AsItIs(j.Text) && !history.Any(h => h.Contains("transcript", StringComparison.OrdinalIgnoreCase))
+                                && Enumerable.Range(0, shot.Items.Count).Where(i => Watching.TranscriptControl(shot.Targets[i].Label)).Cast<int?>().FirstOrDefault() is { } words)
+                            {
+                                j.TranscriptTold = true;
+                                if (await Perform(j, new Step.Click(words + 1), shot) is { } opened)
+                                {
+                                    history.Add(opened + " before watching: the video's words are in the text now. Answer from them if they tell the owner's answer; watch only for what they cannot tell");
+                                    reading = true; text.Clear();
+                                    break;
+                                }
+                            }
+                            watchFor = wt; break;
                         // Later: the window list and several requests at once. The AI hears why and plans another way.
                         case Step.Windows:
                             j.Places = await Task.Run(Apps.Places, token);
@@ -1011,6 +1049,7 @@ internal sealed partial class Engine
                 if (++slips > 2) throw;
                 again = true; started = true;
             }
+            Trace?.Invoke($"  BRAIN turn done after {sent.ElapsedMilliseconds} ms");
             // A stopped run ends the stream early. That is not a bad plan.
             token.ThrowIfCancellationRequested();
             // A reply of words with no step gets one more turn. A fast model sometimes answers in a sentence.
@@ -1063,8 +1102,12 @@ internal sealed partial class Engine
                 history.Add("the owner did not watch this window, so tell them: write say with what you did and what the page shows now, in a few words, or what did not work, then done. Write no other step");
             }
             // The page may have changed by itself since the last look, as when a session runs out. An answer from before would be out of date.
-            if (!again && j.Quiet && !rechecked && await Task.Run(() => screen.Scan(shot.Front), token) is { } now
-                && (Native.Title(shot.Front.Hwnd) != titleNow || !now.Targets.Select(t => t.Label).SequenceEqual(shot.Targets.Select(t => t.Label))))
+            // A page that keeps changing by itself (a video, a clock, a live feed) is not news: only a change that then holds still is.
+            // A program that is playing sound is such a page, watched or not.
+            static string Sig(string title, Shot? s) => title + "\n" + string.Join("|", s?.Targets.Select(t => t.Label) ?? Array.Empty<string>());
+            if (!again && j.Quiet && !rechecked && !j.Watched.Contains(shot.Front.Hwnd) && !Watching.Playing(Native.Title(shot.Front.Hwnd)) && !Ears.Sounding(shot.Front.Exe) && await Task.Run(() => screen.Scan(shot.Front), token) is { } now
+                && Sig(Native.Title(shot.Front.Hwnd), now) != Sig(titleNow, shot)
+                && await Task.Delay(400, token).ContinueWith(_ => Sig(Native.Title(shot.Front.Hwnd), screen.Scan(shot.Front)), token) == Sig(Native.Title(shot.Front.Hwnd), now))
             {
                 rechecked = true; again = true; reading = true; text.Clear();
                 history.Add("the page changed after your last look, by itself or because of a step. Check what it shows now; if your answer or the work is not right any more, say so and put it right, then done");
@@ -1088,9 +1131,12 @@ internal sealed partial class Engine
             Trace?.Invoke($"  settled {wait.ElapsedMilliseconds} ms");
             j.Picture = null;
             if (seeing is { } whole && !shot.Blocked) await See(j, shot.Front, whole, history, true);
+            // A turn without watch ends the watching, so the sound is not recorded a moment longer than needed.
+            if (watchFor is { } wf && !shot.Blocked) await WatchStep(j, shot.Front, wf, history, text); else StopWatching(j);
             if (reading)
                 foreach (var line in shot.Blocked ? new List<string>() : await Task.Run(() => screen.Words(shot.Front), token))
                     if (!text.Contains(line)) text.Add(line);
+            if (text.Count > 0) j.Seen = string.Join("\n", text);
             Trace?.Invoke("  TEXT " + string.Join(" / ", text)); Trace?.Invoke($"  ready {wait.ElapsedMilliseconds} ms, {text.Count} lines of text");
         }
         // Checking may have changed the line on screen. The answer is what the owner wants to read.
@@ -1297,7 +1343,7 @@ internal sealed partial class Engine
         j.Token.ThrowIfCancellationRequested();
         switch (step)
         {
-            case Step.Look or Step.Read or Step.See or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
+            case Step.Look or Step.Read or Step.See or Step.Watch or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
             // Later: slow scrolling, going back to an earlier request and windows by place.
             case Step.Glide { ToEnd: true } g:
             {
