@@ -230,7 +230,8 @@ internal sealed class Apps
         return list;
     }
 
-    public static List<RectD> Screens() => new() { new RectD(0, 0, System.Windows.SystemParameters.PrimaryScreenWidth, System.Windows.SystemParameters.PrimaryScreenHeight) };
+    /// <summary>The main screen in pixels, the same unit as the window places (WPF would give scaled units on a scaled screen).</summary>
+    public static List<RectD> Screens() => new() { new RectD(0, 0, Native.GetSystemMetrics(0), Native.GetSystemMetrics(1)) };
 
     /// <summary>Some programs park a window far off every screen. The owner cannot see or use it. A minimized one is fine.</summary>
     private static bool OnScreen(nint h) => Native.IsIconic(h) || Native.MonitorFromWindow(h, 0) != 0;
