@@ -34,6 +34,8 @@ public abstract record Step
     /// click, fill, choose, key, drag, upload, js, wait, console, network, zoom; tabs, newtab, tab, closetab.
     /// </summary>
     public sealed record Page(string Verb, string? Ref = null, string? Text = null, string? To = null) : Step;
+    /// <summary>Sets the window it works in directly, without the mouse: size W H, move X Y, maximize, restore, minimize.</summary>
+    public sealed record Place(string Verb, int A = 0, int B = 0) : Step;
     /// <summary>Keeps a picture after each step of the request and saves them as a GIF when it ends.</summary>
     public sealed record Record : Step;
     /// <summary>Opens the notification panel. The app layer runs win+n.</summary>
@@ -192,6 +194,9 @@ public abstract record Step
             case "tab": return Core.Text.Int(rest) is { } tn && tn > 0 ? new Page("tab", Text: tn.ToString()) : null;
             case "watch": return Core.Text.Int(rest.TrimEnd('s', ' ')) is { } secs && secs > 0 ? new Watch(Math.Min(secs, Watching.Longest), false) : null;
             case "windows" when rest.Length == 0: return new Windows();
+            case "window" when Regex.Match(rest, @"^(size|move)\s+(-?\d+)\s*(?:x|,|\s)\s*(-?\d+)$", RegexOptions.IgnoreCase) is { Success: true } pl:
+                return new Place(pl.Groups[1].Value.ToLowerInvariant(), int.Parse(pl.Groups[2].Value), int.Parse(pl.Groups[3].Value)) is var place && (place.Verb == "move" || (place.A is > 0 and <= 20000 && place.B is > 0 and <= 20000)) ? place : null;
+            case "window" when rest.ToLowerInvariant() is "maximize" or "restore" or "minimize": return new Place(rest.ToLowerInvariant());
             case "window": return Core.Text.Int(rest) is { } w ? new Window(w) : null;
             case "point":
             {
@@ -370,6 +375,7 @@ public static class Prompt
     - The recent conversation numbers the last requests. back 12 returns to the app and window where request #12 ended, also hours later. "Go back to that", "is it finished?", "check the status of the download": pick the request they mean, write back with its number, then read, then say how it stands now in one short sentence. Never say the old state from memory, and never do the old request again unless asked.
     - Some requests may still be running, each with its number. When the new words change, correct, limit, answer or add to one of them ("no, the other one", "make it blue", "only two of them", "send it"), write take with its number as the first step, then look. That stops it, and you carry on with it the way the owner wants now. When the words are a separate wish, start at once and leave the others alone.
     - When the owner stopped the last request and then speaks, the words usually say what was wrong with it. Carry on with that request, changed as they say. Keep what was right and do not start over.
+    - window size 500 750 sets the window you work in to that width and height in pixels, window move 0 0 puts its top left corner there, and window maximize, window restore and window minimize do what they say: directly, without the mouse, also behind the owner's window. Never drag a window's edge or title bar for that.
     - windows adds the list of open windows with their places. window 2 brings number 2 of that list to the front; then use look and go on there. For "the app above Claude" or "the window on the left", work it out from that list: above means a smaller top. To close an app or one window use key alt+f4, to close one tab or document key ctrl+w.
     - see adds one picture of the front window, see screen one of the whole screen. A picture costs more than everything else, so use it only when the turn says "Pictures: on" and the control names, read and the window list cannot answer: what an image, drawing, video or chart shows, how something looks, or a control that has no usable name. Never use it to check your own clicks. With "Pictures: off", say that you need "Look at pictures" switched on in the Coflow window.
     - In a browser with the Coflow extension (a note says so), page reads the whole page through it, also what is off screen: every control with a ref such as e12, its value and state, then the page's text. Then, behind the owner's window and without their mouse and keyboard: page click e12, page fill e12 "text" (replaces what the field holds), page choose e12 "option" (a list), page key ctrl+b (any keys, also with ctrl, alt or shift), page drag e3 e9, page upload e12 "C:\folder\file.pdf", page js "code" (a script in the page; its result comes back), page wait "text", page console, page network, page zoom 125, and tabs, tab 2, tab new "address", tab close. Prefer them there over click, type and key: they reach every control, a list sets in one step, and a form fills in one turn. Write page again to see the result of a step.
