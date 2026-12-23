@@ -1,9 +1,9 @@
 # OsmoDive: a free, open source alternative to OpenAI Skydive for Mac
 
-> **This is a fork for Windows.** It adds a live view of the screen, self-checking, small programs for long repetitive jobs, and far fewer questions. Install it on any Windows 10 or 11 PC by pasting this into PowerShell:
+> **Coflow is this fork for Windows** (it was called OsmoDive here). It adds a live view of the screen, self-checking, small programs for long repetitive jobs, and far fewer questions. Install it on any Windows 10 or 11 PC by pasting this into PowerShell:
 >
 > ```
-> irm https://raw.githubusercontent.com/FarhanArshad835/osmodive/main/windows/install.ps1 | iex
+> irm https://raw.githubusercontent.com/FarhanArshad835/coflow/main/windows/install.ps1 | iex
 > ```
 >
 > You need Claude Code, signed in. Details: [windows/README.md](windows/README.md). The Mac app here is unchanged from the original, [shreyvaughn/osmodive](https://github.com/shreyvaughn/osmodive) by Shrey Vaughn (MIT). The text below is from the original and is about the Mac.

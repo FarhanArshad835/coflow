@@ -1,10 +1,12 @@
-# OsmoDive for Windows (early)
+# Coflow for Windows (early)
 
-OsmoDive is a Mac app first. This folder holds the Windows version, which is newer and does less.
+Coflow was called OsmoDive. It is a fork of [OsmoDive](https://github.com/shreyvaughn/osmodive) by Shrey Vaughn (MIT): the Windows app is renamed and changed here, the Mac app is the original. On the first start after the rename, the old `OsmoDive` folders in `%APPDATA%` and `%LOCALAPPDATA%` move to `Coflow`.
 
-- `src/OsmoDive.Core`: the shared rules ported from the Mac (steps, the router, safety, prompts, the Claude session). It has its own tests.
-- `src/OsmoDive.App`: the Windows app (WPF). It reads the screen with UI Automation and acts with real mouse and keyboard input.
-- `tests/OsmoDive.WindowsCheck`: a functional check on a real Windows desktop, run in CI after the smoke test (`ci/smoke.ps1`). Through the app's own code it opens Notepad, reads it, types and presses keys (and checks a held modifier never leaks), then installs Parakeet and Whisper and turns a spoken test sentence into text. `--open` checks only opening apps and `--behind <browser.exe> --case page|web|calculator` runs a real request behind another window; both leave Notepad alone. It prints PASS or FAIL per check with timings and exits non-zero on a failure. Output: the `check` folder of the smoke artifact.
+Coflow is a Mac app first. This folder holds the Windows version, which is newer and does less.
+
+- `src/Coflow.Core`: the shared rules ported from the Mac (steps, the router, safety, prompts, the Claude session). It has its own tests.
+- `src/Coflow.App`: the Windows app (WPF). It reads the screen with UI Automation and acts with real mouse and keyboard input.
+- `tests/Coflow.WindowsCheck`: a functional check on a real Windows desktop, run in CI after the smoke test (`ci/smoke.ps1`). Through the app's own code it opens Notepad, reads it, types and presses keys (and checks a held modifier never leaks), then installs Parakeet and Whisper and turns a spoken test sentence into text. `--open` checks only opening apps and `--behind <browser.exe> --case page|web|calculator` runs a real request behind another window; both leave Notepad alone. It prints PASS or FAIL per check with timings and exits non-zero on a failure. Output: the `check` folder of the smoke artifact.
 
 ## What works
 
@@ -18,9 +20,9 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 - Works in the background (on by default, switch in settings): it keeps to its own window with window messages and UI Automation, so your mouse, keyboard and front window stay yours. Pages open in a browser window of their own. Click or type in the window it works in to stop it. Drags, shortcuts with Ctrl, Alt or Win, small programs and typing in terminals and code editors need your mouse and keyboard, so it asks first. A new window may come up for a moment before yours goes back in front.
 - With background work off, or after you lent it the mouse: any click or key press by you stops it. So does saying stop, locking the PC, or sleep.
 - A pill at the bottom of the screen shows what it does. It stays on one screen for a whole request and is left out of screenshots and screen recordings.
-- Problems are written to `%LOCALAPPDATA%\OsmoDive\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
+- Problems are written to `%LOCALAPPDATA%\Coflow\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
 - Timings of each request (speech, screen reads, Claude, first action), never your words, are written to `timings.jsonl` in the same folder.
-- Anonymous usage data (timings, errors, which features are used) goes to PostHog (the original author's project) only if you turn it on. It is off by default. Never your words, speech, screen, app names or files. The switch is in settings under "Share anonymous usage data"; to block it for good, set `OSMODIVE_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. Every event and property is listed in the main README under [Privacy and analytics](../README.md#privacy-and-analytics). The queue and the random install ID live in `%LOCALAPPDATA%\OsmoDive\analytics`. CI runs set `OSMODIVE_NO_ANALYTICS=1`.
+- Anonymous usage data (timings, errors, which features are used) goes to PostHog (the original author's project) only if you turn it on. It is off by default. Never your words, speech, screen, app names or files. The switch is in settings under "Share anonymous usage data"; to block it for good, set `COFLOW_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. Every event and property is listed in the main README under [Privacy and analytics](../README.md#privacy-and-analytics). The queue and the random install ID live in `%LOCALAPPDATA%\Coflow\analytics`. CI runs set `COFLOW_NO_ANALYTICS=1`.
 
 ## What comes later
 
@@ -30,23 +32,23 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 - Hands-free listening, room voices, and "only after its name".
 - Local models, ChatGPT and API keys. For now only the Claude plan works.
 
-Apps that run as administrator are out of reach: Windows blocks a normal app from controlling them, and OsmoDive says so.
+Apps that run as administrator are out of reach: Windows blocks a normal app from controlling them, and Coflow says so.
 
 ## Install and update
 
 Open PowerShell and paste this. It picks the right download for the PC, checks it, installs it for you only (no administrator needed), adds it to the Start menu and starts it:
 
 ```
-irm https://raw.githubusercontent.com/FarhanArshad835/osmodive/main/windows/install.ps1 | iex
+irm https://raw.githubusercontent.com/FarhanArshad835/coflow/main/windows/install.ps1 | iex
 ```
 
-Run the same line again to update or repair. Or by hand: download `OsmoDive-win-x64.zip` (most PCs) or `OsmoDive-win-arm64.zip` (Snapdragon and other ARM PCs) from the [releases page](https://github.com/FarhanArshad835/osmodive/releases), unpack it into a folder you can write to, such as `%LOCALAPPDATA%\Programs\OsmoDive`, and run `OsmoDive.exe`.
+Run the same line again to update or repair. Or by hand: download `Coflow-win-x64.zip` (most PCs) or `Coflow-win-arm64.zip` (Snapdragon and other ARM PCs) from the [releases page](https://github.com/FarhanArshad835/coflow/releases), unpack it into a folder you can write to, such as `%LOCALAPPDATA%\Programs\Coflow`, and run `Coflow.exe`.
 
-OsmoDive asks GitHub for the newest release when it starts and once a day, with no sign-in and nothing about you. When a newer one is out, the tray menu and settings show "Update available" with an Update button. Update:
+Coflow asks GitHub for the newest release when it starts and once a day, with no sign-in and nothing about you. When a newer one is out, the tray menu and settings show "Update available" with an Update button. Update:
 
 1. Downloads the zip for this PC and checks its name, size and the SHA-256 GitHub lists for it.
-2. Unpacks it into `%LOCALAPPDATA%\OsmoDive\update\staging`.
-3. Starts `Update.cmd` and quits. The helper waits for OsmoDive to close, copies the new files over the old ones and starts OsmoDive again.
+2. Unpacks it into `%LOCALAPPDATA%\Coflow\update\staging`.
+3. Starts `Update.cmd` and quits. The helper waits for Coflow to close, copies the new files over the old ones and starts Coflow again.
 
 If a step fails, or the folder cannot be written (such as under Program Files), the releases page opens instead. Your settings and speech models live in `%APPDATA%` and `%LOCALAPPDATA%`, so an update keeps them. To switch the checks off, untick "Check for updates once a day" in settings.
 
@@ -56,7 +58,7 @@ Copies built before v0.6.0 have no update check: download the zip once by hand.
 
 - Windows 10 version 2004 or later, or Windows 11. x64 or ARM64.
 - Nothing else to install for the app itself: .NET is included.
-- Claude Code for Windows, signed in. In PowerShell run `irm https://claude.ai/install.ps1 | iex`, then run `claude` once and sign in. OsmoDive also finds the one inside the VS Code extension, a WinGet install, and an npm install when its package holds the native `claude.exe`. It never runs `claude.cmd`. Claude Code may need Git for Windows; OsmoDive passes the usual Git Bash path to it.
+- Claude Code for Windows, signed in. In PowerShell run `irm https://claude.ai/install.ps1 | iex`, then run `claude` once and sign in. Coflow also finds the one inside the VS Code extension, a WinGet install, and an npm install when its package holds the native `claude.exe`. It never runs `claude.cmd`. Claude Code may need Git for Windows; Coflow passes the usual Git Bash path to it.
 - For voice only: a microphone that desktop apps may use (Windows Settings, Privacy, Microphone).
 - Speech: Parakeet is the default (about 482 MB). It runs on the PC and is set up from the welcome window or settings. Whisper is optional and a smaller download. The talk key never downloads anything.
 
@@ -68,39 +70,39 @@ Needs the .NET 10 SDK pinned in `global.json`. It builds on a Mac too, but only 
 cd windows
 dotnet build -c Release
 dotnet test -c Release
-dotnet publish src/OsmoDive.App -c Release -r win-x64 --self-contained true -o out/win-x64
-dotnet publish src/OsmoDive.App -c Release -r win-arm64 --self-contained true -o out/win-arm64
+dotnet publish src/Coflow.App -c Release -r win-x64 --self-contained true -o out/win-x64
+dotnet publish src/Coflow.App -c Release -r win-arm64 --self-contained true -o out/win-arm64
 ```
 
-Run `OsmoDive.exe` from the output folder. It lives in the notification area.
+Run `Coflow.exe` from the output folder. It lives in the notification area.
 
 The version comes from the `VERSION` file at the top of the repository. CI zips both outputs, runs the update swap for real (`ci/update-swap.ps1`) and, on `main`, publishes a release when `VERSION` has no tag yet.
 
-The functional check runs on Windows only and takes over the keyboard for a minute. It downloads the speech models into `%LOCALAPPDATA%\OsmoDive\models` (skip them with `--no-speech` or `--no-whisper`):
+The functional check runs on Windows only and takes over the keyboard for a minute. It downloads the speech models into `%LOCALAPPDATA%\Coflow\models` (skip them with `--no-speech` or `--no-whisper`):
 
 ```
-dotnet publish tests/OsmoDive.WindowsCheck -c Release -r win-x64 --self-contained false -o out/check-bin
-out/check-bin/OsmoDive.WindowsCheck.exe --out out/check
+dotnet publish tests/Coflow.WindowsCheck -c Release -r win-x64 --self-contained false -o out/check-bin
+out/check-bin/Coflow.WindowsCheck.exe --out out/check
 ```
 
 ## Manual test checklist
 
 Use a Windows PC, or a Windows 11 ARM VM in Parallels or UTM. Check each one:
 
-1. Start OsmoDive for the first time. The tray icon shows and the dark welcome window opens. It says "Claude Code for Windows, signed in" and finds the microphone.
-2. In the welcome window press Set up Parakeet speech. Watch the download, check, unpack and load stages until it says "Parakeet speech is on.", then press Done. Cancel and press it again: the download resumes. Start OsmoDive again: no welcome window.
+1. Start Coflow for the first time. The tray icon shows and the dark welcome window opens. It says "Claude Code for Windows, signed in" and finds the microphone.
+2. In the welcome window press Set up Parakeet speech. Watch the download, check, unpack and load stages until it says "Parakeet speech is on.", then press Done. Cancel and press it again: the download resumes. Start Coflow again: no welcome window.
 3. Hold right Ctrl, say "open notepad", let go. Notepad opens.
-4. Say "type hello from OsmoDive". The text appears in Notepad.
+4. Say "type hello from Coflow". The text appears in Notepad.
 5. Open Settings, then say "click Bluetooth and devices". It clicks the control with that name.
 6. In a long web page, say "scroll down". The page moves.
 7. In an email or chat, ask it to send a message. It asks first; press No. Nothing is sent.
 8. Start a longer request, then click anywhere. It stops and the pill says Stopped. A click on the taskbar does not stop it.
 9. Press Ctrl+Alt+Space, type "open calculator", press Enter. Calculator opens. Do the same from the tray menu.
 10. Start a request, then lock the PC with Win+L. After unlock nothing is running.
-11. Open an app as administrator and ask OsmoDive to use it. It says Windows blocks it.
+11. Open an app as administrator and ask Coflow to use it. It says Windows blocks it.
 12. Take a screenshot while the pill shows. The pill is not in it.
 13. With Notepad in front, press right Ctrl+C quickly. No pill shows and nothing is recorded.
 14. Hold right Ctrl while a request is typing. Typing waits until you let go and never sends Ctrl+ keys.
-15. Start OsmoDive a second time. The settings of the running one come to the front.
+15. Start Coflow a second time. The settings of the running one come to the front.
 16. Choose right Alt as the talk key, talk with it in Notepad. The menu bar does not open.
 17. Open the tray menu, Open logs. The folder with `app.log` opens.

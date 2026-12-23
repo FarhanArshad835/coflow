@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Coflow.App/Coflow.App.csproj" />
+    <Project Path="src/Coflow.Core/Coflow.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Coflow.Core.Tests/Coflow.Core.Tests.csproj" />
+    <Project Path="tests/Coflow.WindowsCheck/Coflow.WindowsCheck.csproj" />
+  </Folder>
+</Solution>
