@@ -165,6 +165,10 @@ internal sealed partial class Engine
     internal Task<List<string>> WordsBehind(nint window) => Task.Run(() => Front.Of(window) is { } f ? screen.Words(f) : new List<string>());
 
     /// <summary>For the checks: a whole request with the AI in a window behind the owner's. Returns what it said or why it stopped.</summary>
+    /// <summary>For the checks: steps acted on since the engine started.</summary>
+    internal int StepsDone => stepsDone;
+    private int stepsDone;
+
     internal async Task<string> RunBehind(nint window, string text)
     {
         var j = new Job(++count, text) { Quiet = true, Behind = window, Touched = true };
@@ -175,7 +179,7 @@ internal sealed partial class Engine
         catch (Miss m) { return "miss: " + m.Text; }
         catch (DiveError e) { return "stopped: " + e.Message; }
         catch (OperationCanceledException) { return "took over 50 seconds"; }
-        finally { j.Ended = true; if (job == j) job = null; }
+        finally { stepsDone += j.Mark.Steps; j.Ended = true; if (job == j) job = null; }
     }
 
     /// <summary>The request goes on in this window.</summary>
