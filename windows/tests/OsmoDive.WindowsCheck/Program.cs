@@ -33,6 +33,7 @@ internal static class Program
         var outDir = Arg(args, "--out") ?? Path.Combine("out", "check");
         Directory.CreateDirectory(outDir);
         if (args.Contains("--games")) return await GamesCheck.Run(args[Array.IndexOf(args, "--games") + 1]);
+        if (Arg(args, "--behind") is { } browser) return BehindCheck.Run(outDir, browser, Arg(args, "--case") ?? "page");
         if (args.Contains("--runner")) return RunnerCheck.Run();
         if (args.Contains("--eyes")) return EyesCheck.Run(outDir, Arg(args, "--pictures") ?? "live", Arg(args, "--ask"));
         var r = new Report(outDir);

@@ -1,0 +1,6 @@
+<!doctype html><title>spike</title><body style="height:6000px;font:20px sans-serif">
+<input id=a aria-label="Field A"><textarea id=t aria-label="Area T"></textarea><div id=c contenteditable role=textbox aria-label="Edit C" style="border:1px solid;width:300px;height:40px"></div>
+<button id=b>Press me</button><div id=d role=button tabindex=0 aria-label="Div button" style="width:200px;height:40px;background:#ccd">div</div><label><input type=checkbox id=k>Tick</label>
+<script>const s={};const f=()=>document.title='S '+Object.entries(s).map(([k,v])=>k+'='+v).join(';');const n=(k)=>{s[k]=(s[k]||0)+1;f()};
+for(const i of ['a','t','c']){const e=document.getElementById(i);e.addEventListener('input',()=>{s[i]=(e.value??e.innerText).replace(/\s+/g,'_');n(i+'_in')});e.addEventListener('keydown',x=>{n(i+'_kd');if(x.key=='Enter')n(i+'_enter')});}
+b.onclick=()=>n('btn');d.onclick=()=>n('div');k.onchange=()=>n('tick');addEventListener('scroll',()=>{s.y=Math.round(scrollY);f()});f()</script>

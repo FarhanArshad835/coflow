@@ -22,7 +22,7 @@ internal enum Phase { Idle, Listening, Thinking, Acting, Asking }
 /// reading runs on worker threads. One request runs at a time; later ones wait in a short queue.
 /// Later: up to three requests at once, early plans while the owner is still talking, opening apps named early.
 /// </summary>
-internal sealed class Engine
+internal sealed partial class Engine
 {
     private sealed class Mark
     {
@@ -87,6 +87,12 @@ internal sealed class Engine
         public RectD PictureWindow;
         public int Looks;
         public bool PictureFailed;
+        /// <summary>Works in <see cref="Behind"/> without the owner's mouse and keyboard. 0 means that there is no window yet.</summary>
+        public bool Quiet; public nint Behind;
+        /// <summary>The owner used another window meanwhile, lent the mouse and keyboard, or did not want to.</summary>
+        public bool Touched, Borrowed, Refused;
+        /// <summary>The field the last background click put the cursor in.</summary>
+        public Item? Field;
         public void Acted() { Mark.Steps++; Mark.First ??= Clock.Elapsed.TotalMilliseconds; }
     }
 
@@ -310,9 +316,11 @@ internal sealed class Engine
     }
 
     /// <summary>The owner used the mouse or keyboard. While a question is open that is expected, so only Escape ends it.</summary>
-    public void Touched(bool escape)
+    public void Touched(bool escape, nint window = 0, bool switching = false)
     {
         if (Question is not null) { if (escape) Reply(false); return; }
+        // In the background they may go on working in another window.
+        if (Theirs(window, switching)) return;
         if ((job is not null || Listening) && clock.ElapsedMilliseconds > grace) Halt();
     }
 
@@ -548,6 +556,7 @@ internal sealed class Engine
     {
         if (job != j) return;
         j.Ended = true;
+        Present(j);
         job = null;
         if (failure is null && !j.Mark.Failed) Log(j);
         // The next request may depend on the one that failed, such as "send it" after a missed chat.
@@ -582,7 +591,7 @@ internal sealed class Engine
             case Local.ClickPointer cp:
             {
                 j.Mark.Lane = "instant";
-                var front = Front.Current() ?? throw new DiveError("No app in front.");
+                var front = Now ?? throw new DiveError("No app in front.");
                 NotBlocked(front);
                 var pointer = Input.Pointer;
                 var shot = await Task.Run(() => screen.Scan(front), token);
@@ -609,6 +618,7 @@ internal sealed class Engine
         }
         if (OpensFirst(j.Text) is { } name)
         {
+            Withdraw(j, first?.Hwnd ?? 0);
             // The rest of the request is planned on the app it is about, not on the one in front now.
             if (await Perform(j, new Step.Open(name), null) is { } did) j.Trail.Add(did);
             await Plan(j, await Settled(j));
@@ -616,7 +626,7 @@ internal sealed class Engine
         }
         if (j.Draft is { Shot: { } ready })
         {
-            for (int n = 0; n < 15 && Front.Current()?.Same(ready.Front) != true; n++) await Task.Delay(20, token);
+            for (int n = 0; n < 15 && Now?.Same(ready.Front) != true; n++) await Task.Delay(20, token);
             // Every click still checks its control again, so a screen that changed meanwhile only costs a new plan.
             if (Here(j)?.Same(ready.Front) == true && (j.Draft.Picture is null || Eyes.WindowArea(ready.Front.Hwnd) == j.Draft.Window)) { await Plan(j, ready); return; }
         }
@@ -627,16 +637,16 @@ internal sealed class Engine
     /// <summary>The app and window this request works in. OsmoDive's own window never counts.</summary>
     private Front? Here(Job j)
     {
-        if (Front.Current() is { } f) j.Home = f;
+        if (Now is { } f) j.Home = f;
         return j.Home;
     }
 
-    private void Follow(Job j) { if (Front.Current() is { } f) j.Home = f; }
+    private void Follow(Job j) { if (Now is { } f) j.Home = f; }
 
     private async Task<Shot> Look(Job j, Task<Shot?>? head = null)
     {
         var token = j.Token;
-        for (int n = 0; n < 25 && Front.Current() is null; n++) await Task.Delay(20, token);
+        for (int n = 0; n < 25 && Now is null; n++) await Task.Delay(20, token);
         var front = Here(j) ?? throw new DiveError("No app in front.");
         if (Blocked(front)) return new Shot(front, RectD.Zero, Array.Empty<Item>(), true, 0) { Blocked = true };
         if (head is not null && await head is { } ready && ready.Front.Same(front) && (ready.HasPage || awakeWindows.Contains(front.Hwnd))) { j.Mark.Scan = ready.Ms; return ready; }
@@ -665,7 +675,7 @@ internal sealed class Engine
     /// <summary>The opened window goes back to the front if it lost it. The owner's own click or key stops the request, so it was not the owner.</summary>
     private static void Keep(Job j)
     {
-        if (j.Opened == 0) return;
+        if (j.Quiet || j.Opened == 0) return;
         if (!Native.IsWindow(j.Opened)) { j.Opened = 0; return; }
         // A dialog or menu of the same program is where the work goes on.
         if (Front.Current() is { } now && now.Hwnd != j.Opened && Native.Pid(j.Opened) != now.Pid) Native.Raise(j.Opened);
@@ -703,7 +713,7 @@ internal sealed class Engine
             while (clock.ElapsedMilliseconds < Settling.FirstMs)
             {
                 await Task.Delay(15, j.Token);
-                if (was is not { } w || Native.GetForegroundWindow() != w.Window || Native.Title(w.Window) != w.Title || Front.Current() is not { } same) continue;
+                if (was is not { } w || NowWindow != w.Window || Native.Title(w.Window) != w.Title || Now is not { } same) continue;
                 if (await Task.Run(() => screen.Check(same), j.Token) is { Whole: true } now && !now.Nodes.SequenceEqual(w.Glance.Nodes)) { Trace?.Invoke($"  CAME after {clock.ElapsedMilliseconds} ms"); break; }
             }
             if (await Steady(j, clock) is { } ready) return ready;
@@ -733,7 +743,7 @@ internal sealed class Engine
         {
             await Task.Delay(Settling.EveryMs, token);
             // A new window came to the front (a dialog, a new browser window): check that one from the start.
-            if (Front.Current() is { } now && !now.Same(front)) { front = now; last = null; agreed = 0; }
+            if (Now is { } now && !now.Same(front)) { front = now; last = null; agreed = 0; }
             var next = await Task.Run(() => screen.Check(front), token);
             j.Mark.Checks++;
             if (next is null) return null;
@@ -758,7 +768,7 @@ internal sealed class Engine
         {
             if (asked) Show(j, "Looking at the screen");
             var window = Eyes.WindowArea(front.Hwnd);
-            var picture = await Task.Run(() => Eyes.Take(front, whole), j.Token);
+            var picture = await Task.Run(() => Eyes.Take(front, whole, j.Quiet), j.Token);
             j.Looks++; j.Picture = picture; j.PictureFront = front; j.PictureWindow = window;
         }
         catch (Miss m)
@@ -780,6 +790,7 @@ internal sealed class Engine
     {
         var token = j.Token;
         j.Mark.Lane = "claude";
+        Withdraw(j, first.Front.Hwnd);
         var history = j.Trail;
         var request = j.Text;
         Shot shot = first;
@@ -1155,6 +1166,7 @@ internal sealed class Engine
         var name = Programs.Name(of.Exe, Native.Title(of.Hwnd));
         if (code.Length == 0) { if ((j.Ran is { } ran && ran.Name == name ? ran.Code : programs.Find(name)) is not { } old) return "failed: there is no earlier program for this window"; code = old; }
         if (Safety.RunsCode(of.Exe)) return "failed: programs do not run in this app";
+        if (j.Quiet) { try { await Borrow(j, "run a small program there"); } catch (Miss m) { return m.Text; } }
         Show(j, "Running my program");
         var ui = SynchronizationContext.Current;
         T Here1<T>(Func<Task<T>> work)
@@ -1166,7 +1178,7 @@ internal sealed class Engine
         }
         void InPlace()
         {
-            if (Native.GetForegroundWindow() != of.Hwnd || Eyes.WindowArea(of.Hwnd) != j.ViewWindow) throw new Miss("the window lost the front or moved");
+            if (NowWindow != of.Hwnd || Eyes.WindowArea(of.Hwnd) != j.ViewWindow) throw new Miss("the window lost the front or moved");
         }
         var hands = new Hands
         {
@@ -1211,7 +1223,7 @@ internal sealed class Engine
         {
             if (token.IsCancellationRequested) return (what, true);
             await Task.Delay(15, CancellationToken.None);
-            if (Native.GetForegroundWindow() != front.Hwnd || Native.Title(front.Hwnd) != title) return (what, true);
+            if (NowWindow != front.Hwnd || Native.Title(front.Hwnd) != title) return (what, true);
             if (await Task.Run(() => screen.Check(front), CancellationToken.None) is not { Whole: true } now || !now.Nodes.SequenceEqual(was.Nodes)) return (what, true);
         }
         return (what, false);
@@ -1261,10 +1273,10 @@ internal sealed class Engine
         if (shot is not null && shot.Front.Hwnd == j.Opened) Keep(j);
         var home = Here(j) ?? throw new DiveError("No app in front.");
         // The list came from another window, so it needs a new look.
-        if (shot is not null && !shot.Front.Same(home)) return null;
+        if (shot is not null && (!shot.Front.Same(home) || (j.Quiet && shot.Front.Hwnd != home.Hwnd))) return null;
         Phase = Phase.Acting;
         if (Describe(step) is { Length: > 0 } words) Show(j, words);
-        var beforeWindow = Native.GetForegroundWindow();
+        var beforeWindow = NowWindow;
         var beforeTitle = Native.Title(beforeWindow);
         var did = await Act(j, step, shot, home);
         if (did is not null) Follow(j);
@@ -1280,10 +1292,10 @@ internal sealed class Engine
     /// before the step and the title has held still for 200 ms, never less than 400 ms in all, at most 900 ms (the old
     /// fixed wait). A slow server that keeps the old title gets the full 900 ms, as before.
     /// </summary>
-    private static async Task PageTitled(nint beforeWindow, string beforeTitle, CancellationToken token)
+    private async Task PageTitled(nint beforeWindow, string beforeTitle, CancellationToken token)
     {
         var clock = Stopwatch.StartNew();
-        var window = Native.GetForegroundWindow();
+        var window = NowWindow;
         var title = Native.Title(window);
         long since = 0;
         // An address in place of a title means that the page is still on its way.
@@ -1291,7 +1303,7 @@ internal sealed class Engine
         while (clock.ElapsedMilliseconds < (Loading() ? 2500 : 900))
         {
             await Task.Delay(50, token);
-            var now = Native.GetForegroundWindow();
+            var now = NowWindow;
             var text = Native.Title(now);
             if (now != window || text != title) { window = now; title = text; since = clock.ElapsedMilliseconds; continue; }
             var moved = now != 0 && (now != beforeWindow || text != beforeTitle);
@@ -1301,7 +1313,7 @@ internal sealed class Engine
 
     private void Same(Front front)
     {
-        if (Front.Current() is not { } now || !now.Same(front)) throw new Miss("The app in front changed.");
+        if (Now is not { } now || !now.Same(front)) throw new Miss("The app in front changed.");
     }
 
     /// <summary>After a confirm wait: the focus must still be the one that was approved, and never a password field.</summary>
@@ -1320,6 +1332,11 @@ internal sealed class Engine
     private async Task<string?> Act(Job j, Step step, Shot? shot, Front front)
     {
         var token = j.Token;
+        if (j.Quiet)
+        {
+            var (handled, did) = await ActBehind(j, step, shot, front);
+            if (handled) return did;
+        }
         Item ItemAt(int n) => shot is not null && n >= 1 && n <= shot.Items.Count ? shot.Items[n - 1] : throw new Miss("That control is not on the list.");
         switch (step)
         {
@@ -1341,7 +1358,7 @@ internal sealed class Engine
             {
                 NotBlocked(front);
                 if (j.View is not { } view || j.ViewFront is not { } of) throw new Miss("Drag needs a picture. Use see first.");
-                if (of.Hwnd != Native.GetForegroundWindow() || Eyes.WindowArea(of.Hwnd) != j.ViewWindow) throw new Miss("The window changed since the picture. Use see again.");
+                if (of.Hwnd != NowWindow || Eyes.WindowArea(of.Hwnd) != j.ViewWindow) throw new Miss("The window changed since the picture. Use see again.");
                 var path = new List<PointD>();
                 foreach (var (x, y) in d.Places) path.Add(view.Place(x, y) is { } spot ? spot : throw new Miss($"{x} {y} is outside the picture."));
                 var start = await Task.Run(() => screen.Under(path[0], front), token);
@@ -1415,7 +1432,7 @@ internal sealed class Engine
                 var from = j.PictureFront;
                 j.Picture = null;
                 // The same window must still be where it was when the picture was taken.
-                bool Still() => from is not null && from.Hwnd == Native.GetForegroundWindow() && Eyes.WindowArea(from.Hwnd) == j.PictureWindow;
+                bool Still() => from is not null && from.Hwnd == NowWindow && Eyes.WindowArea(from.Hwnd) == j.PictureWindow;
                 if (!Still()) throw new Miss("The window changed since the picture. Use see again.");
                 bool Ours(int pid) => pid == front.Pid || pid == front.AppPid;
                 if (!Ours(Eyes.Owner(place))) throw new Miss("Another app covers that place. Bring its window to the front first.");
@@ -1520,11 +1537,11 @@ internal sealed class Engine
                 if (string.Join("+", k.Keys) is "ctrl+t" or "ctrl+n")
                 {
                     var tabbing = Stopwatch.StartNew();
-                    while (tabbing.ElapsedMilliseconds < 800 && Native.GetForegroundWindow() == front.Hwnd && Native.Title(front.Hwnd) == titled) await Task.Delay(25, token);
+                    while (tabbing.ElapsedMilliseconds < 800 && NowWindow == front.Hwnd && Native.Title(front.Hwnd) == titled) await Task.Delay(25, token);
                     Target? last = null;
                     while (tabbing.ElapsedMilliseconds < 1200)
                     {
-                        var at = Front.Current() is { } here ? (await Task.Run(() => screen.Focus(here), token))?.Target : null;
+                        var at = Now is { } here ? (await Task.Run(() => screen.Focus(here), token))?.Target : null;
                         if (at is { IsField: true } && at == last) break;
                         last = at;
                         await Task.Delay(60, token);
@@ -1532,8 +1549,8 @@ internal sealed class Engine
                 }
                 if (k.Keys is ["alt", "tab"])
                 {
-                    for (int n = 0; n < 20 && (Front.Current() is not { } came2 || came2.Hwnd == front.Hwnd); n++) await Task.Delay(25, token);
-                    if (Front.Current() is { } next && next.Hwnd != front.Hwnd) j.Opened = next.Hwnd;
+                    for (int n = 0; n < 20 && (Now is not { } came2 || came2.Hwnd == front.Hwnd); n++) await Task.Delay(25, token);
+                    if (Now is { } next && next.Hwnd != front.Hwnd) j.Opened = next.Hwnd;
                 }
                 return "pressed " + string.Join("+", k.Keys);
             }
@@ -1669,6 +1686,7 @@ internal sealed class Engine
         var now = await Task.Run(() => screen.Current(it.Element), token);
         if (now is null || !SameKind(now.Role, it.Target.Role) || now.Label != it.Target.Label) return false;
         token.ThrowIfCancellationRequested(); Same(front);
+        if (j.Quiet) { await PressBehind(j, it, now, front); return true; }
         if (it.Target.Role is "button" or "window button" or "checkbox" or "radio" or "link" or "menuitem" or "menu" or "tab"
             && await Task.Run(() => screen.Press(it), token))
         {

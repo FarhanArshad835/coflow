@@ -522,6 +522,11 @@ internal sealed class SettingsWindow : Window
             modeCard.Children.Add(Note("Password fields and dangerous commands are refused in both modes."));
             s.Children.Add(modeCard.Parent as UIElement);
 
+            var workCard = Card("Work in the background");
+            workCard.Children.Add(Chips("background", new[] { "On", "Off" }, settings.Background ? 0 : 1, i => { settings.Background = i == 0; main.Save(); }));
+            workCard.Children.Add(Note("OsmoDive keeps to its own window and leaves your mouse and keyboard alone, so you can go on in another one. Click or type in its window to stop it. It asks when a step needs your mouse."));
+            s.Children.Add(workCard.Parent as UIElement);
+
             var seeCard = Card("Look at pictures");
             var modes = new[] { "live", "needed", "off" };
             seeCard.Children.Add(Chips("pictures", new[] { "Live: every step", "Only when needed", "Off" }, Math.Max(0, Array.IndexOf(modes, settings.Pictures)), i =>

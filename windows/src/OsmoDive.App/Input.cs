@@ -20,6 +20,8 @@ internal static class Input
     // ---- the owner's own keys ----------------------------------------------------------------------------------
 
     private static int touches;
+    /// <summary>Goes up with every real key press or click of the owner.</summary>
+    public static int Touches => Volatile.Read(ref touches);
 
     /// <summary>Called by the hook thread on every real key press or click of the owner, before the UI hears of it.</summary>
     public static void OwnerTouched() => Interlocked.Increment(ref touches);

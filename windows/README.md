@@ -4,7 +4,7 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 
 - `src/OsmoDive.Core`: the shared rules ported from the Mac (steps, the router, safety, prompts, the Claude session). It has its own tests.
 - `src/OsmoDive.App`: the Windows app (WPF). It reads the screen with UI Automation and acts with real mouse and keyboard input.
-- `tests/OsmoDive.WindowsCheck`: a functional check on a real Windows desktop, run in CI after the smoke test (`ci/smoke.ps1`). Through the app's own code it opens Notepad, reads it, types and presses keys (and checks a held modifier never leaks), then installs Parakeet and Whisper and turns a spoken test sentence into text. It prints PASS or FAIL per check with timings and exits non-zero on a failure. Output: the `check` folder of the smoke artifact.
+- `tests/OsmoDive.WindowsCheck`: a functional check on a real Windows desktop, run in CI after the smoke test (`ci/smoke.ps1`). Through the app's own code it opens Notepad, reads it, types and presses keys (and checks a held modifier never leaks), then installs Parakeet and Whisper and turns a spoken test sentence into text. `--open` checks only opening apps and `--behind <browser.exe> --case page|web|calculator` runs a real request behind another window; both leave Notepad alone. It prints PASS or FAIL per check with timings and exits non-zero on a failure. Output: the `check` folder of the smoke artifact.
 
 ## What works
 
@@ -15,7 +15,8 @@ OsmoDive is a Mac app first. This folder holds the Windows version, which is new
 - Open apps from the Start menu and the Microsoft Store, home folders, and websites in the default browser.
 - Click controls by number or name, type text, press keys and shortcuts, scroll, read the text in the front window.
 - Ask before risky steps (the default), or Never ask. The same question does not come twice: one yes covers the same action in the same window for the whole request, and what your own words already say is not asked. Paying, installing, code apps and most system settings are asked every time. Password fields and dangerous commands are refused in both.
-- Any click or key press by you stops it. So does saying stop, locking the PC, or sleep.
+- Works in the background (on by default, switch in settings): it keeps to its own window with window messages and UI Automation, so your mouse, keyboard and front window stay yours. Pages open in a browser window of their own. Click or type in the window it works in to stop it. Drags, shortcuts with Ctrl, Alt or Win, small programs and typing in terminals and code editors need your mouse and keyboard, so it asks first. A new window may come up for a moment before yours goes back in front.
+- With background work off, or after you lent it the mouse: any click or key press by you stops it. So does saying stop, locking the PC, or sleep.
 - A pill at the bottom of the screen shows what it does. It stays on one screen for a whole request and is left out of screenshots and screen recordings.
 - Problems are written to `%LOCALAPPDATA%\OsmoDive\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
 - Timings of each request (speech, screen reads, Claude, first action), never your words, are written to `timings.jsonl` in the same folder.

@@ -453,6 +453,49 @@ internal sealed class Screen : IDisposable
         catch (Exception e) { Native.Log("set value", e); return false; }
     }
 
+    /// <summary>The control belongs to a web page, an Electron app or a web view.</summary>
+    public bool IsWeb(AutomationElement el) => Read(el)?.Framework is "Chrome" or "Gecko";
+
+    /// <summary>Gives a native field the cursor.</summary>
+    public bool Enter(AutomationElement el)
+    {
+        try { el.Focus(); return true; }
+        catch (Exception e) { Native.Log("enter", e); return false; }
+    }
+
+    /// <summary>Adds text to a field, or replaces what a search field holds, and checks that it arrived. False: type it instead.</summary>
+    public bool SetText(AutomationElement el, string text, bool replace)
+    {
+        try
+        {
+            if (Read(el) is not { } info || info.Password || info.Type == ControlType.Document) return false;
+            if (!el.Patterns.Value.TryGetPattern(out var value) || value.IsReadOnly.ValueOrDefault) return false;
+            var want = replace ? text : (value.Value.ValueOrDefault ?? "") + text;
+            value.SetValue(want);
+            Thread.Sleep(40);
+            return (value.Value.ValueOrDefault ?? "").Replace("\r\n", "\n") == want.Replace("\r\n", "\n");
+        }
+        catch (Exception e) { Native.Log("set text", e); return false; }
+    }
+
+    /// <summary>Scrolls the biggest list or page of the window by UI Automation. False when nothing moves.</summary>
+    public bool Scroll(Front front, int lines)
+    {
+        try
+        {
+            if (Root(front.Hwnd) is not { } root) return false;
+            var all = root.FindAllDescendants(c => c.ByControlType(ControlType.Document).Or(c.ByControlType(ControlType.List)).Or(c.ByControlType(ControlType.Pane)).Or(c.ByControlType(ControlType.DataGrid)).Or(c.ByControlType(ControlType.Tree)));
+            var best = all.Take(300).Where(x => x.Patterns.Scroll.TryGetPattern(out var p) && p.VerticallyScrollable.ValueOrDefault).MaxBy(x => (double)x.BoundingRectangle.Width * x.BoundingRectangle.Height);
+            if (best is null || !best.Patterns.Scroll.TryGetPattern(out var scroll)) return false;
+            var was = scroll.VerticalScrollPercent.ValueOrDefault;
+            if (Math.Abs(lines) > 300) scroll.SetScrollPercent(-1, lines > 0 ? 100 : 0);
+            else for (int n = 0; n < Math.Clamp(Math.Abs(lines) / 12, 1, 25); n++) scroll.Scroll(ScrollAmount.NoAmount, lines > 0 ? ScrollAmount.LargeIncrement : ScrollAmount.LargeDecrement);
+            Thread.Sleep(60);
+            return Math.Abs(scroll.VerticalScrollPercent.ValueOrDefault - was) > 0.01;
+        }
+        catch (Exception e) { Native.Log("scroll", e); return false; }
+    }
+
     /// <summary>All text in a field, line breaks and spaces evened out. Null when the app does not tell.</summary>
     public string? TextOf(AutomationElement el)
     {

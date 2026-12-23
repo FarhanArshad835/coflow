@@ -68,6 +68,46 @@ public class WindowsQualityTests
     }
 
     [Fact]
+    public void BackgroundOnlyTakesKeysThatNeedNoKeyboard()
+    {
+        Assert.Equal(0x0D, Quietly.Key(Keys.Parse("enter")!));
+        Assert.Equal(0x08, Quietly.Key(Keys.Parse("backspace")!));
+        Assert.Equal(0x2E, Quietly.Key(Keys.Parse("del")!));
+        Assert.Equal(0x28, Quietly.Key(Keys.Parse("down")!));
+        Assert.Null(Quietly.Key(Keys.Parse("ctrl+t")!));
+        Assert.Null(Quietly.Key(Keys.Parse("alt+f4")!));
+    }
+
+    [Fact]
+    public void BackgroundStopsOnlyForItsOwnWindow()
+    {
+        Assert.True(Quietly.Stops(false, 5, 5, 5));
+        Assert.True(Quietly.Stops(false, 6, 5, 6));
+        Assert.False(Quietly.Stops(false, 7, 5, 6));
+        Assert.False(Quietly.Stops(true, 5, 5, 5));
+        Assert.False(Quietly.Stops(false, 0, 0, 0));
+    }
+
+    [Fact]
+    public void BackgroundWheelAddsUp()
+    {
+        Assert.Equal(-480, Quietly.Notches(12).Sum());
+        Assert.Equal(480, Quietly.Notches(-12).Sum());
+        Assert.True(Quietly.Notches(int.MaxValue).Count <= 400);
+        Assert.True(Quietly.Notches(int.MinValue).Sum() > 0);
+        Assert.All(Quietly.Notches(999), n => Assert.InRange(n, -1200, 1200));
+    }
+
+    [Fact]
+    public void BackgroundPagesGetTheirOwnWindow()
+    {
+        Assert.Equal("--new-window \"https://example.com/\"", Quietly.NewWindow("Brave.exe", "https://example.com/"));
+        Assert.StartsWith("-new-window", Quietly.NewWindow("firefox.exe", "https://example.com/"));
+        Assert.Null(Quietly.NewWindow("unknown.exe", "https://example.com/"));
+        Assert.Null(Quietly.NewWindow("brave.exe", "https://example.com/\" --load-extension=\"x"));
+    }
+
+    [Fact]
     public void NotificationsKeyByBuild()
     {
         Assert.Equal(new[] { "win", "n" }, Launch.NotificationKeys(22631));
