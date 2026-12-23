@@ -133,7 +133,8 @@ jobs:
   release:
     name: Release (when VERSION is new)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [mac, windows]
+    # Only the Windows zips are released, so only the Windows job has to pass. The Mac runner is often not available.
+    needs: [windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

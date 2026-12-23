@@ -48,6 +48,9 @@
     <None Include="Update.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- The Coflow extension for Chromium browsers, loaded once by the owner from this folder. -->
     <None Include="..\..\extension\**" LinkBase="extension" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The skill for Claude Code, which Coflow puts in Claude Code's skills folder (Skill.cs). -->
+    <None Include="..\..\skill\coflow\SKILL.md" Link="skill\coflow\SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\tools\ask.ps1" Link="skill\coflow\ask.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

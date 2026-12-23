@@ -127,6 +127,8 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             asks = new AskServer(Engine, ui); asks.Start();
             // The Coflow extension's host is this program: browsers start it to relay. Written again at each start, so it follows an update.
             if (Environment.ProcessPath is { } self) Bridge.Register(self);
+            // Claude Code on this PC learns how to hand tasks to Coflow.
+            Skill.Install();
             Engine.Hearing = (audio, token) => speech.Transcribe(audio, Settings.Speech, token);
         });
         if (Engine is null) { UpdateTray(); return; }
