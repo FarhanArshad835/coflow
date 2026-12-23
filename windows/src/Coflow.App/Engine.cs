@@ -977,6 +977,11 @@ internal sealed partial class Engine
                             finding.Add(Known.Facts(fa.Title, token)); history.Add("read facts " + Prompt.Quote(fa.Title, 60)); break;
                         case Step.Files fi: finding.Add(Task.Run(() => Known.Files(fi.Folder, fi.Order, request), token)); history.Add($"listed {Prompt.Quote(fi.Folder, 20)} by {fi.Order}"); break;
                         case Step.See see: again = true; seeing = see.Whole; break;
+                        case Step.Place pl:
+                            again = true;
+                            try { history.Add(await PlaceStep(j, pl, shot)); Trace?.Invoke("  PLACE " + history[^1]); }
+                            catch (Miss m) { history.Add("failed: " + m.Message); }
+                            break;
                         case Step.Record:
                             j.Recording = true; again = true;
                             history.Add("recording: a picture after each step goes into a GIF when the request ends");
@@ -1387,7 +1392,7 @@ internal sealed partial class Engine
         j.Token.ThrowIfCancellationRequested();
         switch (step)
         {
-            case Step.Look or Step.Read or Step.See or Step.Watch or Step.Page or Step.Record or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
+            case Step.Look or Step.Read or Step.See or Step.Watch or Step.Page or Step.Record or Step.Place or Step.Windows or Step.Note or Step.Hard or Step.Say or Step.Done or Step.Take: return null;
             // Later: slow scrolling, going back to an earlier request and windows by place.
             case Step.Glide { ToEnd: true } g:
             {

@@ -176,6 +176,13 @@ public class WindowsQualityTests
         Assert.Equal(new Step.Page("tab", Text: "2"), Step.Parse("tab 2"));
         Assert.Equal(new Step.Page("newtab", Text: "example.com"), Step.Parse("tab new \"example.com\""));
         Assert.Equal(new Step.Page("closetab"), Step.Parse("tab close"));
+        Assert.Equal(new Step.Place("size", 500, 750), Step.Parse("window size 500 750"));
+        Assert.Equal(new Step.Place("size", 500, 750), Step.Parse("window size 500x750"));
+        Assert.Equal(new Step.Place("move", 0, 0), Step.Parse("window move 0 0"));
+        Assert.Equal(new Step.Place("maximize"), Step.Parse("window maximize"));
+        Assert.Equal(new Step.Place("restore"), Step.Parse("window restore"));
+        Assert.Equal(new Step.Window(2), Step.Parse("window 2"));
+        Assert.Null(Step.Parse("window size 0 750"));
         Assert.Null(Step.Parse("page click 12"));
         Assert.Null(Step.Parse("page zoom 9000"));
         Assert.Null(Step.Parse("page fly e3"));

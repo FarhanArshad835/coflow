@@ -127,6 +127,9 @@ internal static class BridgeCheck
                     ("upload", $"attach the file {invoice} as the invoice on this page", (_, s) => (string?)s?["file"] == "invoice.txt"),
                     ("shortcut", "press ctrl+shift+k in this page", (_, s) => s?["k"]?.GetValue<int>() == 1),
                     ("record", "record a GIF of what you do: in this window type Ravi as the name and press Save", (said, s) => (string?)s?["name"] == "Ravi" && GifMade(said)),
+                    // The window itself, not the page: no mouse, and it stays behind the owner's window.
+                    ("resize", "maximize this browser window, then restore it down and make it 800 pixels wide and 750 pixels tall. Do not click inside the page. Tell me its size",
+                        (said, _) => Native.Shown(page) is var r && Math.Abs(r.Right - r.Left - 800) <= 2 && Math.Abs(r.Bottom - r.Top - 750) <= 2 && !Native.IsZoomed(page)),
                 };
                 await engine.Start(outDir);
                 foreach (var (id, ask, right) in asks.Where(a => which == "ai" || which == "all" || which == a.Id))
