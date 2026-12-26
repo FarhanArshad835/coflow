@@ -34,12 +34,13 @@ internal static class Program
         if (Arg(args, "--target") is { } target) return EyesCheck.Target(target);
         var outDir = Arg(args, "--out") ?? Path.Combine("out", "check");
         Directory.CreateDirectory(outDir);
-        if (args.Contains("--shop") || args.Contains("--edges") || args.Contains("--behind") || args.Contains("--serve") || args.Contains("--video") || args.Contains("--bridge")) Settings.CheckFolder = Path.GetFullPath(Path.Combine(outDir, "data"));
+        if (args.Contains("--shop") || args.Contains("--edges") || args.Contains("--behind") || args.Contains("--serve") || args.Contains("--video") || args.Contains("--bridge") || args.Contains("--frame")) Settings.CheckFolder = Path.GetFullPath(Path.Combine(outDir, "data"));
         if (args.Contains("--games")) return await GamesCheck.Run(args[Array.IndexOf(args, "--games") + 1]);
         if (Arg(args, "--behind") is { } browser) return BehindCheck.Run(outDir, browser, Arg(args, "--case") ?? "page");
         // Only looks. Says which window "open" would use for a program.
         if (Arg(args, "--find") is { } wanted) { Console.WriteLine($"{wanted}: {(Apps.Running(wanted) is { } h ? $"window {h}" : "no window of the owner's, so it would be started")}; listed {Apps.WindowsOf(wanted).Count}"); return 0; }
         if (Arg(args, "--serve") is { } pipe) return ServeCheck.Run(outDir, pipe, Arg(args, "--browser")!, int.Parse(Arg(args, "--seconds") ?? "170"));
+        if (Arg(args, "--frame") is { } framed) return FrameCheck.Run(outDir, framed);
         if (Arg(args, "--bridge") is { } chromium) return BridgeCheck.Run(outDir, chromium, Arg(args, "--case") ?? "all");
         if (Arg(args, "--video") is { } player) return VideoCheck.Run(outDir, player, Arg(args, "--case") ?? "all");
         if (Arg(args, "--shop") is { } at) return ShopCheck.Run(outDir, at, Arg(args, "--case") ?? "1");

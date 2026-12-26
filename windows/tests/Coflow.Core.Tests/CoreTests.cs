@@ -325,7 +325,14 @@ public class CoreTests
         Assert.Null(Go("search YouTube for jazz and play the first one"));
         Assert.Equal(new Step.Web("youtube", "jazz piano"), Step.Parse("web youtube \"jazz piano\""));
         Assert.Equal(new Step.Web("example.com", ""), Step.Parse("web example.com \"\""));
-        Assert.Null(Step.Parse("web https://evil.com/a?b=c \"\""));
+        // A whole address parses; it is opened only when the request names it in full.
+        Assert.Equal(new Step.Web("admin.shopify.com/store/Rank-Ease/apps/x", ""), Step.Parse("web https://admin.shopify.com/store/Rank-Ease/apps/x/"));
+        Assert.Equal(new Uri("https://admin.shopify.com/store/Rank-Ease/apps/x"), Sites.Url("admin.shopify.com/store/Rank-Ease/apps/x", ""));
+        Assert.Null(Sites.Url("evil.com/a?b=c", "words"));
+        Assert.Equal(new Verdict.Deny("I only open addresses you say."), Safety.CheckWeb("evil.com/a?b=c", "", "open evil.com and read it"));
+        Assert.Equal(new Verdict.Allow(), Safety.CheckWeb("example.com/a?b=c", "", "open https://example.com/a?b=c and read it"));
+        Assert.Equal(new Verdict.Allow(), Safety.CheckWeb("example.com", "", "In Brave, open https://example.com and read the page heading"));
+        Assert.Equal(new Step.Web("example.com", ""), Step.Parse("web https://example.com/"));
         Assert.Null(Step.Parse("web evil.com \"secret words\""));
         Assert.Equal(new Step.Type(null, "hello"), Step.Parse("type \"hello\""));
         Assert.Equal("https://www.google.com/search?q=a%26b%3Dc%20d", Sites.Url("google", "a&b=c d")?.AbsoluteUri);
@@ -361,6 +368,16 @@ public class CoreTests
         Assert.Equal(new Verdict.Confirm("Open example.com?"), Safety.CheckWeb("example.com", "", "open example"));
         Assert.True(Safety.SaidAddress("hackernews.com", "open hacker news") == false && Safety.SaidAddress("secret.example.com", "open example") is null && Safety.SaidAddress("evil.com", "read this page") is null);
         Assert.True(Safety.SaidAddress("page.com", "read this page") is null && Safety.SaidAddress("example.io", "open example") is null && Safety.SaidAddress("example.io", "open example.io") == true && Safety.SaidAddress("newsnow.com", "open news a.com now") is null);
+        // Return in the address bar opens only an address the request names, whole.
+        const string asked = "In Brave, open https://admin.shopify.com/store/rank-ease-dev/apps/badgehq/app/global-settings and wait.";
+        Assert.True(Safety.AddressInRequest("https://admin.shopify.com/store/rank-ease-dev/apps/badgehq/app/global-settings", asked));
+        Assert.True(Safety.AddressInRequest("admin.shopify.com/store/rank-ease-dev/apps/badgehq/app/global-settings/", asked));
+        Assert.True(Safety.AddressInRequest("example.com", "go to www.example.com, then read it"));
+        Assert.False(Safety.AddressInRequest("admin.shopify.com/store/rank-ease-dev/apps/badgehq/app/global-settingsx", asked));
+        Assert.False(Safety.AddressInRequest("admin.shopify.com", asked));
+        Assert.False(Safety.AddressInRequest("evil.com", asked));
+        Assert.False(Safety.AddressInRequest("send money to bob", "send money to bob"));
+        Assert.False(Safety.AddressInRequest("", asked) || Safety.AddressInRequest(null, asked));
         // Mac original: cmd+r in Xcode asks, in Safari allows
         Assert.True(Safety.Check(K("ctrl", "r"), null, null, "devenv.exe") is not Verdict.Allow && Safety.Check(K("ctrl", "r"), null, null, "msedge.exe") is Verdict.Allow);
         Assert.False(Safety.MeantCode("Terminal", "WindowsTerminal.exe", "brave.exe", "summarize this page"));

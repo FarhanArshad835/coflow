@@ -73,7 +73,7 @@ internal static class Native
     [DllImport("user32.dll")] public static extern nint GetAncestor(nint hwnd, uint flags);
     public const uint GA_ROOT = 2;
     [DllImport("user32.dll")] public static extern nint GetWindow(nint hwnd, uint cmd);
-    public const uint GW_OWNER = 4;
+    public const uint GW_OWNER = 4, GW_HWNDPREV = 3;
 
     public delegate bool EnumProc(nint hwnd, nint lParam);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, nint lParam);
@@ -86,7 +86,7 @@ internal static class Native
     public const long WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_LAYERED = 0x80000, WS_EX_NOACTIVATE = 0x8000000, WS_EX_TOPMOST = 0x8;
 
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
-    public static readonly nint HWND_TOPMOST = -1;
+    public static readonly nint HWND_TOPMOST = -1, HWND_TOP = 0;
     public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
     public const int SW_MINIMIZE = 6, SW_RESTORE = 9;
 

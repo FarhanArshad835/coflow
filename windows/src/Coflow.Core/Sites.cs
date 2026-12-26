@@ -30,9 +30,20 @@ public static class Sites
         ["linked in"] = "linkedin", ["web"] = "google", ["the web"] = "google", ["internet"] = "google", ["the internet"] = "google", ["online"] = "google",
     };
 
-    /// <summary>A known site name, or a plain domain such as example.com. Never a path or a full link.</summary>
+    /// <summary>
+    /// A known site name, a plain domain such as example.com, or a whole address with a path. The web step opens an address
+    /// only when the request names it whole (Safety.SaidAddress), so text on a screen still cannot choose one.
+    /// </summary>
     public static string? Name(string raw)
     {
+        // A whole address with a path, such as a link the owner pasted: the site in small letters, the path as written.
+        var whole = Regex.Match(Core.Text.TrimSpaces(raw), @"^(?:https?://)?((?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,})(/[^\s]*)$", RegexOptions.CultureInvariant);
+        if (whole.Success && whole.Groups[2].Value.TrimEnd('/').Length > 0)
+        {
+            var host = whole.Groups[1].Value.ToLowerInvariant();
+            return host + whole.Groups[2].Value.TrimEnd('/');
+        }
+        raw = Regex.Replace(raw.Trim(), @"^https?://", "", RegexOptions.IgnoreCase).TrimEnd('/');
         var s = Core.Text.TrimSpaces(raw.ToLowerInvariant()).Replace(" dot ", ".");
         var known = Alias.TryGetValue(s, out var a) ? a : s;
         if (Table.ContainsKey(known)) return known;
@@ -44,6 +55,7 @@ public static class Sites
     public static Uri? Url(string site, string query)
     {
         if (Name(site) is not { } name) return null;
+        if (name.Contains('/')) return query.Length == 0 ? Make($"https://{name}") : null;
         if (!Table.TryGetValue(name, out var entry)) return query.Length == 0 ? Make($"https://{name}/") : null;
         if (query.Length == 0) return Make(entry.Home);
         return Make(entry.Search + Uri.EscapeDataString(query));
