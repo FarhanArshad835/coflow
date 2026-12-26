@@ -477,6 +477,32 @@ internal sealed class Screen : IDisposable
     }
 
     /// <summary>
+    /// The browser's own address bar in this window: the first text field outside the page, nearest the top of the tree.
+    /// Null when there is none.
+    /// </summary>
+    public AutomationElement? AddressBar(nint hwnd)
+    {
+        try
+        {
+            if (Root(hwnd) is not { } root) return null;
+            var queue = new Queue<(AutomationElement El, int Depth)>();
+            queue.Enqueue((root, 0));
+            for (int seen = 0; queue.Count > 0 && seen < 800; seen++)
+            {
+                var (el, depth) = queue.Dequeue();
+                if (Read(el) is not { } info) continue;
+                // The page's own fields are never the bar.
+                if (info.Type == ControlType.Document) continue;
+                if (info.Type == ControlType.Edit && !info.Password && el.Patterns.Value.IsSupported) return el;
+                if (depth >= 24) continue;
+                for (var kid = walker.GetFirstChild(el); kid is not null; kid = walker.GetNextSibling(kid)) queue.Enqueue((kid, depth + 1));
+            }
+            return null;
+        }
+        catch (Exception e) { Failed("address bar", e); return null; }
+    }
+
+    /// <summary>
     /// Chooses an entry of an open drop-down. One that is chosen already stays: pressing it again moves some browsers to the
     /// next one. False when the list does not take it this way.
     /// </summary>
