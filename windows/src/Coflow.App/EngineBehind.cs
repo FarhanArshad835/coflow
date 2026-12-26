@@ -40,11 +40,28 @@ internal sealed partial class Engine
         if (start == 0) return Task.FromResult((false, "No other window is open than the one of the program that asked. Ask me to open the app you mean."));
         var j = new Job(++count, text) { External = true, Owners = owners, Touched = true, Quiet = true, Behind = start, Places = places, Result = new(TaskCreationOptions.RunContinuationsAsynchronously) };
         j.Trail.Add(Quietly.Note);
-        j.Trail.Add("note: a program on this PC sent this request, not the owner. The windows list shows what is open; the window of the program that sent it must not be used. Go to the app the request means with window N, open or web first");
+        // Said plainly as the owner's own helper: "a program, not the owner" made the AI refuse requests the owner had sent it.
+        var who = AskerName(asker);
+        j.Trail.Add($"note: {who} on this PC sent this request for the owner, who set it up to hand tasks to Coflow. Do it as the owner's request. "
+            + "Coflow itself asks the owner on its pill before any step that sends, deletes, buys or submits, so you need not refuse or ask for that. "
+            + $"Only the windows of {who} must not be used. The windows list shows what is open; go to the app the request means with window N, open or web first");
         job = j;
         Show(j, text);
         _ = Run(j, null);
         return j.Result.Task;
+    }
+
+    /// <summary>Who sent a request: Claude Code when it is among the sending process and its parents, else the program's name.</summary>
+    private static string AskerName(int pid)
+    {
+        string? first = null;
+        for (int n = 0, p = pid; n < 10 && p > 0; n++, p = Apps.ParentOf(p))
+        {
+            var exe = Path.GetFileNameWithoutExtension(Native.ExePath(p) ?? "");
+            if (exe.Contains("claude", StringComparison.OrdinalIgnoreCase)) return "Claude Code (the owner's assistant)";
+            if (first is null && exe.Length > 0 && !exe.Equals("powershell", StringComparison.OrdinalIgnoreCase) && !exe.Equals("pwsh", StringComparison.OrdinalIgnoreCase) && !exe.Equals("cmd", StringComparison.OrdinalIgnoreCase)) first = exe;
+        }
+        return first is null ? "a program of the owner's" : $"the owner's program {first}";
     }
 
     /// <summary>For the checks, which run where no window is in front: the window that stands for the owner's.</summary>
