@@ -1,6 +1,6 @@
 ---
 name: coflow
-description: Hand a task in a Windows desktop app on this PC to Coflow, the owner's computer-use agent, which works in the background without their mouse or keyboard. Use when the owner says "use coflow", "ask coflow", "do it on my PC", or when a task needs a desktop app that no other tool reaches (Calculator, Notepad, File Explorer, Settings, WhatsApp desktop, Excel, any installed program), a web page in their own browser with their sign-ins, or a video to watch and listen to. Not for anything in this project's code.
+description: Do tasks on the owner's Windows PC through Coflow, their computer-use agent, which works behind their window without their mouse or keyboard. Use it FIRST for anything in their own browser with their sign-ins (Brave, Chrome or Edge with the Coflow extension) such as reading or filling pages, admin panels like Shopify, uploads, console and network, zoom, tabs and window size; for any desktop app (File Explorer, Settings, Excel, WhatsApp desktop, Notepad, Calculator, any installed program); for watching or listening to a video; and for recording a GIF of a task. Also when the owner says use coflow, ask coflow or do it on my PC. Not for this project's code or files, which Claude Code edits directly.
 ---
 
 # Coflow
@@ -21,6 +21,13 @@ What it prints, and the exit code:
 - `QUESTION (the owner answers it in Coflow): ...`: it waits for the owner's click on its pill. Tell the owner what it asks and keep waiting; never answer for them.
 - `BUSY` or not running (2): one request at a time. If it is not running, ask the owner to start Coflow from the Start menu.
 - No answer in time (3): it may still be working.
+
+## Coflow or Claude in Chrome
+
+Coflow comes first for the owner's browser and desktop. Use Claude in Chrome instead only when:
+- Coflow is not running or stays busy (exit code 2 twice), or a request failed twice;
+- the task needs several tabs at the same time, or reads a frame from another site inside the page (a payment or sign-in box);
+- the owner names Claude in Chrome or a browser by its device name.
 
 ## Write good requests
 
