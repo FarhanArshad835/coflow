@@ -68,8 +68,12 @@ internal sealed partial class Engine
         return true;
     }
 
-    /// <summary>The window a request works in behind the owner's, for the frame drawn around it. 0 when there is none.</summary>
-    public nint WorkWindow => job is { Quiet: true, Borrowed: false, Ended: false } j && j.Behind != 0 && Native.IsWindow(j.Behind) ? j.Behind : 0;
+    /// <summary>
+    /// The window a request works in behind the owner's, for the frame drawn around it. 0 when there is none, and also
+    /// before the request went to a window or did anything: a program's request starts at the window used last, which may
+    /// only be where the owner was.
+    /// </summary>
+    public nint WorkWindow => job is { Quiet: true, Borrowed: false, Ended: false } j && j.Behind != 0 && (j.Opened != 0 || j.Mark.Steps > 0) && Native.IsWindow(j.Behind) ? j.Behind : 0;
 
     /// <summary>The owner pressed Take over on the frame: the window is theirs, the request stops and the window comes to the front.</summary>
     public void TakeOver()

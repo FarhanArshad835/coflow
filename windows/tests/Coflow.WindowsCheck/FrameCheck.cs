@@ -31,6 +31,21 @@ internal static class FrameCheck
     private static int fails;
     private static void Check(string name, bool ok, string detail = "") { Console.WriteLine($"{(ok ? "PASS" : "FAIL")} frame.{name}{(detail.Length > 0 ? ": " + detail : "")}"); if (!ok) fails++; }
 
+    /// <summary>The visible words of a window: its text blocks and buttons.</summary>
+    private static List<string> Words(System.Windows.DependencyObject root)
+    {
+        var all = new List<string>();
+        void Walk(object o)
+        {
+            if (o is System.Windows.UIElement { Visibility: not System.Windows.Visibility.Visible }) return;
+            if (o is System.Windows.Controls.TextBlock t && t.Text.Length > 0) all.Add(t.Text);
+            if (o is System.Windows.Controls.ContentControl { Content: string s }) all.Add(s);
+            if (o is System.Windows.DependencyObject d) foreach (var k in System.Windows.LogicalTreeHelper.GetChildren(d)) Walk(k);
+        }
+        Walk(root);
+        return all;
+    }
+
     private static bool Ours(nint h) => h != 0 && Native.Pid(h) == Environment.ProcessId && Native.IsWindowVisible(h);
 
     private static async Task<int> Go(string outDir, string browser)
@@ -39,7 +54,8 @@ internal static class FrameCheck
         File.WriteAllText(Path.Combine(outDir, "frame-trace.txt"), "");
         engine.Trace += t => File.AppendAllText(Path.Combine(outDir, "frame-trace.txt"), t + "\n");
         var frame = new WorkFrame(engine);
-        engine.Changed += frame.Update;
+        var pill = new Overlay();
+        engine.Changed += () => { frame.Update(); pill.Show(engine); };
         await engine.StartAsync();
         var up = Stopwatch.StartNew();
         while (!engine.ClaudeReady && up.Elapsed.TotalSeconds < 40) await Task.Delay(100);
@@ -81,6 +97,11 @@ internal static class FrameCheck
             Check("not top-most", ((long)Native.GetWindowLongPtr(edge, Native.GWL_EXSTYLE) & Native.WS_EX_TOPMOST) == 0 && ((long)Native.GetWindowLongPtr(badge, Native.GWL_EXSTYLE) & Native.WS_EX_TOPMOST) == 0);
             Check("frame lets clicks through", ((long)Native.GetWindowLongPtr(edge, Native.GWL_EXSTYLE) & Native.WS_EX_TRANSPARENT) != 0);
             Check("owner window not covered", Native.GetWindow(mine, Native.GW_HWNDPREV) != edge && Native.GetWindow(mine, Native.GW_HWNDPREV) != badge);
+            // The pill, which the owner always sees, has Take over too: the frame can be behind their window.
+            await Task.Delay(300);
+            var strip = new System.Windows.Interop.WindowInteropHelper(pill).Handle;
+            Check("pill takes clicks", strip != 0 && Native.IsWindowVisible(strip) && ((long)Native.GetWindowLongPtr(strip, Native.GWL_EXSTYLE) & Native.WS_EX_TRANSPARENT) == 0);
+            Check("pill names the window", Words(pill).Any(w => w == "Take over") && Words(pill).Any(w => w.StartsWith("in ", StringComparison.Ordinal)), string.Join(" / ", Words(pill)));
         }
 
         // The owner's click in the window the request works in is theirs and does not stop it.

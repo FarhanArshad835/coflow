@@ -137,6 +137,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         {
             overlay = new Overlay();
             overlay.Answered += yes => Engine.Reply(yes);
+            overlay.TakeOver += Engine.TakeOver;
         });
         // The frame around the window a request works in behind the owner's, with Take over.
         Try("work frame", () => frame = new WorkFrame(Engine));
