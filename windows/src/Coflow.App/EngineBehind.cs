@@ -98,6 +98,7 @@ internal sealed partial class Engine
         if (job is not { } j) return;
         var window = j.Behind;
         j.Result?.TrySetResult((false, "Stopped: the owner pressed Take over on the window this request was working in. Nothing more was done there."));
+        if (window == kept) kept = 0;
         Halt();
         if (window != 0 && Native.IsWindow(window)) Native.Raise(window);
     }
@@ -429,9 +430,12 @@ internal sealed partial class Engine
         j.Token.ThrowIfCancellationRequested();
         j.Acted();
         var user = Native.GetForegroundWindow();
-        // The browser window the owner works in stays theirs: this request gets its own.
-        if (browser && j.Touched && Apps.WindowsOf(Path.GetFileName(entry.Exe!)).Any(w => w.Window == user)
-            && await NewWindow(j, Native.ExePath(Native.Pid(user)), "") is { } own) { Work(j, own); return "opened " + o.Name + " in a new window"; }
+        // The browser window the owner works in stays theirs: this request gets Coflow's own, the one it kept or a new one.
+        if (browser && j.Touched && Apps.WindowsOf(Path.GetFileName(entry.Exe!)).Any(w => w.Window == user))
+        {
+            if (Kept(j, Path.GetFileName(entry.Exe!)) is { } mine) { Work(j, mine); return "went to Coflow's own " + o.Name + " window"; }
+            if (await NewWindow(j, Native.ExePath(Native.Pid(user)), "") is { } own) { Keep(own); Work(j, own); return "opened " + o.Name + " in a new window"; }
+        }
         var came = await apps.Open(entry, j.Token, () => j.Touched);
         if (came.Window == 0) return Launch.Record(Came.NotSeen, o.Name);
         Work(j, came.Window);
@@ -451,9 +455,64 @@ internal sealed partial class Engine
         await Settle(j, Safety.CheckWeb(w.Site, w.Query, j.Text, j.OnScreen), once: true);
         j.Token.ThrowIfCancellationRequested();
         j.Acted();
+        var did = w.Query.Length == 0 ? "opened " + w.Site : "searched " + w.Site;
+        if (Kept(j, Path.GetFileName(path)) is { } mine && await Go(j, mine, url.AbsoluteUri)) { Work(j, mine); return did + " in Coflow's browser window"; }
         if (await NewWindow(j, path, url.AbsoluteUri) is not { } own) throw new Miss("The browser did not show the page yet. Look at the windows list.");
+        Keep(own);
         Work(j, own);
-        return w.Query.Length == 0 ? "opened " + w.Site : "searched " + w.Site;
+        return did;
+    }
+
+    /// <summary>
+    /// The browser window Coflow opened for itself. Later pages and requests open in it, so windows do not pile up, and it
+    /// stays open after a request so the owner can see the result. It becomes the owner's, never reused or closed, when they
+    /// press Take over on it or type in it between requests.
+    /// </summary>
+    private nint kept;
+
+    /// <summary>The kept window, when it is still there, in this browser, and may be used by this request.</summary>
+    private nint? Kept(Job j, string exe)
+    {
+        if (kept == 0 || !Native.IsWindow(kept)) { kept = 0; return null; }
+        if (j.External && j.Owners.Contains(kept)) return null;
+        return Path.GetFileName(Native.ExePath(Native.Pid(kept)) ?? "").Equals(exe, StringComparison.OrdinalIgnoreCase) ? kept : null;
+    }
+
+    /// <summary>A new window of Coflow's own: the one it had before, still untouched by the owner, closes.</summary>
+    private void Keep(nint own)
+    {
+        if (kept != 0 && kept != own && Native.IsWindow(kept) && job?.Owners.Contains(kept) != true) Native.PostMessageW(kept, Native.WM_CLOSE, 0, 0);
+        kept = own;
+    }
+
+    /// <summary>
+    /// Opens an address in the kept window through the browser's own address bar, as a person would, without the mouse
+    /// and keyboard. False when there is no bar or the page did not start to change: a new window opens instead.
+    /// </summary>
+    private async Task<bool> Go(Job j, nint hwnd, string address)
+    {
+        Behind.Unfold(hwnd);
+        var bar = await Task.Run(() => screen.AddressBar(hwnd), j.Token);
+        if (bar is null) return false;
+        var r = bar.BoundingRectangle;
+        if (r.Width <= 0 || r.Height <= 0) return false;
+        var title = Native.Title(hwnd);
+        var set = await Task.Run(() =>
+        {
+            Behind.Click(hwnd, new PointD(r.X + r.Width / 2.0, r.Y + r.Height / 2.0));
+            Thread.Sleep(80);
+            return Behind.Stay(hwnd, () => screen.SetText(bar, address, true));
+        }, j.Token);
+        if (!set) return false;
+        await Task.Run(() => Behind.Key(hwnd, 0x0D), j.Token);
+        // The browser shows the address its own way once it goes there, or the page's title changes.
+        for (int n = 0; n < 40; n++)
+        {
+            await Task.Delay(100, j.Token);
+            if (!Native.IsWindow(hwnd)) return false;
+            if (Native.Title(hwnd) != title || await Task.Run(() => screen.TextOf(bar), j.Token) != address) return true;
+        }
+        return false;
     }
 
     /// <summary>A browser window of the request's own. The owner's window gets the front back when they are busy.</summary>

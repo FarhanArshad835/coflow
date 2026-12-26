@@ -341,8 +341,10 @@ internal sealed partial class Engine
     }
 
     /// <summary>The owner used the mouse or keyboard. While a question is open that is expected, so only Escape ends it.</summary>
-    public void Touched(bool escape, nint window = 0, bool switching = false)
+    public void Touched(bool escape, nint window = 0, bool switching = false, bool typed = false)
     {
+        // Typing in Coflow's browser window between requests makes it the owner's: it is not reused or closed any more.
+        if (typed && !switching && window != 0 && window == kept && job is null) kept = 0;
         if (Question is not null) { if (escape) Reply(false); return; }
         // In the background they may go on working in another window.
         if (Theirs(window, switching)) return;
