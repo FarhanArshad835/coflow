@@ -25,7 +25,7 @@ internal sealed partial class Engine
     /// <summary>
     /// A request from a program on this PC: it runs in the background, never in the asking program's own windows, every risky
     /// step waits for the owner's own yes, and the task ends with what it did. Null when Coflow is busy or not ready.
-    /// Which window is in front does not matter: a window is the owner's when they take it over with their own mouse or keyboard,
+    /// Which window is in front does not matter: a window is the owner's when they press Take over on the frame Coflow draws around it,
     /// and that stops the request.
     /// </summary>
     /// <param name="asker">The process that sent it, or 0 when not known.</param>
@@ -53,14 +53,32 @@ internal sealed partial class Engine
     /// <summary>The question Coflow waits for an answer to, if any.</summary>
     public string? Asking => Question;
 
-    /// <summary>True when the owner's click or key belongs to them alone and the request goes on.</summary>
+    /// <summary>
+    /// True when the owner's click or key belongs to them alone and the request goes on. In the background that is every
+    /// click and key, also in the window the request works in: only Take over on the frame around that window stops it.
+    /// Before the request works in the background, the window it uses in front is still the one that stops it.
+    /// </summary>
     private bool Theirs(nint window, bool switching)
     {
         if (!settings.Background || job is not { Borrowed: false } j || Listening) return false;
-        var work = j.Quiet ? j.Behind : j.Home?.Hwnd ?? 0;
+        if (j.Quiet) { j.Touched = true; return true; }
+        var work = j.Home?.Hwnd ?? 0;
         if (work == 0 || Quietly.Stops(switching, window, work, Behind.Top(work))) return false;
         j.Touched = true;
         return true;
+    }
+
+    /// <summary>The window a request works in behind the owner's, for the frame drawn around it. 0 when there is none.</summary>
+    public nint WorkWindow => job is { Quiet: true, Borrowed: false, Ended: false } j && j.Behind != 0 && Native.IsWindow(j.Behind) ? j.Behind : 0;
+
+    /// <summary>The owner pressed Take over on the frame: the window is theirs, the request stops and the window comes to the front.</summary>
+    public void TakeOver()
+    {
+        if (job is not { } j) return;
+        var window = j.Behind;
+        j.Result?.TrySetResult((false, "Stopped: the owner pressed Take over on the window this request was working in. Nothing more was done there."));
+        Halt();
+        if (window != 0 && Native.IsWindow(window)) Native.Raise(window);
     }
 
     /// <summary>Asks for the real mouse and keyboard once. After a yes the request goes on in front, as without background work.</summary>
@@ -111,7 +129,10 @@ internal sealed partial class Engine
                 if (Quietly.Key(k.Keys) is not { } vk) { await Borrow(j, "press " + string.Join("+", k.Keys)); return (false, null); }
                 NotBlocked(front);
                 var was = j.Field is { } f ? await Task.Run(() => screen.Current(f.Element), token) : null;
-                await Gate(j, step, null, was, front.Exe);
+                // Return in the browser's own address bar, on an address the request names, opens it as the web step would.
+                var named = vk == 0x0D && Browsers.Contains(front.Exe) && j.Field is { } bar && was is { IsField: true }
+                    && await Task.Run(() => !screen.InPage(bar.Element) && Safety.AddressInRequest(screen.TextOf(bar.Element), j.Text), token);
+                if (!named) await Gate(j, step, null, was, front.Exe);
                 token.ThrowIfCancellationRequested(); Same(front);
                 if (j.Selected && j.Field is { } full && vk is 0x08 or 0x2E) await Empty(j, full, front);
                 else await Task.Run(() => Behind.Key(front.Hwnd, vk), token);

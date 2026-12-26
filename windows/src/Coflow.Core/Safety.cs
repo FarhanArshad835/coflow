@@ -112,9 +112,15 @@ public static class Safety
     /// </summary>
     public static bool? SaidAddress(string site, string request)
     {
-        static string Bare(string w) => w.StartsWith("www.", StringComparison.Ordinal) ? w[4..] : w;
+        // "https://www.example.com/" is the same address as example.com.
+        static string Bare(string w)
+        {
+            foreach (var scheme in new[] { "https://", "http://" }) if (w.StartsWith(scheme, StringComparison.Ordinal)) w = w[scheme.Length..];
+            if (w.StartsWith("www.", StringComparison.Ordinal)) w = w[4..];
+            return w.TrimEnd('/');
+        }
         site = Bare(site.ToLowerInvariant());
-        var edge = ".,!?;:\"'()“”‘’".ToCharArray();
+        var edge = ".,!?;:\"'()“”‘’<>".ToCharArray();
         var words = request.ToLowerInvariant().Replace(" dot ", ".").Split((char[]?)null).Select(w => Bare(w.Trim(edge))).Where(w => w.Length > 0).ToList();
         if (words.Contains(site)) return true;
         var parts = site.Split('.', StringSplitOptions.RemoveEmptyEntries);
@@ -126,6 +132,26 @@ public static class Safety
             foreach (var w in words.Skip(start).Take(4)) { joined += w; if (joined == parts[0]) return false; }
         }
         return null;
+    }
+
+    /// <summary>
+    /// The text in a browser's own address bar is, whole, an address in the request, so Return there only opens what was asked
+    /// for, like the web step. Inline completion that added to it, or any other words, do not count.
+    /// </summary>
+    public static bool AddressInRequest(string? bar, string request)
+    {
+        static string Plain(string a)
+        {
+            a = a.Trim().ToLowerInvariant();
+            foreach (var scheme in new[] { "https://", "http://" }) if (a.StartsWith(scheme, StringComparison.Ordinal)) a = a[scheme.Length..];
+            if (a.StartsWith("www.", StringComparison.Ordinal)) a = a[4..];
+            return a.TrimEnd('/');
+        }
+        if (bar is null) return false;
+        var plain = Plain(bar);
+        if (plain.Length == 0 || plain.Any(char.IsWhiteSpace) || !plain.Split('/')[0].Contains('.')) return false;
+        var edge = ".,!?;:\"'()“”‘’<>".ToCharArray();
+        return request.Split((char[]?)null).Select(w => Plain(w.Trim(edge))).Any(w => w == plain);
     }
 
     /// <summary>Without questions, code apps get keys only when the owner's words or the app in front at the start point there.</summary>

@@ -457,6 +457,26 @@ internal sealed class Screen : IDisposable
     public bool IsWeb(AutomationElement el) => Read(el)?.Framework is "Chrome" or "Gecko";
 
     /// <summary>
+    /// The element is inside a page, not in the browser's own bars such as the address bar. Both report the browser's
+    /// framework, so only a page document above it tells them apart. In doubt it counts as the page.
+    /// </summary>
+    public bool InPage(AutomationElement el)
+    {
+        try
+        {
+            var walk = walker.GetParent(el);
+            for (int n = 0; n < 60 && walk is not null; n++)
+            {
+                if (Read(walk) is { } i && i.Type == ControlType.Document && IsPage(i)) return true;
+                walk = walker.GetParent(walk);
+            }
+            // Reached the top without a page: the browser's own bar. Still climbing after 60: not known.
+            return walk is not null;
+        }
+        catch (Exception) { return true; }
+    }
+
+    /// <summary>
     /// Chooses an entry of an open drop-down. One that is chosen already stays: pressing it again moves some browsers to the
     /// next one. False when the list does not take it this way.
     /// </summary>

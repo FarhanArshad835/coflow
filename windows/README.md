@@ -23,7 +23,7 @@ Coflow is a Mac app first. This folder holds the Windows version, which is newer
 - Work inside web pages in Brave, Chrome or Edge with the Coflow extension: whole pages, forms, lists, keys with modifiers, drag, uploads, console, network, tabs, zoom and scripts. See [The browser extension](#the-browser-extension).
 - Record what it does as a GIF in Pictures\Coflow: ask it to record.
 - Size, move, maximize, restore and minimize windows directly, without the mouse, also behind your window.
-- Claude Code on this PC can hand it tasks: Coflow puts its `coflow` skill in `%USERPROFILE%\.claude\skills` and keeps it up to date (delete the last line of that SKILL.md to keep your own changes). A request from a program never acts in that program's own windows; any other window, in front or behind, it may use until you take it over.
+- Claude Code on this PC can hand it tasks: Coflow puts its `coflow` skill in `%USERPROFILE%\.claude\skills` and keeps it up to date (delete the last line of that SKILL.md to keep your own changes). A request from a program never acts in that program's own windows; any other window, in front or behind, it may use. While it works in a window, an orange frame goes around it with a "Coflow is working here" badge; your own clicks and keys there do not stop it, only the badge's Take over button does.
 - A pill at the bottom of the screen shows what it does. It stays on one screen for a whole request and is left out of screenshots and screen recordings.
 - Problems are written to `%LOCALAPPDATA%\Coflow\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
 - Timings of each request (speech, screen reads, Claude, first action), never your words, are written to `timings.jsonl` in the same folder.

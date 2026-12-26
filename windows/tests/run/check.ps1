@@ -4,10 +4,11 @@
 #   ... -Check video -Case edges                                                           the 16 video edge cases
 #   ... -Check traps                                                                       the shop traps, two runs each
 #   ... -Check edges | serve | shop -Case 3
+#   ... -Check frame                                                                       the frame and Take over around the work window
 # Needs Claude Code signed in, Brave (or -Browser), and for video Coflow's speech models (set up in Coflow first).
 # Runs that play sound never run side by side: their sound would mix.
 param(
-    [ValidateSet('bridge', 'video', 'traps', 'edges', 'serve', 'shop')][string]$Check = 'bridge',
+    [ValidateSet('bridge', 'video', 'traps', 'edges', 'serve', 'shop', 'frame')][string]$Check = 'bridge',
     [string]$Case = '',
     [int]$Seconds = 900,
     [string]$Browser = "$env:LOCALAPPDATA\BraveSoftware\Brave-Browser\Application\brave.exe",
@@ -45,6 +46,7 @@ switch ($Check) {
         $env:COFLOW_TEST_TRACK = Join-Path $sounds 'track.wav'; $env:COFLOW_TEST_DISTRACT = Join-Path $sounds 'distract.wav'
         Hidden 'video' "--video `"$Browser`" --case $(if ($Case) { $Case } else { 'all' })" $Seconds
     }
+    'frame' { Hidden 'frame' "--frame `"$Browser`"" 150 }
     'edges' { Hidden 'edges' "--edges `"$Browser`"" 300 }
     'shop' { Hidden "shop-$Case" "--shop `"$Browser`" --case $(if ($Case) { $Case } else { '1' })" 150 }
     'traps' {

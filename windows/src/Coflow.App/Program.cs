@@ -72,6 +72,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     public Settings Settings { get; } = Settings.Load();
     public Engine Engine { get; private set; } = null!;
     private Overlay? overlay;
+    private WorkFrame? frame;
     private AskBox? ask;
     private SettingsWindow? window;
     private Tray? tray;
@@ -121,7 +122,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         Try("engine", () =>
         {
             Engine = new Engine(Settings);
-            Engine.Changed += () => { overlay?.Show(Engine); window?.Refresh(); };
+            Engine.Changed += () => { overlay?.Show(Engine); frame?.Update(); window?.Refresh(); };
             Engine.Halted += () => { CancelTalk(); speech.Stop(); };
             Engine.AppsLoaded += names => ui.BeginInvoke(() => speech.Vocabulary = names);
             asks = new AskServer(Engine, ui); asks.Start();
@@ -137,6 +138,8 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             overlay = new Overlay();
             overlay.Answered += yes => Engine.Reply(yes);
         });
+        // The frame around the window a request works in behind the owner's, with Take over.
+        Try("work frame", () => frame = new WorkFrame(Engine));
         Try("typed box", () =>
         {
             ask = new AskBox();

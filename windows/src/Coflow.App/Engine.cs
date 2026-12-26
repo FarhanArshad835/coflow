@@ -352,7 +352,12 @@ internal sealed partial class Engine
     /// <summary>The owner ends everything that runs.</summary>
     public void Halt()
     {
-        if (job is { } j) { j.Mark.Stopped = true; Log(j); }
+        if (job is { } j)
+        {
+            j.Mark.Stopped = true; Log(j);
+            // A program that asked waits for an answer: without one it waits until its own time runs out.
+            j.Result?.TrySetResult((false, "Stopped: the owner clicked or typed in the window this request was working in, or pressed stop. Nothing more was done."));
+        }
         Stop();
         Finish("Stopped");
     }
@@ -361,7 +366,7 @@ internal sealed partial class Engine
     public void Stop()
     {
         Generation++;
-        if (job is { } j) { j.Ended = true; j.Cts.Cancel(); }
+        if (job is { } j) { j.Ended = true; j.Cts.Cancel(); j.Result?.TrySetResult((false, "Stopped: Coflow was stopped, locked or closed. Nothing more was done.")); }
         job = null;
         waiting.Clear();
         early = null;
@@ -572,6 +577,8 @@ internal sealed partial class Engine
         }
         finally
         {
+            // Every way out answers a program that asked, also one this code does not know of yet.
+            j.Result?.TrySetResult((false, "Stopped before it was done."));
             lastTurn = clock.ElapsedMilliseconds;
             if (j.Looks > 0) ForgetSoon();
         }

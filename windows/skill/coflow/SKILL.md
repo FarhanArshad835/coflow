@@ -17,7 +17,7 @@ Optional: `-Seconds 300` for a long task (default 180).
 
 What it prints, and the exit code:
 - `DONE: ...` (0): what it did and what the screen shows now. It also says here when it refused something.
-- `NOT DONE: ...` (1): it stopped; the text says why.
+- `NOT DONE: ...` (1): it stopped; the text says why (also when the owner pressed Take over).
 - `QUESTION (the owner answers it in Coflow): ...`: it waits for the owner's click on its pill. Tell the owner what it asks and keep waiting; never answer for them.
 - `BUSY` or not running (2): one request at a time. If it is not running, ask the owner to start Coflow from the Start menu.
 - No answer in time (3): it may still be working.
@@ -33,7 +33,7 @@ Coflow comes first for the owner's browser and desktop. Use Claude in Chrome ins
 
 - Name the app and say the whole task in one request: "open Notepad, write a shopping list with milk, eggs and bread", not three requests.
 - Ask for what you need back: "then tell me the total".
-- Coflow never acts in the windows of the program that sends the request (the editor with this chat), so do not ask it to. Any other window it can use, in front or behind. A window becomes the owner's when they take it over with their own mouse or keyboard; that stops the request.
+- Coflow never acts in the windows of the program that sends the request (the editor with this chat), so do not ask it to. Any other window it can use, in front or behind. While it works in a window, an orange frame goes around that window with a Take over button. The owner's clicks and keys there do not stop it; only Take over does, and the answer then says so.
 - It sizes, moves, maximizes, restores and minimizes windows directly, without the mouse ("make the Brave window 800 by 750"). Apps have a smallest size (Brave about 630 wide); it says when it stopped there.
 - Shortcuts with Ctrl, Alt or Win cannot be sent behind the owner's window. Coflow does the same with clicks (a browser's menu has zoom, find, print, history), so ask for the result ("set the page zoom to 125%"), not the keys.
 - In Brave, Chrome or Edge with the Coflow extension (the owner loads it once: tray menu, Set up the browser extension), Coflow reads and uses the page itself: whole-page text and controls, forms and lists in one turn, keys with modifiers, drag, uploads, console, network, zoom, tabs and scripts. A script and an upload ask the owner on the pill first. Ask for the outcome ("fill the order form with ... and save", "what does the console say").
