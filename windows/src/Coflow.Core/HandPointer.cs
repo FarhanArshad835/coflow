@@ -16,7 +16,9 @@ public readonly record struct HandAct(HandActKind Kind, PointD At, int Wheel = 0
 public sealed class HandPointer
 {
     // Distances are in hand sizes (wrist to middle knuckle), so they hold near and far from the camera.
-    private const double Closed = 0.28, Opened = 0.42;
+    // A relaxed hand keeps thumb and finger only 0.3 to 0.45 apart and drifts closer, so distance alone is no pinch:
+    // a pinch also closes by itself (Fell), and it ends when the fingers part again (Part), not at a fixed distance.
+    private const double Closed = 0.22, Opened = 0.42, Fell = 0.16, Part = 0.13, Relaxed = 0.27;
     /// <summary>A hand must be held open and calm this long before it gets the pointer. A hand on its way to a cup does not.</summary>
     private const double ArmTime = 0.35, ArmSpeed = 1.2;
     private const double LostGrace = 0.3;
@@ -45,6 +47,8 @@ public sealed class HandPointer
 
     private readonly RectD bounds;
     private readonly List<Past> past = new();
+    private readonly List<(double Time, double Left, double Right)> gaps = new();
+    private double low;
     private Euro fx, fy;
     private PointD at, hand, sum, slacked, lastDown, held;
     private bool tracked, left, right, drag;
@@ -72,8 +76,22 @@ public sealed class HandPointer
         left = right = drag = Armed = tracked = false;
         calm = double.NaN; mode = next = Pose.Rest; count = 0; wheel = 0;
         beforeLeft = beforeRight = 9;
-        past.Clear();
+        past.Clear(); gaps.Clear();
         return acts;
+    }
+
+    /// <summary>The fingers closed on purpose: near now, clearly wider a moment ago, and not just one odd picture.</summary>
+    private bool Pinched(double now, Func<(double Time, double Left, double Right), double> gap)
+    {
+        var n = gaps.Count;
+        if (n < 3) return false;
+        double g = gap(gaps[n - 1]), g1 = gap(gaps[n - 2]), g2 = gap(gaps[n - 3]);
+        if (g >= Closed || now - gaps[n - 3].Time > 0.25) return false;
+        double Widest(double s) => gaps.Where(q => now - q.Time <= s).Max(gap);
+        var closing = g < g1 && g1 < g2 && g1 < Opened + 0.1;
+        if ((closing || g1 < Closed + 0.03) && Widest(0.4) - g >= Fell) return true;
+        // A slow, careful pinch: the fingers really touch, and stay.
+        return g < 0.14 && g1 < 0.14 && g2 < 0.14 && Widest(1) - g >= Fell;
     }
 
     private static double D(PointD a, PointD b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
@@ -97,8 +115,8 @@ public sealed class HandPointer
             // One lost picture must not drop a file that is being dragged.
             if (now - seen > LostGrace) return LetGo();
             // A single closed picture before a gap proves nothing. Fingers seen on their way to a pinch still count.
-            if (left) beforeLeft = 0; else if (beforeLeft < Closed) beforeLeft = 9;
-            if (!right && beforeRight < Closed) beforeRight = 9;
+            if (left) beforeLeft = 0;
+            else if (gaps.Count > 0 && Math.Min(gaps[^1].Left, gaps[^1].Right) < Closed + 0.03) gaps.RemoveAt(gaps.Count - 1);
             return [];
         }
         // The camera stalled: whatever the hand did meanwhile is unknown.
@@ -133,10 +151,11 @@ public sealed class HandPointer
         double li = D(p[4], p[8]) / scale, ri = D(p[4], p[12]) / scale;
         double wasLeft = beforeLeft, wasRight = beforeRight;
         beforeLeft = li; beforeRight = ri;
+        gaps.Add((now, li, ri)); gaps.RemoveAll(q => now - q.Time > 1);
 
         if (!Armed)
         {
-            var open = index && middle && ring && li > Opened && ri > Opened;
+            var open = index && middle && ring && li > Relaxed && ri > Relaxed;
             var speed = Math.Sqrt(sx * sx + sy * sy) / dt;
             if (!open || speed > ArmSpeed) { calm = double.NaN; return []; }
             if (double.IsNaN(calm)) calm = now;
@@ -159,8 +178,10 @@ public sealed class HandPointer
 
         if (left)
         {
-            // Closed now, or one odd picture: only an opening seen twice, or on its way already, lets go.
-            if (li > Opened && wasLeft > Closed)
+            // One odd picture does not let go: the fingers must have parted in two.
+            var part = Math.Max(Relaxed - 0.02, low + Part);
+            low = Math.Min(low + 0.05 * dt, li);
+            if (li > part && wasLeft > part || li > Opened + 0.1 && wasLeft > low + Part / 2)
             {
                 if (drag) Go(Before(now, q => q.Left, opening: true));
                 acts.Add(new(HandActKind.LeftUp, at));
@@ -169,20 +190,20 @@ public sealed class HandPointer
                 return acts;
             }
             held = new(held.X + mx, held.Y + my);
-            if (!drag && Math.Sqrt(held.X * held.X + held.Y * held.Y) > DragStart) drag = true;
+            // A quick click with a moving hand is still a click.
+            if (!drag && now - lastDownAt > 0.2 && Math.Sqrt(held.X * held.X + held.Y * held.Y) > DragStart) drag = true;
             else if (drag) Go(new(at.X + mx * gain, at.Y + my * gain));
         }
         else if (right)
         {
-            if (ri > Opened) { right = false; past.Clear(); }
+            if (ri > Relaxed + 0.03) { right = false; past.Clear(); }
         }
         else if (mode == Pose.Move)
         {
             // A closing fist also brings the thumb to the index finger, so other fingers must still be out.
             var others = (Up(12, 10, 0.98) ? 1 : 0) + (Up(16, 14, 0.98) ? 1 : 0) + (Up(20, 18, 0.98) ? 1 : 0);
-            // One wild picture is not a pinch: it was closing before, or it is still closed in the next picture.
-            var isLeft = li < Closed && li <= ri && wasLeft < Opened + 0.1 && others >= 2;
-            var isRight = ri < Closed && ri < li && wasRight < Opened + 0.1 && index && little;
+            var isLeft = li <= ri && others >= 2 && Pinched(now, q => q.Left);
+            var isRight = ri < li && index && little && Pinched(now, q => q.Right);
             if (isLeft || isRight)
             {
                 // Pinching pushes the hand, so the click goes where the pointer was before the fingers moved.
@@ -192,7 +213,7 @@ public sealed class HandPointer
                 if (isLeft)
                 {
                     acts.Add(new(HandActKind.LeftDown, at));
-                    left = true; drag = false; held = default; lastDown = at; lastDownAt = now;
+                    left = true; low = li; drag = false; held = default; lastDown = at; lastDownAt = now;
                 }
                 else { acts.Add(new(HandActKind.RightClick, at)); right = true; }
                 past.Clear();
@@ -201,8 +222,7 @@ public sealed class HandPointer
             // Changing shape: the palm's place means nothing until the new shape is clear.
             if (pose == Pose.Move)
             {
-                // Nearly pinched: the owner aims, so the pointer slows down.
-                var near = Math.Clamp((Math.Min(li, ri) - Closed) / 0.25, 0.15, 1);
+                var near = 1.0;
                 // The fingers are snapping shut: this movement is the pinch pushing the hand, not the owner steering.
                 if (li < wasLeft - 0.1 && wasLeft < 8 || ri < wasRight - 0.1 && wasRight < 8) near = 0.05;
                 Go(new(at.X + mx * gain * near, at.Y + my * gain * near));

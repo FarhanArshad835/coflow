@@ -5,7 +5,7 @@ using static Coflow.App.Native;
 namespace Coflow.App;
 
 /// <summary>What the hand mouse sees right now, for the owner's eyes and for the practice numbers.</summary>
-internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs);
+internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer);
 
 /// <summary>
 /// The owner's hand as their mouse. Off until they turn it on. Its events carry their own mark, so the hooks count a hand's
@@ -167,7 +167,7 @@ internal sealed class HandMouse : IDisposable
                 Do(acts);
                 steering = armed = pointer.Armed; holding = pointer.Holding;
             }
-            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000));
+            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor));
         }
     }
 

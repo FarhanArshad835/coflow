@@ -28,7 +28,8 @@ internal sealed class HandPractice : Window
     private readonly List<string> track = new();
     private readonly List<object> results = new();
     private string? way; private int n, missed; private double shown; private PointD middle; private readonly List<(double Size, double Seconds, int Misses)> hits = new();
-    private bool byHand;
+    private volatile bool byHand; private PointD goal; private double goalSize;
+    private readonly List<string> events = new();
 
     private static string Folder => System.IO.Path.Combine(Settings.LocalFolder, "hand");
 
@@ -85,6 +86,7 @@ internal sealed class HandPractice : Window
         }
         dot.Width = dot.Height = size; Canvas.SetLeft(dot, middle.X - size / 2); Canvas.SetTop(dot, middle.Y - size / 2);
         dot.Visibility = Visibility.Visible; shown = HandCamera.Now; missed = 0;
+        var on = field.PointToScreen(new Point(middle.X, middle.Y)); lock (door) { goal = new(on.X, on.Y); goalSize = size * scale; }
     }
 
     private void Down(object sender, MouseButtonEventArgs e)
@@ -92,7 +94,8 @@ internal sealed class HandPractice : Window
         if (way is null || dot.Visibility != Visibility.Visible) return;
         // Only clicks made the way that is being scored.
         if (way == "hand" != byHand) return;
-        var p = e.GetPosition(field);
+        var p = e.GetPosition(field); var at = field.PointToScreen(p);
+        lock (door) events.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{way},{HandCamera.Now:0.0000},{at.X:0},{at.Y:0},{goal.X:0},{goal.Y:0},{goalSize:0}"));
         if (Math.Sqrt(Math.Pow(p.X - middle.X, 2) + Math.Pow(p.Y - middle.Y, 2)) > dot.Width / 2) { missed++; return; }
         hits.Add((dot.Width, HandCamera.Now - shown, missed));
         if (++n < Dots) { Place(); return; }
@@ -106,7 +109,7 @@ internal sealed class HandPractice : Window
     private void Look(HandView v)
     {
         // Points only while a round with the hand runs, to tune the steadiness.
-        if (way == "hand" && v.Points is { } q) lock (door) track.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.Time:0.0000},{v.LateMs:0.0},{(v.Armed ? 1 : 0)},{(v.Holding ? 1 : 0)},") + string.Join(",", q.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.X:0.00},{p.Y:0.00}"))));
+        if (way == "hand" && v.Points is { } q) lock (door) track.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.Time:0.0000},{v.LateMs:0.0},{(v.Armed ? 1 : 0)},{(v.Holding ? 1 : 0)},") + string.Join(",", q.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.X:0.00},{p.Y:0.00}"))) + string.Create(System.Globalization.CultureInfo.InvariantCulture, $",{v.Reach:0.00},{v.Pointer.X:0},{v.Pointer.Y:0},{goal.X:0},{goal.Y:0},{goalSize:0}"));
         byHand = v.Armed || v.Holding;
         Dispatcher.BeginInvoke(() =>
         {
@@ -126,7 +129,7 @@ internal sealed class HandPractice : Window
         {
             Directory.CreateDirectory(Folder);
             File.WriteAllText(System.IO.Path.Combine(Folder, "practice.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
-            lock (door) File.WriteAllLines(System.IO.Path.Combine(Folder, "points.csv"), track);
+            lock (door) { File.WriteAllLines(System.IO.Path.Combine(Folder, "points.csv"), track); File.WriteAllLines(System.IO.Path.Combine(Folder, "clicks.csv"), events); }
         }
         catch (Exception e) { Native.Log("hand practice", e); }
     }

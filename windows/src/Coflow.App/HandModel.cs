@@ -128,6 +128,8 @@ internal sealed class HandModel : IDisposable
     /// <summary>A hand is being followed, so the next picture is cheap.</summary>
     public bool Following => look is not null;
     public double Sure { get; private set; }
+    /// <summary>Thumb to index finger in the model's own 3D guess, in centimetres. Only measured for now.</summary>
+    public double Reach { get; private set; }
 
     public PointD[]? Find(CameraPicture picture)
     {
@@ -204,6 +206,7 @@ internal sealed class HandModel : IDisposable
             for (var x = 0; x < S; x++) { var o = Out(x, y); Pixel(p, o.X, o.Y, hand.Input.AsSpan((y * S + x) * 3, 3)); }
         var found = hand.Run();
         Sure = found[1][0];
+        var w = found[3]; Reach = 100 * Math.Sqrt(Math.Pow(w[12] - w[24], 2) + Math.Pow(w[13] - w[25], 2) + Math.Pow(w[14] - w[26], 2));
         var points = new PointD[21];
         for (var i = 0; i < 21; i++) points[i] = Out(found[0][i * 3], found[0][i * 3 + 1]);
         return points;

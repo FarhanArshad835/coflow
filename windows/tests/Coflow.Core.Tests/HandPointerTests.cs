@@ -260,6 +260,25 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         Assert.True(worst <= 6, $"{worst}");
     }
 
+    /// <summary>From a real round: a relaxed hand keeps thumb and finger 0.3 to 0.45 apart and drifts. That made wrong clicks and stuck buttons.</summary>
+    [Fact]
+    public void ARelaxedHandDriftsWithoutClickingAndItsClicksEnd()
+    {
+        int wrong = 0, clicks = 0; double longest = 0;
+        for (var i = 0; i < 60; i++)
+        {
+            var s = Ready(i); s.Lose = 0.02; s.Noise = 1.5; double rest = 0.6;
+            for (var k = 0; k < 600; k++) { rest = Math.Clamp(rest + 0.006 * s.Gauss(), 0.52, 0.7); s.Left = rest; s.Hand = new(s.Hand.X + s.Gauss(), s.Hand.Y); s.Tick(); }
+            wrong += s.Count(HandActKind.LeftDown); s.Acts.Clear();
+            s.Left = 0.5; s.Hold(0.4);
+            foreach (var q in new[] { 0.65, 0.85, 1, 1, 0.9, 0.7, 0.6, 0.6, 0.6, 0.6, 0.6 }) { s.Left = q; s.Tick(); }
+            var d = s.Acts.Where(a => a.A.Kind == HandActKind.LeftDown).ToList(); var u = s.Acts.Where(a => a.A.Kind == HandActKind.LeftUp).ToList();
+            if (d.Count == 1 && u.Count == 1) { clicks++; longest = Math.Max(longest, u[0].T - d[0].T); }
+        }
+        log.WriteLine($"relaxed hand: {wrong} wrong clicks in 20 minutes, {clicks} of 60 real clicks, longest press {longest:0.00}s");
+        Assert.Equal(0, wrong); Assert.True(clicks >= 58, $"{clicks}"); Assert.True(longest < 0.35, $"{longest}");
+    }
+
     [Fact]
     public void TwoBadPicturesAroundAGapAreNotAPinch()
     {
