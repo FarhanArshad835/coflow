@@ -79,13 +79,13 @@ public sealed class HandPointer
         left = right = drag = Armed = tracked = false;
         calm = double.NaN; mode = next = Pose.Rest; count = 0; wheel = 0;
         beforeLeft = beforeRight = 9;
-        past.Clear(); gaps.Clear(); ways.Clear();
+        past.Clear(); gaps.Clear(); ways.Clear(); openSince = double.NaN;
         return acts;
     }
 
     private const double TapNear = 0.32, TapFell = 0.25, SmallNear = 0.2, SmallPart = 0.62, SmallFell = 0.1, Bounce = 0.06, Quick = 0.1;
     /// <summary>The last pinch was a tap that is over already. And how far apart the fingers rested before it.</summary>
-    private bool tapped; private double rested;
+    private bool tapped; private double rested, openSince = double.NaN;
     private readonly List<(double Time, PointD At)> ways = new();
 
     /// <summary>The hand is aiming, not travelling. Clicks are made at rest, so small signs count only then.</summary>
@@ -95,8 +95,13 @@ public sealed class HandPointer
         return from >= 0 && ways.Count - from >= 4 && ways[^1].Time - ways[from].Time > 0.12 && D(ways[from].At, ways[^1].At) < 0.12;
     }
 
+    /// <summary>What the camera measures when this owner's fingers really touch: it is not zero, and it differs from hand to hand. Learned in the lesson.</summary>
+    public double LeftTouch { get; set; } = 0.21;
+    public double RightTouch { get; set; } = 0.35;
+    private const double LeftRoom = 0.06, RightRoom = 0.1;
+
     /// <summary>The fingers closed on purpose: near now, clearly wider a moment ago, and not just one odd picture.</summary>
-    private bool Pinched(double now, Func<(double Time, double Left, double Right), double> gap)
+    private bool Pinched(double now, Func<(double Time, double Left, double Right), double> gap, double closed)
     {
         var n = gaps.Count;
         if (n < 3) return false;
@@ -124,9 +129,9 @@ public sealed class HandPointer
                 if (g < SmallPart * usual && g1 < (SmallPart + 0.12) * usual && usual - g >= SmallFell && gaps.Skip(n - 6).Take(3).Average(gap) - (g + g1) / 2 >= Quick) { rested = usual; return true; }
             }
         }
-        if (g >= Closed) return false;
-        var closing = g < g1 && g1 < g2 && g1 < Opened + 0.1;
-        if ((closing || g1 < Closed + 0.03) && Widest(0.3) - g >= Fell) return true;
+        if (g >= closed) return false;
+        var closing = g < g1 && g1 < g2 && g1 < closed + 0.25;
+        if ((closing || g1 < closed + 0.03) && Widest(0.3) - g >= Fell) return true;
         // A slow, careful pinch: the fingers really touch, and stay.
         return g < 0.14 && g1 < 0.14 && g2 < 0.14 && Widest(1) - g >= Fell;
     }
@@ -188,6 +193,7 @@ public sealed class HandPointer
         count = pose == next ? count + 1 : 1;
         next = pose;
         if (!left && count >= 3 && mode != next) { mode = next; wheel = 0; }
+        if (pose != Pose.Move || double.IsNaN(openSince)) openSince = pose == Pose.Move ? now : double.NaN;
 
         double li = D(p[4], p[8]) / scale, ri = D(p[4], p[12]) / scale;
         double wasLeft = beforeLeft, wasRight = beforeRight;
@@ -240,14 +246,15 @@ public sealed class HandPointer
         }
         else if (right)
         {
-            if (ri > Relaxed + 0.03) { right = false; past.Clear(); }
+            if (ri > RightTouch + 0.16) { right = false; past.Clear(); }
         }
         else if (mode == Pose.Move)
         {
             // A closing fist also brings the thumb to the index finger, so other fingers must still be out.
             var others = (Up(12, 10, 0.98) ? 1 : 0) + (Up(16, 14, 0.98) ? 1 : 0) + (Up(20, 18, 0.98) ? 1 : 0);
-            var isLeft = li <= ri && others >= 2 && Pinched(now, q => q.Left);
-            var isRight = ri < li && index && little && Pinched(now, q => q.Right);
+            var isLeft = li - LeftTouch <= ri - RightTouch + 0.02 && others >= 2 && Pinched(now, q => q.Left, LeftTouch + LeftRoom);
+            // The middle finger never comes as close as the index finger, so its sign is weaker: only from a hand that is open and still already.
+            var isRight = !isLeft && ri < li && Still(now) && now - openSince > 0.5 && (Up(8, 6, 0.98) ? 1 : 0) + (Up(16, 14, 0.98) ? 1 : 0) + (Up(20, 18, 0.98) ? 1 : 0) >= 2 && Pinched(now, q => q.Right, RightTouch + RightRoom);
             if (isLeft || isRight)
             {
                 // Pinching pushes the hand, so the click goes where the pointer was before the fingers moved.

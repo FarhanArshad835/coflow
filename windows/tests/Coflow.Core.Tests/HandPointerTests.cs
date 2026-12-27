@@ -333,6 +333,25 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         Assert.True(taps >= 0.95 * n, $"taps {taps}"); Assert.True(small >= 0.85 * n, $"small {small}"); Assert.Equal(0, opened);
     }
 
+    /// <summary>From the owner's lesson: touching fingers measure 0.17 to 0.26 with the index finger and 0.29 to 0.46 with the middle finger, never zero.</summary>
+    [Fact]
+    public void FingersThatTouchButDoNotMeasureZeroStillClick()
+    {
+        int clicks = 0, rights = 0, other = 0, n = 200;
+        for (var i = 0; i < n; i++)
+        {
+            var s = Ready(i); s.Noise = 1.2; s.Left = 0.55; s.Hold(0.7); s.Acts.Clear();
+            foreach (var q in new[] { 0.6, 0.72, 0.78, 0.785, 0.78, 0.65, 0.55 }) { s.Left = q; s.Tick(); }
+            s.Hold(0.3); if (s.Count(HandActKind.LeftDown) == 1 && !s.Down) clicks++; other += s.Count(HandActKind.RightClick);
+
+            var r = Ready(i); r.Noise = 1.2; r.Right = 0.3; r.Hold(0.8); r.Acts.Clear();
+            foreach (var q in new[] { 0.4, 0.55, 0.65, 0.68, 0.67, 0.5, 0.3 }) { r.Right = q; r.Tick(); }
+            r.Hold(0.3); if (r.Count(HandActKind.RightClick) == 1) rights++; other += r.Count(HandActKind.LeftDown);
+        }
+        log.WriteLine($"touch that measures 0.24: {clicks}/{n} clicks, 0.36: {rights}/{n} right-clicks, mixed up {other}");
+        Assert.True(clicks >= 0.95 * n, $"{clicks}"); Assert.True(rights >= 0.95 * n, $"{rights}"); Assert.Equal(0, other);
+    }
+
     [Fact]
     public void TwoBadPicturesAroundAGapAreNotAPinch()
     {
