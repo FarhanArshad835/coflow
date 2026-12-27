@@ -94,6 +94,25 @@ internal static class HandCheck
         Console.WriteLine(seen.Count < 4 ? $"{camera.Name}: the picture hardly changed ({seen.Count} of {times}). Is the camera pointing at the window?" : $"{camera.Name}: whole delay {seen[seen.Count / 2]:0} ms (from {seen[0]:0} to {seen[^1]:0}), seen {seen.Count} of {times} times"); return 0;
     }
 
+    /// <summary>Why a desk camera sees no hand: is the picture alive and bright, and in which turn is a hand found. Only numbers.</summary>
+    public static async Task<int> DeskLook(string name, int seconds)
+    {
+        using var model = new HandModel(); await using var camera = new HandCamera(name); await camera.Open(); int n = 0, same = 0; ulong sum = 0; double light = 0; var found = new Dictionary<string, (int Seen, int Asked, List<double> Way, List<double> Thumb, List<double> Size, List<double> Step)>(); PointD wrist = default;
+        for (var end = HandCamera.Now + seconds; HandCamera.Now < end;)
+        {
+            if (camera.Next(500) is not { } p) continue;
+            n++; ulong now = 0; long all = 0; var count = 0; for (var i = 0; i < p.RawWidth * p.RawHeight; i += 997) { now = now * 31 + p.Data[i]; all += p.Data[i]; count++; } if (now == sum) same++; sum = now; light += all / (double)count;
+            var (key, view) = ((n / 15) % 5) switch { 0 => ("turn 0", p with { Above = true }), 1 => ("turn 90", p with { Above = true, Turn = 1 }), 2 => ("turn 180", p with { Above = true, Turn = 2 }), 3 => ("turn 270", p with { Above = true, Turn = 3 }), _ => ("mirrored", p with { Above = true, Flip = true }) };
+            if (n % 15 == 0) model.Forget(); if (!found.TryGetValue(key, out var f)) f = (0, 0, [], [], [], []);
+            var q = model.Find(view); f.Asked++; if (q is not null) { f.Seen++; double dx = q[9].X - q[0].X, dy = q[9].Y - q[0].Y, size = Math.Sqrt(dx * dx + dy * dy); f.Way.Add(Math.Atan2(dx, -dy) * 180 / Math.PI); f.Thumb.Add(CameraPicture.ThumbSide(q)); f.Size.Add(size); if (n % 15 > 1) f.Step.Add(Math.Sqrt(Math.Pow(q[0].X - wrist.X, 2) + Math.Pow(q[0].Y - wrist.Y, 2)) / size); wrist = q[0]; }
+            found[key] = f;
+        }
+        static string M(List<double> l, string f) => l.Count == 0 ? "-" : l.Order().ElementAt(l.Count / 2).ToString(f);
+        Console.WriteLine($"{camera.Name}: {n} pictures, {same} the same as the one before, brightness {light / Math.Max(1, n):0} of 255");
+        foreach (var (k, f) in found) Console.WriteLine($"  {k}: a hand in {f.Seen} of {f.Asked}, fingers {M(f.Way, "0")} degrees from up, thumb {M(f.Thumb, "0.00")}, size {M(f.Size, "0")} px, moves {M(f.Step, "0.000")} of a hand from picture to picture");
+        return 0;
+    }
+
     /// <summary>However the phone lies above the desk, the far side comes out on top, right stays right, and nothing is mirrored.</summary>
     public static int Turns()
     {

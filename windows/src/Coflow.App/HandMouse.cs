@@ -5,7 +5,7 @@ using static Coflow.App.Native;
 namespace Coflow.App;
 
 /// <summary>What the hand mouse sees right now, for the owner's eyes and for the practice numbers.</summary>
-internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World);
+internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World, bool Learning = false);
 
 /// <summary>
 /// The owner's hand as their mouse. Off until they turn it on. Its events carry their own mark, so the hooks count a hand's
@@ -227,6 +227,7 @@ internal sealed class HandMouse : IDisposable
             {
                 // However the phone lies: the fingers of a hand at rest point away from its owner. A hand that is still coming in says nothing.
                 double size = Math.Max(1, Math.Sqrt(Math.Pow(lies[9].X - lies[0].X, 2) + Math.Pow(lies[9].Y - lies[0].Y, 2))), far = Math.Sqrt(Math.Pow(lies[0].X - wrist.X, 2) + Math.Pow(lies[0].Y - wrist.Y, 2)) / size;
+                if (turn < 0) wrist = lies[0];
                 if (far > 0.06) { ways.Clear(); thumbs.Clear(); }
                 ways.Add(Math.Atan2(lies[9].X - lies[0].X, lies[0].Y - lies[9].Y) * 180 / Math.PI); thumbs.Add(CameraPicture.ThumbSide(lies));
                 // Averaged as directions, since 179 and -179 are neighbours.
@@ -241,7 +242,10 @@ internal sealed class HandMouse : IDisposable
                 // The phone was moved, or the first look was wrong: a hand that lies sideways for two seconds is asked again.
                 if (turn >= 0 && ways.Count >= 60) { if (Math.Abs(Way()) > 70 && !down) { turn = -1; model.Forget(); } ways.Clear(); thumbs.Clear(); }
             }
-            if (deskCamera is not null && turn < 0) continue;
+            if (deskCamera is not null && turn < 0)
+            {
+                Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, false, false, p.Value.Time, 0, 0, Cursor, model.Sure, null, true)); continue;
+            }
             if (points is { } mine)
             {
                 double size = Math.Max(1, Math.Sqrt(Math.Pow(mine[9].X - mine[0].X, 2) + Math.Pow(mine[9].Y - mine[0].Y, 2))), far = Math.Sqrt(Math.Pow(mine[0].X - wrist.X, 2) + Math.Pow(mine[0].Y - wrist.Y, 2)) / size;
