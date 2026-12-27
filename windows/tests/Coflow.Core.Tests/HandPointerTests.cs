@@ -1,0 +1,297 @@
+namespace Coflow.Core.Tests;
+
+/// <summary>A simulated hand in front of a 30 pictures a second camera, with noise, lost pictures and a person's slow reactions.</summary>
+public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
+{
+    private static readonly RectD Screen = new(0, 0, 1920, 1080);
+
+    private sealed class Sim
+    {
+        public const double Size = 130;
+        public readonly Random R;
+        public readonly HandPointer P = new(Screen);
+        public PointD Cursor = new(960, 540), Hand = new(640, 360);
+        public double T, Index = 1, Middle = 1, Ring = 1, Little = 1, Left, Right, Noise = 0.8, Shake, Lose; private double wx, wy;
+        public readonly List<(double T, HandAct A)> Acts = new();
+        public bool Down;
+        public Sim(int seed) => R = new Random(seed);
+        public double Gauss() => Math.Sqrt(-2 * Math.Log(1 - R.NextDouble())) * Math.Cos(2 * Math.PI * R.NextDouble());
+
+        public PointD[] Points()
+        {
+            var p = new PointD[21];
+            // The whole hand wobbles too: muscles, and a model that errs the same way for a while.
+            wx = 0.8 * wx + 0.6 * Shake * Gauss(); wy = 0.8 * wy + 0.6 * Shake * Gauss();
+            void Set(int i, double x, double y) => p[i] = new(Hand.X + wx + x * Size + Gauss() * Noise, Hand.Y + wy + y * Size + Gauss() * Noise);
+            void Finger(int k, double x, double open)
+            {
+                Set(k, x, -0.3);
+                Set(k + 1, x, -0.3 - 0.25 - 0.2 * open);
+                Set(k + 2, x, -0.3 - 0.15 - 0.5 * open);
+                Set(k + 3, x, -0.3 - 0.05 - 0.8 * open);
+            }
+            Set(0, 0, 0.7);
+            Finger(5, -0.25, Index); Finger(9, 0, Middle); Finger(13, 0.2, Ring); Finger(17, 0.4, Little);
+            // Pinching fingers meet the thumb on the way.
+            var pinch = Math.Max(Left, Right);
+            double tx = -0.75, ty = -0.15, fx = Right > Left ? 0 : -0.25, open = Right > Left ? Middle : Index, fy = -0.35 - 0.8 * open;
+            double cx = -0.4, cy = -0.7;
+            Set(1, -0.3, 0.45); Set(2, -0.5, 0.2); Set(3, -0.65, 0);
+            Set(4, tx + (cx - tx) * pinch, ty + (cy - ty) * pinch);
+            if (pinch > 0) Set(Right > Left ? 12 : 8, fx + (cx - fx) * pinch, fy + (cy - fy) * pinch);
+            return p;
+        }
+
+        public void Tick(PointD[]? given = null, bool gone = false)
+        {
+            T += 1 / 30.0 + (R.NextDouble() - 0.5) * 0.006;
+            var lost = gone || R.NextDouble() < Lose;
+            foreach (var a in P.Step(new HandFrame(T, lost ? null : given ?? Points()), Cursor))
+            {
+                Cursor = a.At; Acts.Add((T, a));
+                if (a.Kind == HandActKind.LeftDown) { Assert.False(Down); Down = true; }
+                if (a.Kind == HandActKind.LeftUp) { Assert.True(Down); Down = false; }
+            }
+        }
+        public void Hold(double s) { for (var end = T + s; T < end;) Tick(); }
+        public void Slide(double x, double y, double s) { var n = Math.Max(1, (int)(s * 30)); for (var i = 0; i < n; i++) { Hand = new(Hand.X + x * Size / n, Hand.Y + y * Size / n); Tick(); } }
+        public int Count(HandActKind k) => Acts.Count(a => a.A.Kind == k);
+
+        /// <summary>A quick pinch. The hand twitches down with it, as real hands do.</summary>
+        public void Pinch(bool right = false, double twitch = 0.05)
+        {
+            foreach (var q in new[] { 0.25, 0.55, 0.85, 1, 1, 0.7, 0.3, 0 })
+            {
+                var was = Math.Max(Left, Right);
+                Hand = new(Hand.X, Hand.Y + (q - was) * twitch * Size);
+                if (right) Right = q; else Left = q;
+                Tick();
+            }
+        }
+
+        /// <summary>Moves toward a target the way a person does: from what they saw 200 ms ago, with a hand that is never exact.</summary>
+        public double Reach(PointD target, double within)
+        {
+            var seen = new Queue<PointD>(); double from = T, still = 0;
+            for (var i = 0; i < 6; i++) seen.Enqueue(Cursor);
+            double vx = 0, vy = 0;
+            while (T - from < 6)
+            {
+                var c = seen.Dequeue();
+                double ex = target.X - c.X, ey = target.Y - c.Y, e = Math.Sqrt(ex * ex + ey * ey);
+                var want = e < within ? 0 : Math.Min(2.4, 0.06 + e / 260);
+                double wx = e > 0 ? ex / e * want : 0, wy = e > 0 ? ey / e * want : 0;
+                vx += 0.45 * (wx * (1 + 0.15 * Gauss()) - vx); vy += 0.45 * (wy * (1 + 0.15 * Gauss()) - vy);
+                Hand = new(Hand.X + vx * Size / 30, Hand.Y + vy * Size / 30);
+                Tick(); seen.Enqueue(Cursor);
+                still = e < within ? still + 1 : 0;
+                if (still >= 6) break;
+            }
+            return T - from;
+        }
+    }
+
+    /// <summary>Not a rule, a measurement: how it holds up as the picture gets worse.</summary>
+    [Fact]
+    public void HowItHoldsUpAsThePictureGetsWorse()
+    {
+        foreach (var (noise, shake) in new[] { (0.8, 0.0), (1.5, 0.5), (2.5, 1.0), (4.0, 1.5) })
+        {
+            int hit = 0, one = 0, n = 300; double drift = 0;
+            for (var i = 0; i < n; i++)
+            {
+                var s = Ready(i); s.Noise = noise; s.Shake = shake; s.Lose = 0.03;
+                var c = s.Cursor; for (var k = 0; k < 60; k++) { s.Tick(); drift = Math.Max(drift, Math.Abs(s.Cursor.X - c.X)); }
+                PointD t = new(s.R.Next(100, 1820), s.R.Next(100, 980));
+                s.Reach(t, 9); s.Acts.Clear(); s.Pinch(); s.Hold(0.3);
+                var d = s.Acts.Where(a => a.A.Kind == HandActKind.LeftDown).ToList();
+                if (d.Count == 1) one++;
+                if (d.Count == 1 && Math.Abs(d[0].A.At.X - t.X) <= 15 && Math.Abs(d[0].A.At.Y - t.Y) <= 15) hit++;
+            }
+            log.WriteLine($"noise {noise} shake {shake}: 30px buttons hit {100.0 * hit / n:0}%, one click {100.0 * one / n:0}%, most drift at rest {drift:0}px");
+        }
+    }
+
+    private static Sim Ready(int seed) { var s = new Sim(seed); s.Hold(0.7); Assert.True(s.P.Armed); return s; }
+
+    [Theory]
+    [InlineData(40, 0.98), InlineData(24, 0.95), InlineData(16, 0.9)]
+    public void ClicksLandOnButtonsOfThisSize(int px, double least)
+    {
+        int hit = 0, one = 0, n = 300; var times = new List<double>();
+        for (var i = 0; i < n; i++)
+        {
+            var s = Ready(i); s.Lose = 0.02;
+            PointD t = new(s.R.Next(100, 1820), s.R.Next(100, 980));
+            times.Add(s.Reach(t, px * 0.3));
+            s.Acts.Clear(); s.Pinch(); s.Hold(0.3);
+            var downs = s.Acts.Where(a => a.A.Kind == HandActKind.LeftDown).ToList();
+            if (downs.Count == 1) one++;
+            if (downs.Count == 1 && Math.Abs(downs[0].A.At.X - t.X) <= px / 2.0 && Math.Abs(downs[0].A.At.Y - t.Y) <= px / 2.0) hit++;
+        }
+        times.Sort();
+        log.WriteLine($"{px}px: hit {hit}/{n}, exactly one click {one}/{n}, median time to target {times[n / 2]:0.00}s, slowest tenth {times[n * 9 / 10]:0.00}s");
+        Assert.True(hit >= least * n, $"{px}px: {hit}/{n}");
+    }
+
+    [Fact]
+    public void AHandAtRestLeavesThePointerStill()
+    {
+        double worst = 0;
+        for (var i = 0; i < 50; i++)
+        {
+            var s = Ready(i); var c = s.Cursor;
+            for (var k = 0; k < 300; k++) { s.Tick(); worst = Math.Max(worst, Math.Max(Math.Abs(s.Cursor.X - c.X), Math.Abs(s.Cursor.Y - c.Y))); }
+        }
+        log.WriteLine($"most the pointer drifted in 10 s: {worst:0.0}px");
+        Assert.True(worst < 0.5, $"{worst}");
+    }
+
+    [Fact]
+    public void NoClicksWhileTheHandDoesOtherThings()
+    {
+        int wrong = 0; double minutes = 0;
+        for (var i = 0; i < 40; i++)
+        {
+            var s = Ready(i); s.Lose = 0.05; var from = s.T;
+            while (s.T - from < 60)
+            {
+                switch (s.R.Next(5))
+                {
+                    case 0: s.Slide(s.Gauss() * 0.8, s.Gauss() * 0.8, 0.4); break;
+                    case 1: // a fist and back, thumb folding over the fingers
+                        foreach (var q in new[] { 0.7, 0.4, 0.15, 0, 0, 0, 0, 0.3, 0.7, 1 })
+                        { s.Index = s.Middle = s.Ring = s.Little = q; s.Left = (1 - q) * 0.9; s.Tick(); }
+                        s.Left = 0; break;
+                    case 2: // the model sees nonsense in one picture
+                        var bad = s.Points(); bad[4] = bad[s.R.Next(2) == 0 ? 8 : 12]; s.Tick(bad); s.Tick(); break;
+                    case 3: for (var k = 0; k < 20; k++) s.Tick(gone: true); break;
+                    default: s.Ring = s.Little = 0; s.Slide(0, s.Gauss() * 0.4, 0.5); s.Ring = s.Little = 1; s.Hold(0.2); break;
+                }
+            }
+            minutes += (s.T - from) / 60; wrong += s.Count(HandActKind.LeftDown) + s.Count(HandActKind.RightClick);
+        }
+        log.WriteLine($"wrong clicks in {minutes:0} minutes: {wrong}");
+        Assert.Equal(0, wrong);
+    }
+
+    [Fact]
+    public void AHandPassingByNeverGetsThePointer()
+    {
+        var s = new Sim(1); s.Hand = new(100, 360);
+        s.Slide(8, 0, 0.8);
+        Assert.False(s.P.Armed); Assert.Empty(s.Acts);
+    }
+
+    [Fact]
+    public void ADoubleClickLandsTwiceOnTheSamePoint()
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            var s = Ready(i); s.Pinch(); s.Pinch();
+            var d = s.Acts.Where(a => a.A.Kind == HandActKind.LeftDown).ToList();
+            Assert.Equal(2, d.Count); Assert.Equal(d[0].A.At, d[1].A.At); Assert.True(d[1].T - d[0].T < 0.5);
+        }
+    }
+
+    [Fact]
+    public void ARightPinchRightClicksOnce()
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            var s = Ready(i); s.Pinch(right: true); s.Hold(0.2);
+            Assert.Equal(1, s.Count(HandActKind.RightClick)); Assert.Equal(0, s.Count(HandActKind.LeftDown));
+        }
+    }
+
+    [Fact]
+    public void ADragSurvivesLostPicturesAndMoves()
+    {
+        double least = 1e9, most = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            var s = Ready(i); s.Lose = 0.1; var c = s.Cursor;
+            foreach (var q in new[] { 0.4, 0.8, 1, 1, 1 }) { s.Left = q; s.Tick(); }
+            s.Slide(1, 0, 1);
+            least = Math.Min(least, s.Cursor.X - c.X); most = Math.Max(most, s.Cursor.X - c.X);
+            Assert.Equal(0, s.Count(HandActKind.LeftUp)); Assert.True(s.Cursor.X - c.X > 0);
+            foreach (var q in new[] { 0.6, 0.2, 0, 0, 0 }) { s.Left = q; s.Tick(); }
+            s.Hold(0.2);
+            Assert.Equal(1, s.Count(HandActKind.LeftDown)); Assert.Equal(1, s.Count(HandActKind.LeftUp));
+        }
+        log.WriteLine($"the same drag moved {least:0} to {most:0}px");
+        Assert.True(least > 0.75 * most, $"{least} {most}");
+    }
+
+    [Fact]
+    public void TheButtonNeverStaysDown()
+    {
+        var s = Ready(1); s.Left = 0.6; s.Tick(); s.Left = 1; s.Hold(0.3); Assert.True(s.Down);
+        for (var k = 0; k < 12; k++) s.Tick(gone: true);
+        Assert.False(s.Down); Assert.False(s.P.Armed);
+
+        var y = Ready(2); y.Left = 0.6; y.Tick(); y.Left = 1; y.Hold(0.3); Assert.True(y.Down);
+        Assert.Contains(y.P.Yield(y.T), a => a.Kind == HandActKind.LeftUp);
+        y.Down = false; var c = y.Cursor; y.Left = 0; y.Slide(1, 0, 0.5);
+        Assert.Equal(c, y.Cursor);
+    }
+
+    [Fact]
+    public void AnOpenHandStaysOutWhileTheOwnerTypes()
+    {
+        var s = Ready(5);
+        for (var k = 0; k < 20; k++) { s.P.Yield(s.T); s.Hold(0.1); Assert.False(s.P.Armed); }
+        s.Hold(0.6); Assert.False(s.P.Armed);
+        s.Hold(0.8); Assert.True(s.P.Armed);
+    }
+
+    [Fact]
+    public void AClickLandsWhereTheOwnerAimedThoughThePinchPushesTheHand()
+    {
+        double worst = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            var s = Ready(i); s.Slide(0.5, 0, 0.5); s.Hold(0.3); var aim = s.Cursor;
+            s.Pinch(twitch: 0.25);
+            var d = s.Acts.Single(a => a.A.Kind == HandActKind.LeftDown).A.At;
+            worst = Math.Max(worst, Math.Max(Math.Abs(d.X - aim.X), Math.Abs(d.Y - aim.Y)));
+        }
+        log.WriteLine($"furthest a click fell from its aim: {worst:0.0}px");
+        Assert.True(worst <= 6, $"{worst}");
+    }
+
+    [Fact]
+    public void TwoBadPicturesAroundAGapAreNotAPinch()
+    {
+        foreach (var finger in new[] { 8, 12 })
+        {
+            var s = Ready(6);
+            var bad = s.Points(); bad[4] = bad[finger];
+            s.Tick(bad); s.Tick(gone: true); s.Tick(bad); s.Hold(0.3);
+            Assert.Equal(0, s.Count(HandActKind.LeftDown) + s.Count(HandActKind.RightClick));
+        }
+    }
+
+    [Fact]
+    public void AFistMovesTheHandWithoutThePointer()
+    {
+        var s = Ready(3); s.Index = s.Middle = s.Ring = s.Little = 0; s.Hold(0.2);
+        var c = s.Cursor; s.Slide(-1.5, 0, 0.6);
+        Assert.Equal(c, s.Cursor);
+    }
+
+    [Fact]
+    public void TwoFingersScrollAndDoNotMove()
+    {
+        var s = Ready(4); s.Ring = s.Little = 0; s.Hold(0.2); var c = s.Cursor;
+        s.Slide(0, -1, 0.6);
+        Assert.Equal(c, s.Cursor); Assert.True(s.Acts.Where(a => a.A.Kind == HandActKind.Wheel).Sum(a => a.A.Wheel) > 600);
+    }
+
+    [Fact]
+    public void TheGlideArrivesBeforeTheNextPicture()
+    {
+        var g = new HandGlide(); g.Reset(new(0, 0)); g.Aim(new(100, 0), 1);
+        Assert.InRange(g.At(1.014).X, 40, 60); Assert.Equal(100, g.At(1.033).X);
+    }
+}

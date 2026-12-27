@@ -1,0 +1,251 @@
+namespace Coflow.Core;
+
+/// <summary>One camera picture's hand: 21 points in picture pixels, already mirrored, in the order the hand models use.</summary>
+public readonly record struct HandFrame(double Time, IReadOnlyList<PointD>? Points);
+
+public enum HandActKind { Move, LeftDown, LeftUp, RightClick, Wheel }
+
+/// <summary>What the mouse should do. At is where the pointer is for it. Wheel is in Windows wheel units.</summary>
+public readonly record struct HandAct(HandActKind Kind, PointD At, int Wheel = 0);
+
+/// <summary>
+/// Turns hand positions into mouse actions. No camera and no Windows calls, so every rule can be tested.
+/// Open hand moves, thumb and index click and drag, thumb and middle right-click, two fingers up scroll, a fist lets go.
+/// When it is not sure it does nothing: a missed move costs a moment, a wrong click costs trust.
+/// </summary>
+public sealed class HandPointer
+{
+    // Distances are in hand sizes (wrist to middle knuckle), so they hold near and far from the camera.
+    private const double Closed = 0.28, Opened = 0.42;
+    /// <summary>A hand must be held open and calm this long before it gets the pointer. A hand on its way to a cup does not.</summary>
+    private const double ArmTime = 0.35, ArmSpeed = 1.2;
+    private const double LostGrace = 0.3;
+    private const double DragStart = 0.12;
+    /// <summary>Smaller shifts than this are the camera's noise, not the hand.</summary>
+    private const double Slack = 0.006;
+    private const double DoubleClick = 0.6;
+
+    private enum Pose { Rest, Move, Scroll }
+
+    private readonly record struct Past(double Time, PointD At, double Left, double Right);
+
+    /// <summary>The One Euro filter: steady when slow, quick when fast.</summary>
+    private struct Euro
+    {
+        private double x, v; private bool on;
+        private static double A(double cut, double dt) => 1 / (1 + 1 / (2 * Math.PI * cut * dt));
+        public double Next(double raw, double dt)
+        {
+            if (!on) { on = true; x = raw; return x; }
+            v += A(1.5, dt) * ((raw - x) / dt - v);
+            x += A(1.3 + 4 * Math.Abs(v), dt) * (raw - x);
+            return x;
+        }
+    }
+
+    private readonly RectD bounds;
+    private readonly List<Past> past = new();
+    private Euro fx, fy;
+    private PointD at, hand, sum, slacked, lastDown, held;
+    private bool tracked, left, right, drag;
+    private double seen = double.NegativeInfinity, last = double.NegativeInfinity, quiet = double.NegativeInfinity, calm = double.NaN, size, wheel;
+    private double beforeLeft = 9, beforeRight = 9, lastDownAt = double.NegativeInfinity;
+    private Pose mode, next; private int count;
+
+    public HandPointer(RectD bounds) => this.bounds = bounds;
+
+    /// <summary>The hand has the pointer.</summary>
+    public bool Armed { get; private set; }
+    public bool Holding => left;
+
+    /// <summary>The owner typed or moved the real mouse: the hand gives way at once.</summary>
+    public IReadOnlyList<HandAct> Yield(double now, double seconds = 0.8)
+    {
+        quiet = Math.Max(quiet, now + seconds);
+        return LetGo();
+    }
+
+    private List<HandAct> LetGo()
+    {
+        var acts = new List<HandAct>();
+        if (left) acts.Add(new(HandActKind.LeftUp, at));
+        left = right = drag = Armed = tracked = false;
+        calm = double.NaN; mode = next = Pose.Rest; count = 0; wheel = 0;
+        beforeLeft = beforeRight = 9;
+        past.Clear();
+        return acts;
+    }
+
+    private static double D(PointD a, PointD b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+
+    private PointD Clamp(PointD p) => new(Math.Clamp(p.X, bounds.MinX, bounds.MaxX - 1), Math.Clamp(p.Y, bounds.MinY, bounds.MaxY - 1));
+
+    /// <summary>Screen pixels for one hand size of movement. Slow is for small buttons, fast is for crossing the screen.</summary>
+    internal static double Gain(double speed)
+    {
+        var t = Math.Clamp((speed - 0.15) / 2.35, 0, 1);
+        return 260 + 1240 * t * t * (3 - 2 * t);
+    }
+
+    /// <summary>Call for every picture, also when no hand was found. Cursor is where the pointer really is.</summary>
+    public IReadOnlyList<HandAct> Step(HandFrame frame, PointD cursor)
+    {
+        var now = frame.Time;
+        if (now < quiet) return LetGo();
+        if (frame.Points is not { Count: 21 } p || p.Any(q => !double.IsFinite(q.X) || !double.IsFinite(q.Y)))
+        {
+            // One lost picture must not drop a file that is being dragged.
+            if (now - seen > LostGrace) return LetGo();
+            // A single closed picture before a gap proves nothing. Fingers seen on their way to a pinch still count.
+            if (left) beforeLeft = 0; else if (beforeLeft < Closed) beforeLeft = 9;
+            if (!right && beforeRight < Closed) beforeRight = 9;
+            return [];
+        }
+        // The camera stalled: whatever the hand did meanwhile is unknown.
+        if (now - seen > LostGrace && (Armed || left)) { var gone = LetGo(); seen = now; return gone; }
+        var dt = Math.Clamp(now - last, 0.005, 0.1);
+        last = seen = now;
+
+        var scale = D(p[0], p[9]);
+        if (scale < 1) return [];
+        size = size == 0 || !Armed ? scale : size + 0.1 * (scale - size);
+        PointD palm = new((p[0].X + p[5].X + p[9].X + p[13].X + p[17].X) / 5, (p[0].Y + p[5].Y + p[9].Y + p[13].Y + p[17].Y) / 5);
+        double sx = 0, sy = 0;
+        if (tracked)
+        {
+            sx = (palm.X - hand.X) / size; sy = (palm.Y - hand.Y) / size;
+            // The model jumped to another hand or a face.
+            if (Math.Sqrt(sx * sx + sy * sy) > 1.2) sx = sy = 0;
+        }
+        else { fx = default; fy = default; sum = slacked = default; }
+        hand = palm;
+        sum = new(sum.X + sx, sum.Y + sy);
+        PointD smooth = new(fx.Next(sum.X, dt), fy.Next(sum.Y, dt));
+        if (!tracked) { slacked = smooth; tracked = true; }
+
+        bool Up(int tip, int mid, double by) => D(p[0], p[tip]) > by * D(p[0], p[mid]);
+        bool index = Up(8, 6, 1.12), middle = Up(12, 10, 1.12), ring = Up(16, 14, 1.12), little = Up(20, 18, 1.12);
+        var pose = ring || little ? Pose.Move : index && middle ? Pose.Scroll : Pose.Rest;
+        count = pose == next ? count + 1 : 1;
+        next = pose;
+        if (!left && count >= 3 && mode != next) { mode = next; wheel = 0; }
+
+        double li = D(p[4], p[8]) / scale, ri = D(p[4], p[12]) / scale;
+        double wasLeft = beforeLeft, wasRight = beforeRight;
+        beforeLeft = li; beforeRight = ri;
+
+        if (!Armed)
+        {
+            var open = index && middle && ring && li > Opened && ri > Opened;
+            var speed = Math.Sqrt(sx * sx + sy * sy) / dt;
+            if (!open || speed > ArmSpeed) { calm = double.NaN; return []; }
+            if (double.IsNaN(calm)) calm = now;
+            if (now - calm < ArmTime) return [];
+            Armed = true; mode = Pose.Move; at = Clamp(cursor); slacked = smooth;
+            past.Clear();
+        }
+        // Something else moved the pointer.
+        if (!left && D(cursor, at) > 3) { at = Clamp(cursor); past.Clear(); }
+
+        // How far the hand moved, less the noise.
+        double ox = smooth.X - slacked.X, oy = smooth.Y - slacked.Y, off = Math.Sqrt(ox * ox + oy * oy);
+        double mx = 0, my = 0;
+        if (off > Slack) { var k = (off - Slack) / off; mx = ox * k; my = oy * k; }
+        slacked = new(slacked.X + mx, slacked.Y + my);
+        var gain = Gain(Math.Sqrt(mx * mx + my * my) / dt);
+
+        var acts = new List<HandAct>();
+        void Go(PointD to) { to = Clamp(to); if (to != at) { at = to; acts.Add(new(HandActKind.Move, at)); } }
+
+        if (left)
+        {
+            // Closed now, or one odd picture: only an opening seen twice, or on its way already, lets go.
+            if (li > Opened && wasLeft > Closed)
+            {
+                if (drag) Go(Before(now, q => q.Left, opening: true));
+                acts.Add(new(HandActKind.LeftUp, at));
+                left = drag = false; mode = Pose.Move; next = Pose.Move; count = 0;
+                past.Clear();
+                return acts;
+            }
+            held = new(held.X + mx, held.Y + my);
+            if (!drag && Math.Sqrt(held.X * held.X + held.Y * held.Y) > DragStart) drag = true;
+            else if (drag) Go(new(at.X + mx * gain, at.Y + my * gain));
+        }
+        else if (right)
+        {
+            if (ri > Opened) { right = false; past.Clear(); }
+        }
+        else if (mode == Pose.Move)
+        {
+            // A closing fist also brings the thumb to the index finger, so other fingers must still be out.
+            var others = (Up(12, 10, 0.98) ? 1 : 0) + (Up(16, 14, 0.98) ? 1 : 0) + (Up(20, 18, 0.98) ? 1 : 0);
+            // One wild picture is not a pinch: it was closing before, or it is still closed in the next picture.
+            var isLeft = li < Closed && li <= ri && wasLeft < Opened + 0.1 && others >= 2;
+            var isRight = ri < Closed && ri < li && wasRight < Opened + 0.1 && index && little;
+            if (isLeft || isRight)
+            {
+                // Pinching pushes the hand, so the click goes where the pointer was before the fingers moved.
+                var aim = isLeft ? Before(now, q => q.Left, opening: false) : Before(now, q => q.Right, opening: false);
+                if (isLeft && now - lastDownAt < DoubleClick && D(aim, lastDown) < 30) aim = lastDown;
+                Go(aim);
+                if (isLeft)
+                {
+                    acts.Add(new(HandActKind.LeftDown, at));
+                    left = true; drag = false; held = default; lastDown = at; lastDownAt = now;
+                }
+                else { acts.Add(new(HandActKind.RightClick, at)); right = true; }
+                past.Clear();
+                return acts;
+            }
+            // Changing shape: the palm's place means nothing until the new shape is clear.
+            if (pose == Pose.Move)
+            {
+                // Nearly pinched: the owner aims, so the pointer slows down.
+                var near = Math.Clamp((Math.Min(li, ri) - Closed) / 0.25, 0.15, 1);
+                // The fingers are snapping shut: this movement is the pinch pushing the hand, not the owner steering.
+                if (li < wasLeft - 0.1 && wasLeft < 8 || ri < wasRight - 0.1 && wasRight < 8) near = 0.05;
+                Go(new(at.X + mx * gain * near, at.Y + my * gain * near));
+            }
+        }
+        else if (mode == Pose.Scroll && pose == Pose.Scroll)
+        {
+            wheel -= my * 1100;
+            var n = (int)(wheel / 40) * 40;
+            if (n != 0) { wheel -= n; acts.Add(new(HandActKind.Wheel, at, n)); }
+        }
+        past.Add(new(now, at, li, ri));
+        past.RemoveAll(q => now - q.Time > 0.4);
+        return acts;
+    }
+
+    /// <summary>Where the pointer was just before the fingers began to close (or, for a drop, to open).</summary>
+    private PointD Before(double now, Func<Past, double> gap, bool opening)
+    {
+        var best = at;
+        var edge = opening ? double.PositiveInfinity : double.NegativeInfinity;
+        for (var i = past.Count - 1; i >= 0; i--)
+        {
+            var g = gap(past[i]);
+            // Going back in time the gap grows until the pinch began. A small wobble does not end the search.
+            if (opening ? g > edge + 0.04 : g < edge - 0.04) break;
+            if (opening ? g < edge - 0.04 : g > edge + 0.04) { edge = g; best = past[i].At; }
+        }
+        // A long way back means the hand was travelling on purpose, not twitching.
+        return D(best, at) <= 90 ? best : at;
+    }
+}
+
+/// <summary>Fills in the pointer's way between two camera pictures, so 30 pictures a second do not look like 30 jumps.</summary>
+public sealed class HandGlide
+{
+    private PointD from, to; private double start;
+    private const double Time = 0.028;
+    public void Reset(PointD p) { from = to = p; start = double.NegativeInfinity; }
+    public void Aim(PointD p, double now) { from = At(now); to = p; start = now; }
+    public PointD At(double now)
+    {
+        var t = Math.Clamp((now - start) / Time, 0, 1);
+        return new(from.X + (to.X - from.X) * t, from.Y + (to.Y - from.Y) * t);
+    }
+}
