@@ -251,12 +251,15 @@ public sealed class HandPointer
     {
         var best = at;
         var edge = opening ? double.PositiveInfinity : double.NegativeInfinity;
+        double first = past.Count > 0 ? gap(past[^1]) : 0; var level = 0;
         for (var i = past.Count - 1; i >= 0; i--)
         {
             var g = gap(past[i]);
             // Going back in time the gap grows until the pinch began. A small wobble does not end the search.
             if (opening ? g > edge + 0.04 : g < edge - 0.04) break;
-            if (opening ? g < edge - 0.04 : g > edge + 0.04) { edge = g; best = past[i].At; }
+            if (opening ? g < edge - 0.04 : g > edge + 0.04) { edge = g; best = past[i].At; level = 0; }
+            // The gap no longer changes: the fingers had not started yet. Looking further back would undo the owner's last correction.
+            else if (++level >= 2 && Math.Abs(edge - first) > 0.1) break;
         }
         // A long way back means the hand was travelling on purpose, not twitching.
         return D(best, at) <= 90 ? best : at;
