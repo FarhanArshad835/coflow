@@ -106,6 +106,13 @@ internal static class HandCheck
             bool At(double x, double y, PointD want) { var (rx, ry) = p.Raw(x, y); return Math.Abs(rx - want.X) < 2 && Math.Abs(ry - want.Y) < 2; }
             var ok = At(cx, cy - 100, fingers) && At(cx + 100, cy, right); if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} fingers toward the {name} of the camera's picture: turned by {p.Turn * 90}, {p.Width}x{p.Height}");
         }
+        // The same hand in a mirrored picture: the thumb tells, and after the flip right is right again.
+        foreach (var mirror in new[] { false, true })
+        {
+            double Mx(double x) => mirror ? W - 1 - x : x; var hand = new PointD[21]; for (var i = 0; i < 21; i++) hand[i] = new(Mx(320), 200); hand[0] = new(Mx(320), 260); hand[9] = new(Mx(320), 160); hand[4] = new(Mx(270), 210);
+            var flip = CameraPicture.ThumbSide(hand) > 0; var p = new CameraPicture(new byte[W * H * 3 / 2], W, H, 0) { Above = true, Flip = flip }; var (rx, _) = p.Raw(420, 180);
+            var ok = flip == mirror && Math.Abs(rx - Mx(420)) < 2; if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {(mirror ? "mirrored" : "plain")} picture: flipped {flip}");
+        }
         return bad;
     }
 

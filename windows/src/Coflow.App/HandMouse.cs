@@ -70,9 +70,12 @@ internal sealed class HandMouse : IDisposable
     public HandMouse(Settings s) : this(s.HandSpeed, s.HandGains)
     {
         Sounds = s.HandSound; SoundStyle = s.HandSoundStyle;
-        deskCamera = s.DeskCamera; if (deskCamera is not null) pointer.Speed = Math.Clamp(s.DeskReach, 0.4, 3);
+        deskCamera = s.DeskCamera; Swap = s.DeskSwap; if (deskCamera is not null) pointer.Speed = Math.Clamp(s.DeskReach, 0.4, 3);
     }
 
+    /// <summary>Left and right the other way round than the thumb says.</summary>
+    public bool Swap { get => swap; set => swap = value; }
+    private volatile bool swap;
     private string? deskCamera;
     /// <summary>The hand lies on the desk under a camera of its own.</summary>
     public bool OnDesk => deskCamera is not null;
@@ -199,7 +202,7 @@ internal sealed class HandMouse : IDisposable
     private void Look(HandModel model, HandCamera camera)
     {
         Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
-        double hand = HandCamera.Now, picture = HandCamera.Now; var n = 0; var turn = -1; var ways = new List<double>();
+        double hand = HandCamera.Now, picture = HandCamera.Now; var n = 0; var turn = -1; var mirrored = false; var ways = new List<double>(); var thumbs = new List<double>(); PointD wrist = default;
         while (!stop.IsCancellationRequested)
         {
             var p = camera.Next(200); var now = HandCamera.Now;
@@ -213,20 +216,27 @@ internal sealed class HandMouse : IDisposable
             picture = now;
             // Nobody there for a while: look a few times a second, which costs next to nothing.
             if (now - hand > 10 && !model.Following && ++n % 5 != 0) continue;
-            if (deskCamera is not null) p = p.Value with { Above = true, Turn = Math.Max(0, turn) };
+            if (deskCamera is not null) p = p.Value with { Above = true, Turn = Math.Max(0, turn), Flip = turn >= 0 && mirrored != swap };
             var points = model.Find(p.Value);
-            if (deskCamera is not null && turn < 0)
+            if (deskCamera is not null && points is { } lies)
             {
-                // However the phone lies: the fingers of a hand at rest point away from its owner.
-                if (points is not null) ways.Add(Math.Atan2(points[9].X - points[0].X, points[0].Y - points[9].Y) * 180 / Math.PI);
-                if (ways.Count >= 15)
+                // However the phone lies: the fingers of a hand at rest point away from its owner. A hand that is still coming in says nothing.
+                double size = Math.Max(1, Math.Sqrt(Math.Pow(lies[9].X - lies[0].X, 2) + Math.Pow(lies[9].Y - lies[0].Y, 2))), far = Math.Sqrt(Math.Pow(lies[0].X - wrist.X, 2) + Math.Pow(lies[0].Y - wrist.Y, 2)) / size;
+                wrist = lies[0]; if (far > 0.06) { ways.Clear(); thumbs.Clear(); }
+                ways.Add(Math.Atan2(lies[9].X - lies[0].X, lies[0].Y - lies[9].Y) * 180 / Math.PI); thumbs.Add(CameraPicture.ThumbSide(lies));
+                // Averaged as directions, since 179 and -179 are neighbours.
+                double Way() => Math.Atan2(ways.Average(a => Math.Sin(a * Math.PI / 180)), ways.Average(a => Math.Cos(a * Math.PI / 180))) * 180 / Math.PI;
+                if (turn < 0 && ways.Count >= 20)
                 {
-                    // Averaged as directions, since 179 and -179 are neighbours.
-                    turn = CameraPicture.TurnFor(Math.Atan2(ways.Average(a => Math.Sin(a * Math.PI / 180)), ways.Average(a => Math.Cos(a * Math.PI / 180))) * 180 / Math.PI);
-                    AppLog.Info("hand", $"desk camera turned by {turn * 90} degrees"); model.Forget();
+                    var thumb = thumbs.Order().ElementAt(thumbs.Count / 2); mirrored = thumb > 0;
+                    // A right arm comes from the right, so its resting hand points a little to the left.
+                    turn = CameraPicture.TurnFor(Way() + (mirrored ? -20 : 20));
+                    AppLog.Info("hand", $"desk camera turned by {turn * 90} degrees, {(mirrored ? "mirrored" : "not mirrored")} (fingers {Way():0}, thumb {thumb:0.00})"); model.Forget(); ways.Clear(); thumbs.Clear(); continue;
                 }
-                continue;
+                // The phone was moved, or the first look was wrong: a hand that lies sideways for two seconds is asked again.
+                if (turn >= 0 && ways.Count >= 60) { if (Math.Abs(Way()) > 70 && !down) { turn = -1; model.Forget(); } ways.Clear(); thumbs.Clear(); }
             }
+            if (deskCamera is not null && turn < 0) continue;
             if (points is not null) hand = now;
             bool armed, holding;
             lock (door)

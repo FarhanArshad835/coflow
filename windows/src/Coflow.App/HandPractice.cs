@@ -116,6 +116,12 @@ internal sealed class HandPractice : Window
         tick.Click += (_, _) => { mouse.Sounds = tick.IsChecked == true; Keep(); if (mouse.Sounds) _ = mouse.Sample(); };
         row.Children.Add(tick);
         row.Children.Add(desk);
+        if (mouse.OnDesk)
+        {
+            var swap = new CheckBox { Content = "Swap left and right", IsChecked = mouse.Swap, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0) };
+            swap.Click += (_, _) => { mouse.Swap = settings.DeskSwap = swap.IsChecked == true; settings.Save(); };
+            row.Children.Add(swap);
+        }
         _ = Offer();
         // Choosing by ear: each button plays a pinch, then a pinch held until the menu opens.
         foreach (var name in HandSynth.Names)

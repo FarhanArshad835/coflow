@@ -106,12 +106,22 @@ internal readonly record struct CameraPicture(byte[] Data, int RawWidth, int Raw
     public bool Above { get; init; }
     /// <summary>From above: quarter turns clockwise that put the far side of the desk on top, however the phone lies.</summary>
     public int Turn { get; init; }
+    /// <summary>From above: the phone's app sends a mirrored picture, or the phone faces the owner.</summary>
+    public bool Flip { get; init; }
     // The picture as it is looked at. Everything else works in these.
     public int Width => (Turn & 1) == 0 ? RawWidth : RawHeight;
     public int Height => (Turn & 1) == 0 ? RawHeight : RawWidth;
 
     /// <summary>From a place in the picture as looked at to the place in the camera's own.</summary>
-    public (double X, double Y) Raw(double x, double y) => !Above ? (RawWidth - 1 - x, y) : (Turn & 3) switch
+    public (double X, double Y) Raw(double x, double y) => !Above ? (RawWidth - 1 - x, y) : Turned(Flip ? Width - 1 - x : x, y);
+
+    /// <summary>
+    /// Where the thumb is, seen along the fingers: above 0 is to their right. A right hand under a camera has it on the left, and a
+    /// right palm held up to one has it on the right, in a picture that has to be mirrored anyway. So the thumb says it both times.
+    /// </summary>
+    public static double ThumbSide(PointD[] p) { double ux = p[9].X - p[0].X, uy = p[9].Y - p[0].Y, tx = p[4].X - p[0].X, ty = p[4].Y - p[0].Y; return (tx * -uy + ty * ux) / Math.Max(1, ux * ux + uy * uy); }
+
+    private (double X, double Y) Turned(double x, double y) => (Turn & 3) switch
     {
         1 => (y, RawHeight - 1 - x), 2 => (RawWidth - 1 - x, RawHeight - 1 - y), 3 => (RawWidth - 1 - y, x), _ => (x, y),
     };
