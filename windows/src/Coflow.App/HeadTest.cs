@@ -28,6 +28,8 @@ internal sealed class HeadTest
     private readonly List<(PointD At, int Screen)> plan = new(); private int at = -1; private double began, seenAt = double.NegativeInfinity; private PointD goal; private volatile bool measuring;
     private readonly Forms.Screen[] screens = Forms.Screen.AllScreens;
     public event Action? Closed;
+    /// <summary>The test worked: what to save.</summary>
+    public event Action<double[][]>? Learned;
 
     public HeadTest()
     {
@@ -108,6 +110,7 @@ internal sealed class HeadTest
         if (dots.Count < Dots * 2 / 3 || miss.Any(m => double.IsNaN(m.X))) { say.Text = "The camera lost your face too often. Try again with light on your face, and without a hand in front of it. Escape closes."; return; }
         var far = miss.Select(m => Math.Sqrt(m.X * m.X + m.Y * m.Y)).Order().ToList();
         var right = seen.Zip(miss).Count(z => Forms.Screen.AllScreens.ToList().FindIndex(s => s.Bounds.Contains((int)(z.First.At.X + z.Second.X), (int)Math.Clamp(z.First.At.Y + z.Second.Y, 1, 1000))) is var k && k == z.First.Screen);
+        Learned?.Invoke(seen.Select(s => new[] { s.F, [s.At.X, s.At.Y] }.SelectMany(v => v).ToArray()).ToArray());
         say.Text = $"Done. Thank you.\n\nYour head alone comes within {far[far.Count / 2]:0} px of a dot, typically, and within {far[(int)(far.Count * 0.85)]:0} px most of the time.\nThe right monitor: {100.0 * right / seen.Count:0}%.\n\nEscape closes.";
     }
 

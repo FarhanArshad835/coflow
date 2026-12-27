@@ -35,19 +35,25 @@ internal sealed class HandPractice : Window
 
     public HandPractice(HandMouse? running, Settings settings)
     {
-        mouse = running ?? (mine = new HandMouse(settings.HandSpeed, settings.HandGains) { Sounds = settings.HandSound, SoundStyle = settings.HandSoundStyle }); this.settings = settings;
+        mouse = running ?? (mine = new HandMouse(settings)); this.settings = settings;
         mouse.Near = Beside;
-        if (mine is not null) ring = new HandRing(mouse);
+        if (mine is not null)
+        {
+            ring = new HandRing(mouse);
+            // Practising alone, Coflow itself may run beside: its own hotkey reaches it. A round is no time for that.
+            mine.Called += () => { if (way is null) Input.Keys(["ctrl", "alt", "space"]); };
+        }
         Title = "Hand mouse practice"; WindowState = WindowState.Maximized; Background = new SolidColorBrush(Color.FromRgb(24, 24, 27));
         card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons, Speeds() } };
         var corner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(20), IsHitTestVisible = false, Children = { new Border { BorderBrush = Brushes.DimGray, BorderThickness = new(1), Child = ghost }, state } };
         field.Children.Add(dot);
         speedText.Text = Pace();
-        Content = new Grid { Children = { field, card, corner } };
+        back.Click += (_, _) => Back();
+        Content = new Grid { Children = { field, card, corner, back } };
         field.MouseLeftButtonDown += Down;
         mouse.Seen += Look;
         mouse.Failed += Gone;
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Back(); } };
         Closed += (_, _) => { closing = true; mouse.Near = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; ring?.Close(); mine?.Dispose(); Save(); };
         Welcome();
     }
@@ -63,11 +69,11 @@ internal sealed class HandPractice : Window
             b.Click += (_, _) => go();
             buttons.Children.Add(b);
         }
-        card.Visibility = Visibility.Visible; dot.Visibility = Visibility.Collapsed;
+        card.Visibility = Visibility.Visible; dot.Visibility = Visibility.Collapsed; back.Visibility = Visibility.Collapsed;
     }
 
     private readonly Settings settings;
-    private void Keep() { settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
+    private void Keep() { if (mouse.HeadAims) { settings.HeadReach = mouse.Speed; settings.HeadClicked = mouse.HeadClicked ?? settings.HeadClicked; } else settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
 
     /// <summary>The dots are drawn, not buttons, so the practice says itself where the one to click is.</summary>
     private PointD? Beside(PointD at)
@@ -75,7 +81,7 @@ internal sealed class HandPractice : Window
         lock (door) { if (way != "hand" || goalSize <= 0) return null; var r = goalSize / 2; return ClickHelp.Choose(at, [new(goal.X - r, goal.Y - r, goalSize, goalSize)], 14); }
     }
     private readonly TextBlock speedText = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(4, 0, 0, 0) };
-    private string Pace() => $"{mouse.Speed * 100:0}%" + (mouse.Reaches == 0 ? "" : $", fine-tuned from {mouse.Reaches} clicks");
+    private string Pace() => $"{mouse.Speed * 100:0}%" + (mouse.Reaches == 0 ? "" : $", fine-tuned from {mouse.Reaches} clicks") + (mouse.HeadAims ? ", your head aims" : "");
 
     private StackPanel Speeds()
     {
@@ -93,6 +99,12 @@ internal sealed class HandPractice : Window
         var tick = new CheckBox { Content = "Click sound", IsChecked = mouse.Sounds, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(28, 0, 0, 0) };
         tick.Click += (_, _) => { mouse.Sounds = tick.IsChecked == true; Keep(); if (mouse.Sounds) _ = mouse.Sample(); };
         row.Children.Add(tick);
+        if (settings.HeadShown is not null)
+        {
+            var aims = new CheckBox { Content = "My head aims (next start)", IsChecked = settings.HeadAim, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0) };
+            aims.Click += (_, _) => { settings.HeadAim = aims.IsChecked == true; settings.Save(); };
+            row.Children.Add(aims);
+        }
         // Choosing by ear: each button plays a pinch, then a pinch held until the menu opens.
         foreach (var name in HandSynth.Names)
         {
@@ -103,21 +115,33 @@ internal sealed class HandPractice : Window
         return row;
     }
 
+    private readonly Button back = new() { Content = "Back to the menu (Esc)", FontSize = 16, Padding = new(16, 8, 16, 8), Margin = new(16), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, Focusable = false };
+
+    /// <summary>Out of a round or a lesson, to the menu with all its settings. From the menu: closes.</summary>
+    private void Back()
+    {
+        if (way is null && lesson is null) { Close(); return; }
+        way = null; lock (door) goalSize = 0;
+        leaving = true; try { lesson?.End(false); } finally { leaving = false; lesson = null; }
+        Welcome();
+    }
+    private bool leaving;
+
     private void Welcome() => Say("Hand mouse practice",
         "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n" +
-        "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\n\n" +
-        "Typing or touching the real mouse always takes over. Escape closes this window. Try it freely, then start.",
+        "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: opens Coflow.\n\n" +
+        "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start." + (mouse.HeadAims ? "\n\nYour head aims: look at the dot and start with a small push of your hand. The pointer comes to you." : "") + "",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
 
     private HandLesson? lesson;
 
     private void Teach()
     {
-        way = null; card.Visibility = Visibility.Collapsed; dot.Visibility = Visibility.Collapsed;
+        way = null; card.Visibility = Visibility.Collapsed; dot.Visibility = Visibility.Collapsed; back.Visibility = Visibility.Visible;
         lesson = new HandLesson(field, mouse, (whole, n) =>
         {
             lesson = null;
-            if (closing) return;
+            if (closing || leaving) return;
             Say(whole && n > 1200 ? "Thank you" : "Not enough yet", whole && n > 1200 ? $"{n} moments of your hand are saved on this PC, as points and not as pictures." : "Too many places were skipped, or the camera lost your hand. Try once more, with more light on your hand.",
                 ("Teach it again", Teach), ("Start with my hand", () => Begin("hand")), ("Close", Close));
         });
@@ -128,7 +152,7 @@ internal sealed class HandPractice : Window
 
     private void Begin(string with)
     {
-        way = with; n = missed = 0; hits.Clear(); card.Visibility = Visibility.Collapsed; Place();
+        way = with; n = missed = 0; hits.Clear(); card.Visibility = Visibility.Collapsed; back.Visibility = Visibility.Visible; Place();
     }
 
     private void Place()
@@ -158,10 +182,10 @@ internal sealed class HandPractice : Window
         if (++n < Dots) { Place(); return; }
         speedText.Text = Pace(); Keep();
         var times = hits.Select(x => x.Seconds).Order().ToList(); int first = hits.Count(x => x.Misses == 0), wrong = hits.Sum(x => x.Misses);
-        results.Add(new { way, speed = mouse.Speed, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
+        results.Add(new { way, speed = mouse.Speed, head = mouse.HeadAims, jumps = mouse.Jumps, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
         way = null; Save();
         Say("Done", $"{first} of {Dots} dots hit on the first click, {wrong} misses, {times[times.Count / 2]:0.0} seconds for a typical dot.",
-            ("Again with my hand", () => Begin("hand")), ("Again with my touchpad", () => Begin("touchpad")), ("Close", Close));
+            ("Again with my hand", () => Begin("hand")), ("Again with my touchpad", () => Begin("touchpad")), ("Menu", Welcome));
     }
 
     private void Look(HandView v)

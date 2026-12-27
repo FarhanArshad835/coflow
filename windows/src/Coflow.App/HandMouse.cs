@@ -26,6 +26,8 @@ internal sealed class HandMouse : IDisposable
 
     /// <summary>On a worker thread, for every camera picture.</summary>
     public event Action<HandView>? Seen;
+    /// <summary>The owner made the call sign: they want Coflow. On a worker thread.</summary>
+    public event Action? Called;
     /// <summary>It stopped by itself, and why.</summary>
     public event Action<string>? Failed;
 
@@ -63,6 +65,22 @@ internal sealed class HandMouse : IDisposable
     public Func<PointD, PointD?>? Near { get; set; }
     private double Reach => 14 * Math.Max(1, GetDpiForSystem() / 96.0);
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
+
+    /// <summary>With everything the owner chose and taught.</summary>
+    public HandMouse(Settings s) : this(s.HandSpeed, s.HandGains)
+    {
+        Sounds = s.HandSound; SoundStyle = s.HandSoundStyle;
+        if (s.HeadAim && s.HeadShown is { Length: >= 8 } dots && s.HeadDesk == Desk) { headDots = dots; headClicks = s.HeadClicked; pointer.Speed = Math.Clamp(s.HeadReach, 0.4, 3); }
+    }
+
+    // Read by the camera's thread when it starts, so it is all there before the first picture.
+    private double[][]? headDots, headClicks; private volatile HeadAim? head;
+    /// <summary>The head brings the pointer near.</summary>
+    public bool HeadAims => headDots is not null;
+    public double[][]? HeadClicked => head?.Clicked;
+    public int Jumps => pointer.Jumps;
+    /// <summary>The monitors as they stand, as text.</summary>
+    public static string Desk => $"{GetSystemMetrics(SM_XVIRTUALSCREEN)},{GetSystemMetrics(SM_YVIRTUALSCREEN)},{GetSystemMetrics(SM_CXVIRTUALSCREEN)},{GetSystemMetrics(SM_CYVIRTUALSCREEN)}";
 
     public HandMouse(double speed, IReadOnlyList<double>? learned = null)
     {
@@ -117,6 +135,13 @@ internal sealed class HandMouse : IDisposable
         foreach (var a in acts)
         {
             if (a.Kind == HandActKind.Move) { glide.Aim(a.At, HandCamera.Now); continue; }
+            if (a.Kind == HandActKind.Call)
+            {
+                Happened = (HandActKind.RightClick, HandCamera.Now); if (sounds) sound.Menu(Side(a.At));
+                // Never from here: whoever answers may send keys, and keys come back to this door.
+                if (Clicks) ThreadPool.UnsafeQueueUserWorkItem(_ => { try { Called?.Invoke(); } catch (Exception e) { Log("call sign", e); } }, null);
+                continue;
+            }
             // Heard the moment the pinch is seen, before the click itself, so the ear is never late.
             if (a.Kind == HandActKind.Pressed) { if (sounds) sound.Pinch(Side(a.At)); Happened = (a.Kind, HandCamera.Now); continue; }
             // A button that is down still comes up.
@@ -165,6 +190,7 @@ internal sealed class HandMouse : IDisposable
             using var model = new HandModel();
             await using var camera = new HandCamera();
             await camera.Open();
+            if (headDots is { } dots) try { var h = new HeadAim(dots, headClicks); if (h.Ready) head = h; else h.Dispose(); } catch (Exception e) { Log("head aim", e); }
             AppLog.Info("hand", $"camera {camera.Name}");
             await Task.Factory.StartNew(() => Look(model, camera), stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
@@ -174,7 +200,7 @@ internal sealed class HandMouse : IDisposable
             Log("hand mouse", e);
             if (!stop.IsCancellationRequested) Failed?.Invoke(e is DiveError ? e.Message : "The hand mouse stopped. Turn it on again.");
         }
-        finally { Release(); }
+        finally { Release(); head?.Dispose(); }
     }
 
     private void Look(HandModel model, HandCamera camera)
@@ -196,6 +222,7 @@ internal sealed class HandMouse : IDisposable
             if (now - hand > 10 && !model.Following && ++n % 5 != 0) continue;
             var points = model.Find(p.Value);
             if (points is not null) hand = now;
+            var look = points is not null ? head?.See(p.Value) : null;
             bool armed, holding;
             lock (door)
             {
@@ -203,9 +230,11 @@ internal sealed class HandMouse : IDisposable
                 // While the pointer still glides, where it is going is the truth, unless something else took it.
                 var real = Cursor;
                 var at = was && Math.Abs(real.X - sent.X) + Math.Abs(real.Y - sent.Y) <= 3 ? glide.At(double.MaxValue) : real;
+                pointer.Look = look;
                 var acts = pointer.Step(new HandFrame(p.Value.Time, points), at);
                 if (pointer.Armed && !was || at == real) { glide.Reset(real); sent = real; }
                 Do(acts);
+                if (Clicks) foreach (var a in acts) if (a.Kind == HandActKind.LeftDown) head?.Clicking(a.At);
                 steering = armed = pointer.Armed; holding = pointer.Holding;
                 var filling = pointer.Hold;
                 if (sounds && filling > 0 && Hold == 0) sound.Hold(Side(at));

@@ -42,11 +42,8 @@ public sealed class HeadFit
     public static IReadOnlyList<PointD> Misses(IReadOnlyList<(double[] Features, PointD At)> seen) =>
         seen.Select((s, i) => Learn(seen.Where((_, k) => k != i).ToList())?.At(s.Features) is { } p ? new PointD(p.X - s.At.X, p.Y - s.At.Y) : new PointD(double.NaN, double.NaN)).ToList();
 
-    // The nose's place is not quite even across wide angles, so its square helps for a second monitor.
-    private static double[] Row(double[] f, double[] mean, double[] scale)
-    {
-        var z = f.Select((v, i) => Math.Clamp((v - mean[i]) / scale[i], -4, 4)).ToArray(); return [1, .. z, z[0] * z[0] - 1, z[0] * z[1]];
-    }
+    // Straight lines only: with squares the owner's own test came out worse (197 px against 155).
+    private static double[] Row(double[] f, double[] mean, double[] scale) => [1, .. f.Select((v, i) => Math.Clamp((v - mean[i]) / scale[i], -4, 4))];
 
     private static double[] Ridge(double[][] rows, double[] to, double hold)
     {

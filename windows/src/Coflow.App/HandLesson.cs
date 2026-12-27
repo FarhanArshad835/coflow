@@ -97,7 +97,7 @@ internal sealed class HandLesson
     {
         var now = HandCamera.Now; var dt = Math.Min(0.1, now - last); last = now;
         var there = now - seenAt < 0.4;
-        small.Text = there ? $"{Math.Min(at + 1, places.Count)} of {places.Count}. Move as you do when you really use it. Escape stops." : "Show your hand to the camera to go on";
+        small.Text = there ? $"{Math.Min(at + 1, places.Count)} of {places.Count}. Move as you do when you really use it. Escape goes back." : "Show your hand to the camera to go on";
         if (!there && phase != Phase.Cue) return;
         left -= dt;
         switch (phase)

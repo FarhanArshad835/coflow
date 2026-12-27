@@ -371,7 +371,9 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private void ToggleHand()
     {
         if (hand is not null) { StopHand(); return; }
-        hand = new HandMouse(Settings.HandSpeed, Settings.HandGains) { Sounds = Settings.HandSound, SoundStyle = Settings.HandSoundStyle };
+        hand = new HandMouse(Settings);
+        // The call sign opens the same box as the hotkey.
+        hand.Called += () => ui.BeginInvoke(OpenAsk, DispatcherPriority.ApplicationIdle);
         ring = new HandRing(hand);
         hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
         tray?.SetHand(true);
@@ -380,7 +382,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private void StopHand()
     {
         practice?.Close();
-        if (hand is not null) { Settings.HandGains = hand.Learned; Settings.Save(); }
+        if (hand is not null) { Settings.HandGains = hand.Learned; Settings.HeadClicked = hand.HeadClicked ?? Settings.HeadClicked; Settings.Save(); }
         ring?.Close(); ring = null;
         hand?.Dispose(); hand = null;
         tray?.SetHand(false);
