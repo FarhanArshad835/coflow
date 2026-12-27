@@ -24,7 +24,7 @@ public sealed class HandPointer
     /// <summary>A hand must be held open and calm this long before it gets the pointer. A hand on its way to a cup does not.</summary>
     private const double ArmTime = 0.35, ArmSpeed = 1.2;
     private const double LostGrace = 0.3;
-    private const double DragStart = 0.12;
+    private const double DragStart = 0.09;
     /// <summary>Smaller shifts than this are the camera's noise, not the hand.</summary>
     private const double Slack = 0.006;
     private const double DoubleClick = 0.6;
@@ -33,7 +33,7 @@ public sealed class HandPointer
     /// In a fist the other fingers fold (by 0.3 and more) or are folded (below 0.95). In a pinch they stay as they are, and in
     /// real use that is often half bent, so bent alone is no reason to ignore a click. A hand that just was a fist is still opening.
     /// </summary>
-    private const double Fist = 0.95, Folding = 0.15;
+    private const double Fist = 0.95, Folding = 0.15, Folded = 0.98;
     private bool FingersOut => fists.Count > 0 && fists.Min(q => q.Straight) >= Fist && fists.Where(q => fists[^1].Time - q.Time <= 0.45).Max(q => q.Straight) - fists[^1].Straight < Folding;
 
     private enum Pose { Rest, Move, Scroll }
@@ -81,7 +81,7 @@ public sealed class HandPointer
     public bool Armed { get; private set; }
     public bool Holding => left;
     /// <summary>How far a still pinch is on its way to a right-click: 0 to 1. Starts a moment after the pinch, so a plain click never shows it.</summary>
-    public double Hold => left && !drag && last - pressedAt > HoldShows && deepest < LeftTouch + LeftRoom + 0.05 ? Math.Clamp((last - pressedAt - HoldShows) / (LongPress - HoldShows), 0.01, 1) : 0;
+    public double Hold => left && !drag && last - pressedAt > HoldShows && deepest < LeftTouch + 0.13 ? Math.Clamp((last - pressedAt - HoldShows) / (LongPress - HoldShows), 0.01, 1) : 0;
     private const double HoldShows = 0.24;
 
     /// <summary>The owner typed or moved the real mouse: the hand gives way at once.</summary>
@@ -148,7 +148,7 @@ public sealed class HandPointer
                 var usual = rest[rest.Count / 2]; var wide = gaps.Skip(n - 7).Take(4).Select(gap).Order().ElementAt(1);
                 // People move, stop and click. Just after a movement a small sign is enough; a hand that rests for long only drifts.
                 var (limit, part, fell, quick) = now - travelled < AimTime ? (closed, AimPart, AimFell, AimQuick) : (closed - 0.07, SmallPart, SmallFell, Quick);
-                if (g < limit && g1 < limit + 0.03 && g < part * usual && usual - g >= fell && wide - (g + g1) / 2 >= quick) { rested = usual; return true; }
+                if (g < limit && g1 < limit + 0.03 && g < part * usual && usual - g >= fell && wide - (g + g1) / 2 >= quick) { rested = Math.Max(usual, wide); return true; }
             }
         }
         if (g >= closed) return false;
@@ -219,8 +219,9 @@ public sealed class HandPointer
         if (!tracked) { slacked = smooth; tracked = true; }
 
         bool Up(int tip, int mid, double by) => D(p[0], p[tip]) > by * D(p[0], p[mid]);
-        bool index = Up(8, 6, 1.12), middle = Up(12, 10, 1.12), ring = Up(16, 14, 1.12), little = Up(20, 18, 1.12);
-        var pose = ring || little ? Pose.Move : index && middle ? Pose.Scroll : Pose.Rest;
+        bool index = Up(8, 6, 1.12), middle = Up(12, 10, 1.12), ring = Up(16, 14, 1.12);
+        // A relaxed hand is half bent and still points. Only fingers that are really folded let go, or scroll with the other two out.
+        var pose = Up(16, 14, Folded) || Up(20, 18, Folded) ? Pose.Move : index && middle ? Pose.Scroll : Pose.Rest;
         count = pose == next ? count + 1 : 1;
         next = pose;
         if (!left && count >= 3 && mode != next) { mode = next; wheel = 0; }
@@ -272,13 +273,16 @@ public sealed class HandPointer
                 past.Clear();
                 return acts;
             }
-            held = new(held.X + mx, held.Y + my); deepest = Math.Max(deepest, li);
+            // The first moment is the pinch itself, which pushes the hand. A drag is what the hand does after it.
+            if (now - pressedAt > 0.2) held = new(held.X + mx, held.Y + my);
+            // How close the fingers stay on average: a single loose picture must not end a hold.
+            deepest += 0.2 * (li - deepest);
             var moved = Math.Sqrt(held.X * held.X + held.Y * held.Y);
             // A quick click with a moving hand is still a click.
-            if (!drag && now - pressedAt > 0.2 && moved > DragStart) { drag = sent = true; acts.Add(new(HandActKind.LeftDown, at)); }
+            if (!drag && moved > DragStart) { drag = sent = true; acts.Add(new(HandActKind.LeftDown, at)); }
             else if (drag) Go(new(at.X + mx * gain, at.Y + my * gain));
             // Held still, with the fingers really together all along.
-            else if (now - pressedAt >= LongPress && deepest < LeftTouch + LeftRoom + 0.05)
+            else if (now - pressedAt >= LongPress && deepest < LeftTouch + 0.13)
             {
                 acts.Add(new(HandActKind.RightClick, at)); left = false; right = true; reach.Clear();
             }

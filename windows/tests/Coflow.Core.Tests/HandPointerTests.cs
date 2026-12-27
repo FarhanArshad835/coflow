@@ -285,6 +285,34 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         log.WriteLine($"slightly bent hand: {clicks} of 100 clicks"); Assert.True(clicks >= 97, $"{clicks}");
     }
 
+    /// <summary>From the owner's fourth lesson: half bent fingers counted as a fist, so nothing moved and nothing clicked.</summary>
+    [Fact]
+    public void AHalfBentHandPointsAndClicksAndAFistDoesNot()
+    {
+        for (var i = 0; i < 50; i++)
+        {
+            var s = Ready(i); (s.Middle, s.Ring, s.Little) = (0.35, 0.3, 0.35); s.Hold(0.5); var c = s.Cursor;
+            s.Slide(0.5, 0, 0.5); s.Hold(0.3); Assert.True(s.Cursor.X - c.X > 100, $"{s.Cursor.X - c.X}");
+            s.Acts.Clear(); s.Pinch(); s.Hold(0.3); Assert.Equal(1, s.Count(HandActKind.LeftDown));
+            s.Index = s.Middle = s.Ring = s.Little = 0; s.Hold(0.3); c = s.Cursor; s.Slide(0.5, 0, 0.5); Assert.Equal(c, s.Cursor);
+        }
+    }
+
+    /// <summary>The same lesson: the hand shifts a little while holding, and the fingers loosen for a picture. Still a right-click.</summary>
+    [Fact]
+    public void AHoldThatShiftsALittleIsStillARightClick()
+    {
+        var right = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            var s = Ready(i); s.Noise = 1.2; var push = 0;
+            foreach (var q in new[] { 0.4, 0.8, 0.88 }) { s.Left = q; s.Hand = new(s.Hand.X, s.Hand.Y + 0.035 * Sim.Size); s.Tick(); push++; }
+            for (var k = 0; k < 26; k++) { s.Left = k is 9 or 17 ? 0.7 : 0.86; s.Hand = new(s.Hand.X + 0.0015 * Sim.Size, s.Hand.Y); s.Tick(); }
+            if (s.Count(HandActKind.RightClick) == 1 && s.Count(HandActKind.LeftDown) == 0) right++;
+        }
+        log.WriteLine($"holds that shift a little: {right} of 100 right-clicks"); Assert.True(right >= 95, $"{right}");
+    }
+
     [Fact]
     public void ANearMissClicksTheButtonBeside()
     {
@@ -351,14 +379,17 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         {
             var s = Ready(i); s.Lose = 0.1; var c = s.Cursor;
             foreach (var q in new[] { 0.4, 0.8, 1, 1, 1 }) { s.Left = q; s.Tick(); }
-            s.Slide(1, 0, 1);
-            least = Math.Min(least, s.Cursor.X - c.X); most = Math.Max(most, s.Cursor.X - c.X);
+            // Counted from the moment the drag began: what the pointer does for each bit of hand.
+            double from = double.NaN, hand = 0;
+            for (var k = 0; k < 30; k++) { s.Slide(1 / 30.0, 0, 0.034); if (s.Down && double.IsNaN(from)) (from, hand) = (s.Cursor.X, s.Hand.X); }
+            var each = (s.Cursor.X - from) / ((s.Hand.X - hand) / Sim.Size);
+            least = Math.Min(least, each); most = Math.Max(most, each);
             Assert.Equal(0, s.Count(HandActKind.LeftUp)); Assert.True(s.Cursor.X - c.X > 0);
             foreach (var q in new[] { 0.6, 0.2, 0, 0, 0 }) { s.Left = q; s.Tick(); }
             s.Hold(0.2);
             Assert.Equal(1, s.Count(HandActKind.LeftDown)); Assert.Equal(1, s.Count(HandActKind.LeftUp));
         }
-        log.WriteLine($"the same drag moved {least:0} to {most:0}px");
+        log.WriteLine($"a drag moved {least:0} to {most:0}px for each hand of movement");
         Assert.True(least > 0.75 * most, $"{least} {most}");
     }
 
