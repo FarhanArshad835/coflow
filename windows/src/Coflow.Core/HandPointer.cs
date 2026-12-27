@@ -3,14 +3,16 @@ namespace Coflow.Core;
 /// <summary>One camera picture's hand: 21 points in picture pixels, already mirrored, in the order the hand models use.</summary>
 public readonly record struct HandFrame(double Time, IReadOnlyList<PointD>? Points);
 
-public enum HandActKind { Move, LeftDown, LeftUp, RightClick, Wheel }
+/// <summary>Pressed: a pinch was seen. Nothing is clicked yet, but the owner should hear it at once.</summary>
+public enum HandActKind { Move, Pressed, LeftDown, LeftUp, RightClick, Wheel }
 
 /// <summary>What the mouse should do. At is where the pointer is for it. Wheel is in Windows wheel units.</summary>
 public readonly record struct HandAct(HandActKind Kind, PointD At, int Wheel = 0);
 
 /// <summary>
 /// Turns hand positions into mouse actions. No camera and no Windows calls, so every rule can be tested.
-/// Open hand moves, thumb and index click and drag, thumb and middle right-click, two fingers up scroll, a fist lets go.
+/// Open hand moves. Thumb and index: a short pinch clicks when it ends, moving while pinched drags, holding still right-clicks,
+/// as on a touch screen. Two fingers up scroll, a fist lets go.
 /// When it is not sure it does nothing: a missed move costs a moment, a wrong click costs trust.
 /// </summary>
 public sealed class HandPointer
@@ -26,6 +28,9 @@ public sealed class HandPointer
     /// <summary>Smaller shifts than this are the camera's noise, not the hand.</summary>
     private const double Slack = 0.006;
     private const double DoubleClick = 0.6;
+    private const double LongPress = 0.7;
+    /// <summary>The other fingers stay straight in a real pinch (1.24 and more). In a fist, or one that just opened, they do not.</summary>
+    private const double Straight = 1.12;
 
     private enum Pose { Rest, Move, Scroll }
 
@@ -53,13 +58,20 @@ public sealed class HandPointer
     private PointD at, hand, sum, slacked, lastDown, held;
     private bool tracked, left, right, drag;
     private double seen = double.NegativeInfinity, last = double.NegativeInfinity, quiet = double.NegativeInfinity, calm = double.NaN, size, wheel;
-    private double beforeLeft = 9, beforeRight = 9, lastDownAt = double.NegativeInfinity;
+    private double beforeLeft = 9, lastDownAt = double.NegativeInfinity;
     private Pose mode, next; private int count;
 
     public HandPointer(RectD bounds) => this.bounds = bounds;
 
     /// <summary>The owner's own choice: 1 is normal, 2 is twice as far for the same movement.</summary>
     public double Speed { get; set; } = 1;
+    /// <summary>What the owner's own reaches taught about speed.</summary>
+    public HandGain Gains { get; } = new();
+    /// <summary>Moves a click that just misses a button onto it. Asked only for clicks, never for drags.</summary>
+    public Func<PointD, PointD?>? Help { get; set; }
+    private readonly List<HandGain.Moment> reach = new();
+    private readonly List<(double Time, double Straight)> fists = new();
+    private bool sent; private double pressedAt, deepest;
 
     /// <summary>The hand has the pointer.</summary>
     public bool Armed { get; private set; }
@@ -75,17 +87,18 @@ public sealed class HandPointer
     private List<HandAct> LetGo()
     {
         var acts = new List<HandAct>();
-        if (left) acts.Add(new(HandActKind.LeftUp, at));
+        if (left && sent) acts.Add(new(HandActKind.LeftUp, at));
+        reach.Clear(); fists.Clear(); sent = false;
         left = right = drag = Armed = tracked = false;
         calm = double.NaN; mode = next = Pose.Rest; count = 0; wheel = 0;
-        beforeLeft = beforeRight = 9;
-        past.Clear(); gaps.Clear(); ways.Clear(); openSince = double.NaN;
+        beforeLeft = 9;
+        past.Clear(); gaps.Clear(); ways.Clear();
         return acts;
     }
 
     private const double TapNear = 0.32, TapFell = 0.25, SmallPart = 0.62, SmallFell = 0.1, AimPart = 0.72, AimFell = 0.09, AimQuick = 0.08, AimTime = 2.5, Bounce = 0.06, Quick = 0.1;
     /// <summary>The last pinch was a tap that is over already. And how far apart the fingers rested before it.</summary>
-    private bool tapped; private double rested, openSince = double.NaN, travelled = double.NegativeInfinity;
+    private bool tapped; private double rested, travelled = double.NegativeInfinity;
     private readonly List<(double Time, PointD At)> ways = new();
 
     /// <summary>The hand is aiming, not travelling. Clicks are made at rest, so small signs count only then.</summary>
@@ -97,8 +110,7 @@ public sealed class HandPointer
 
     /// <summary>What the camera measures when this owner's fingers really touch: it is not zero, and it differs from hand to hand. Learned in the lesson.</summary>
     public double LeftTouch { get; set; } = 0.21;
-    public double RightTouch { get; set; } = 0.35;
-    private const double LeftRoom = 0.06, RightRoom = 0.1;
+    private const double LeftRoom = 0.06;
 
     /// <summary>The fingers closed on purpose: near now, clearly wider a moment ago, and not just one odd picture.</summary>
     private bool Pinched(double now, Func<(double Time, double Left, double Right), double> gap, double closed)
@@ -151,7 +163,16 @@ public sealed class HandPointer
         var t = Math.Clamp((speed - 0.12) / 2.4, 0, 1);
         var far = 3300 * Math.Clamp(bounds.Width / 3840, 0.6, 1.3) * Speed;
         var near = 240 * Math.Sqrt(Speed);
-        return near + (far - near) * Math.Pow(t, 0.85);
+        return (near + (far - near) * Math.Pow(t, 0.85)) * Gains.At(speed);
+    }
+
+    /// <summary>A whole click, on the button if one is right beside.</summary>
+    private void Click(List<HandAct> acts)
+    {
+        var to = Help?.Invoke(at) is { } better ? Clamp(better) : at;
+        Gains.Learn(reach, to); reach.Clear();
+        if (to != at) { at = to; acts.Add(new(HandActKind.Move, at)); }
+        acts.Add(new(HandActKind.LeftDown, at)); acts.Add(new(HandActKind.LeftUp, at));
     }
 
     /// <summary>Call for every picture, also when no hand was found. Cursor is where the pointer really is.</summary>
@@ -196,14 +217,15 @@ public sealed class HandPointer
         count = pose == next ? count + 1 : 1;
         next = pose;
         if (!left && count >= 3 && mode != next) { mode = next; wheel = 0; }
-        if (pose != Pose.Move || double.IsNaN(openSince)) openSince = pose == Pose.Move ? now : double.NaN;
 
         double li = D(p[4], p[8]) / scale, ri = D(p[4], p[12]) / scale;
-        double wasLeft = beforeLeft, wasRight = beforeRight;
-        beforeLeft = li; beforeRight = ri;
+        var wasLeft = beforeLeft;
+        beforeLeft = li;
         gaps.Add((now, li, ri)); gaps.RemoveAll(q => now - q.Time > 1);
         ways.Add((now, smooth)); ways.RemoveAll(q => now - q.Time > 0.5);
         if (ways.Count > 4 && !Still(now)) travelled = now;
+        double Out(int tip, int mid) => D(p[0], p[tip]) / Math.Max(1, D(p[0], p[mid]));
+        fists.Add((now, (Out(12, 10) + Out(16, 14) + Out(20, 18)) / 3)); fists.RemoveAll(q => now - q.Time > 0.45);
 
         if (!Armed)
         {
@@ -216,7 +238,7 @@ public sealed class HandPointer
             past.Clear();
         }
         // Something else moved the pointer.
-        if (!left && D(cursor, at) > 3) { at = Clamp(cursor); past.Clear(); }
+        if (!left && D(cursor, at) > 3) { at = Clamp(cursor); past.Clear(); reach.Clear(); }
 
         // How far the hand moved, less the noise.
         double ox = smooth.X - slacked.X, oy = smooth.Y - slacked.Y, off = Math.Sqrt(ox * ox + oy * oy);
@@ -235,44 +257,43 @@ public sealed class HandPointer
             low = Math.Min(low + 0.05 * dt, li);
             if (li > part && wasLeft > part || li > Opened + 0.1 && wasLeft > low + Part / 2)
             {
-                if (drag) Go(Before(now, q => q.Left, opening: true));
-                acts.Add(new(HandActKind.LeftUp, at));
+                if (drag) { Go(Before(now, q => q.Left, opening: true)); acts.Add(new(HandActKind.LeftUp, at)); reach.Clear(); }
+                else Click(acts);
                 // Fingers wobble as they part. Only what they do from here on can be the next click.
                 gaps.RemoveRange(0, gaps.Count - 1);
-                left = drag = false; mode = Pose.Move; next = Pose.Move; count = 0;
+                left = drag = sent = false; mode = Pose.Move; next = Pose.Move; count = 0;
                 past.Clear();
                 return acts;
             }
-            held = new(held.X + mx, held.Y + my);
+            held = new(held.X + mx, held.Y + my); deepest = Math.Max(deepest, li);
+            var moved = Math.Sqrt(held.X * held.X + held.Y * held.Y);
             // A quick click with a moving hand is still a click.
-            if (!drag && now - lastDownAt > 0.2 && Math.Sqrt(held.X * held.X + held.Y * held.Y) > DragStart) drag = true;
+            if (!drag && now - pressedAt > 0.2 && moved > DragStart) { drag = sent = true; acts.Add(new(HandActKind.LeftDown, at)); }
             else if (drag) Go(new(at.X + mx * gain, at.Y + my * gain));
+            // Held still, with the fingers really together all along.
+            else if (now - pressedAt >= LongPress && deepest < LeftTouch + LeftRoom + 0.05)
+            {
+                acts.Add(new(HandActKind.RightClick, at)); left = false; right = true; reach.Clear();
+            }
         }
         else if (right)
         {
-            if (ri > RightTouch + 0.16) { right = false; past.Clear(); }
+            // The menu is open. Nothing moves until the fingers part, so it opens under a quiet pointer.
+            if (li > Math.Max(Relaxed, LeftTouch + Part) && wasLeft > Relaxed) { right = false; past.Clear(); gaps.RemoveRange(0, gaps.Count - 1); }
         }
         else if (mode == Pose.Move)
         {
-            // A closing fist also brings the thumb to the index finger, so other fingers must still be out.
-            var others = (Up(12, 10, 0.98) ? 1 : 0) + (Up(16, 14, 0.98) ? 1 : 0) + (Up(20, 18, 0.98) ? 1 : 0);
-            var isLeft = li - LeftTouch <= ri - RightTouch + 0.02 && others >= 2 && Pinched(now, q => q.Left, LeftTouch + LeftRoom);
-            // The middle finger never comes as close as the index finger, so its sign is weaker: only from a hand that is open and still already.
-            var isRight = !isLeft && ri < li && Still(now) && now - openSince > 0.5 && (Up(8, 6, 0.98) ? 1 : 0) + (Up(16, 14, 0.98) ? 1 : 0) + (Up(20, 18, 0.98) ? 1 : 0) >= 2 && Pinched(now, q => q.Right, RightTouch + RightRoom);
-            if (isLeft || isRight)
+            // A closing fist also brings the thumb to the index finger, and so does one that opens. The other fingers tell.
+            if (fists.All(q => q.Straight >= Straight) && Pinched(now, q => q.Left, LeftTouch + LeftRoom))
             {
                 // Pinching pushes the hand, so the click goes where the pointer was before the fingers moved.
-                var aim = isLeft ? Before(now, q => q.Left, opening: false) : Before(now, q => q.Right, opening: false);
-                if (isLeft && now - lastDownAt < DoubleClick && D(aim, lastDown) < 8) aim = lastDown;
+                var aim = Before(now, q => q.Left, opening: false);
+                if (now - lastDownAt < DoubleClick && D(aim, lastDown) < 8) aim = lastDown;
                 Go(aim);
-                if (isLeft)
-                {
-                    acts.Add(new(HandActKind.LeftDown, at));
-                    lastDown = at; lastDownAt = now;
-                    if (tapped) { acts.Add(new(HandActKind.LeftUp, at)); gaps.RemoveRange(0, gaps.Count - 1); }
-                    else { left = true; low = li; drag = false; held = default; }
-                }
-                else { acts.Add(new(HandActKind.RightClick, at)); right = true; }
+                acts.Add(new(HandActKind.Pressed, at));
+                lastDown = at; lastDownAt = pressedAt = now;
+                if (tapped) { Click(acts); gaps.RemoveRange(0, gaps.Count - 1); }
+                else { left = true; low = deepest = li; drag = sent = false; held = default; }
                 past.Clear();
                 return acts;
             }
@@ -281,16 +302,20 @@ public sealed class HandPointer
             {
                 var near = 1.0;
                 // The fingers are snapping shut: this movement is the pinch pushing the hand, not the owner steering.
-                if (li < wasLeft - 0.1 && wasLeft < 8 || ri < wasRight - 0.1 && wasRight < 8) near = 0.05;
+                if (li < wasLeft - 0.1 && wasLeft < 8) near = 0.05;
                 Go(new(at.X + mx * gain * near, at.Y + my * gain * near));
+                reach.Add(new(near < 1 ? 0 : Math.Sqrt(mx * mx + my * my) / dt, at));
+                if (reach.Count > 150) reach.RemoveAt(0);
             }
         }
         else if (mode == Pose.Scroll && pose == Pose.Scroll)
         {
+            reach.Clear();
             wheel -= my * 1100;
             var n = (int)(wheel / 40) * 40;
             if (n != 0) { wheel -= n; acts.Add(new(HandActKind.Wheel, at, n)); }
         }
+        else reach.Clear();
         past.Add(new(now, at, li, ri));
         past.RemoveAll(q => now - q.Time > 0.4);
         return acts;

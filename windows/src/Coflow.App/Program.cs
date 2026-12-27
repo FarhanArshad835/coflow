@@ -371,7 +371,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private void ToggleHand()
     {
         if (hand is not null) { StopHand(); return; }
-        hand = new HandMouse(Settings.HandSpeed) { Sounds = Settings.HandSound };
+        hand = new HandMouse(Settings.HandSpeed, Settings.HandGains) { Sounds = Settings.HandSound };
         hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
         tray?.SetHand(true);
     }
@@ -379,6 +379,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private void StopHand()
     {
         practice?.Close();
+        if (hand is not null) { Settings.HandGains = hand.Learned; Settings.Save(); }
         hand?.Dispose(); hand = null;
         tray?.SetHand(false);
     }
@@ -386,7 +387,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private void PracticeHand()
     {
         if (practice is not null) { practice.Activate(); return; }
-        practice = new HandPractice(hand, Settings.HandSpeed, Settings.HandSound, (s, on) => { Settings.HandSpeed = s; Settings.HandSound = on; Settings.Save(); });
+        practice = new HandPractice(hand, Settings);
         practice.Closed += (_, _) => practice = null;
         practice.Show(); practice.Activate();
     }

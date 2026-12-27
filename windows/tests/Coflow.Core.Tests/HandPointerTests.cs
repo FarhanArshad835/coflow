@@ -226,14 +226,103 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
+    /// <summary>As on a touch screen: held still means right-click, and the left button never moves.</summary>
     [Fact]
-    public void ARightPinchRightClicksOnce()
+    public void HoldingAPinchStillRightClicksOnceAndNothingElse()
     {
         for (var i = 0; i < 100; i++)
         {
-            var s = Ready(i); s.Pinch(right: true); s.Hold(0.2);
-            Assert.Equal(1, s.Count(HandActKind.RightClick)); Assert.Equal(0, s.Count(HandActKind.LeftDown));
+            var s = Ready(i); s.Noise = 1.2; s.Lose = 0.03; var c = s.Cursor;
+            foreach (var q in new[] { 0.3, 0.6, 0.85 }) { s.Left = q; s.Tick(); }
+            s.Hold(1.6); s.Left = 0.4; s.Hold(0.1); s.Left = 0; s.Hold(0.4);
+            Assert.Equal(1, s.Count(HandActKind.RightClick)); Assert.Equal(1, s.Count(HandActKind.Pressed));
+            Assert.Equal(0, s.Count(HandActKind.LeftDown)); Assert.Equal(0, s.Count(HandActKind.LeftUp));
+            var at = s.Acts.Single(a => a.A.Kind == HandActKind.RightClick).A.At;
+            Assert.True(Math.Abs(at.X - c.X) < 6 && Math.Abs(at.Y - c.Y) < 6);
         }
+    }
+
+    /// <summary>The ear hears the pinch at once. The click itself comes when the fingers part.</summary>
+    [Fact]
+    public void ThePinchIsHeardBeforeItClicks()
+    {
+        var s = Ready(1); s.Pinch(); s.Hold(0.2);
+        var heard = s.Acts.Single(a => a.A.Kind == HandActKind.Pressed); var down = s.Acts.Single(a => a.A.Kind == HandActKind.LeftDown);
+        Assert.True(down.T - heard.T is > 0 and < 0.25, $"{down.T - heard.T}");
+    }
+
+    /// <summary>From the owner's second lesson: a fist, closing or opening again, clicked twice.</summary>
+    [Fact]
+    public void FistsNeverClickEvenWhenThumbAndFingerMeetFirst()
+    {
+        int wrong = 0, n = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            var s = Ready(i); s.Noise = 1.2;
+            for (var k = 0; k < 6; k++, n++)
+            {
+                foreach (var q in new[] { 0.8, 0.55, 0.35, 0.2, 0.1, 0.1, 0.1, 0.1, 0.2, 0.35, 0.6, 0.85, 1 }) { s.Middle = s.Ring = s.Little = q; s.Left = Math.Min(0.92, 1.25 * (1 - q)); s.Tick(); }
+                s.Left = 0; s.Hold(0.5);
+            }
+            wrong += s.Acts.Count(a => a.A.Kind is HandActKind.Pressed or HandActKind.LeftDown or HandActKind.RightClick);
+        }
+        log.WriteLine($"{n} fists: {wrong} wrong clicks"); Assert.Equal(0, wrong);
+    }
+
+    [Fact]
+    public void ANearMissClicksTheButtonBeside()
+    {
+        RectD ok = new(100, 100, 80, 24), next = new(200, 100, 80, 24);
+        Assert.Null(ClickHelp.Choose(new(120, 110), [ok, next], 14));            // on it: the click stays
+        Assert.True(ok.Contains(ClickHelp.Choose(new(120, 96), [ok, next], 14)!.Value));
+        Assert.True(next.Contains(ClickHelp.Choose(new(196, 112), [ok, next], 14)!.Value));
+        Assert.Null(ClickHelp.Choose(new(190, 112), [ok, next], 14));            // halfway: nobody can know
+        Assert.Null(ClickHelp.Choose(new(120, 80), [ok, next], 14));             // too far away
+        Assert.Null(ClickHelp.Choose(new(120, 80), [], 14));
+
+        // The whole way: a click 5 px beside the button lands on it. A drag from there starts where it was.
+        var s = Ready(3); var b = new RectD(s.Cursor.X + 5, s.Cursor.Y - 12, 60, 24); s.P.Help = at => ClickHelp.Choose(at, [b], 14);
+        s.Pinch(); s.Hold(0.2); Assert.True(b.Contains(s.Acts.Single(a => a.A.Kind == HandActKind.LeftDown).A.At));
+        var d = Ready(3); d.P.Help = s.P.Help; var c = d.Cursor;
+        foreach (var q in new[] { 0.4, 0.8, 1, 1 }) { d.Left = q; d.Tick(); }
+        d.Slide(0, 0.8, 0.8); Assert.False(b.Contains(d.Acts.Single(a => a.A.Kind == HandActKind.LeftDown).A.At));
+    }
+
+    /// <summary>A person who pushes the hand as far as they are used to, sees where the pointer went, and pushes again.</summary>
+    [Theory]
+    [InlineData(0.4), InlineData(1.0), InlineData(2.5)]
+    public void ThePointerSpeedLearnsWhatTheHandMeans(double speed)
+    {
+        var s = Ready(11, new RectD(-1920, 0, 3840, 1080)); s.P.Speed = speed; var before = new List<double>(); var after = new List<double>();
+        // What this hand is used to: pixels for one hand size.
+        const double Used = 700; var landed = 0;
+        double Reach(double tx)
+        {
+            // Within one reach people notice a wild pointer and push less or more. The next reach starts from habit again.
+            double first = -1, from = Math.Abs(tx - s.Cursor.X), used = Used;
+            for (var push = 0; push < 14 && Math.Abs(tx - s.Cursor.X) > 9; push++)
+            {
+                double want = (tx - s.Cursor.X) / used * (1 + 0.08 * s.Gauss()); var n = Math.Max(7, (int)(6 + 9 * Math.Sqrt(Math.Abs(want))));
+                double done = 0, was = s.Cursor.X; for (var i = 1; i <= n; i++) { double u = (double)i / n, to = want * u * u * u * (10 - 15 * u + 6 * u * u); s.Hand = new(s.Hand.X + (to - done) * Sim.Size, s.Hand.Y); done = to; s.Tick(); }
+                s.Hold(0.16); if (Math.Abs(want) > 0.03) used = Math.Clamp(0.4 * used + 0.6 * Math.Abs(s.Cursor.X - was) / Math.Abs(want), 150, 6000);
+                if (push == 0) first = Math.Abs(tx - s.Cursor.X) / from;
+            }
+            if (Math.Abs(tx - s.Cursor.X) < 12) landed++;
+            s.Pinch(); s.Hold(0.15); return first;
+        }
+        for (var i = 0; i < 160; i++)
+        {
+            var e = Reach((i % 2 == 0 ? 500 : -500) + s.R.Next(-250, 250));
+            if (i < 12) before.Add(e); if (i >= 130) after.Add(e);
+        }
+        log.WriteLine($"start speed {speed}: the first push missed by {before.Average() * 100:0}% of the way, after 130 clicks by {after.Average() * 100:0}%, {landed} of 160 landed ({s.P.Gains.Reaches} learned, factors {string.Join(" ", s.P.Gains.Factors.Select(f => $"{f:0.0}"))})");
+        Assert.True(after.Average() < Math.Max(0.2, 0.6 * before.Average()), $"{before.Average()} {after.Average()}");
+        // What it learned must not make a resting hand shake the pointer.
+        s.Noise = 1.5; s.Shake = 0.5; s.Hold(0.5); var rest = s.Cursor; double drift = 0;
+        for (var k = 0; k < 120; k++) { s.Tick(); drift = Math.Max(drift, Math.Abs(s.Cursor.X - rest.X)); }
+        Assert.True(drift < 12, $"drift {drift}");
+        var copy = new HandGain(); copy.Load(s.P.Gains.Factors); Assert.Equal(s.P.Gains.Factors, copy.Factors);
+        copy.Reset(); copy.Load([double.NaN]); Assert.All(copy.Factors, f => Assert.Equal(1, f));
     }
 
     [Fact]
@@ -258,11 +347,11 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
     [Fact]
     public void TheButtonNeverStaysDown()
     {
-        var s = Ready(1); s.Left = 0.6; s.Tick(); s.Left = 1; s.Hold(0.3); Assert.True(s.Down);
+        var s = Ready(1); s.Left = 0.6; s.Tick(); s.Left = 1; s.Slide(0.5, 0, 0.5); Assert.True(s.Down);
         for (var k = 0; k < 12; k++) s.Tick(gone: true);
         Assert.False(s.Down); Assert.False(s.P.Armed);
 
-        var y = Ready(2); y.Left = 0.6; y.Tick(); y.Left = 1; y.Hold(0.3); Assert.True(y.Down);
+        var y = Ready(2); y.Left = 0.6; y.Tick(); y.Left = 1; y.Slide(0.5, 0, 0.5); Assert.True(y.Down);
         Assert.Contains(y.P.Yield(y.T), a => a.Kind == HandActKind.LeftUp);
         y.Down = false; var c = y.Cursor; y.Left = 0; y.Slide(1, 0, 0.5);
         Assert.Equal(c, y.Cursor);
@@ -327,7 +416,7 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
             r.Hold(0.4); if (r.Count(HandActKind.LeftDown) == 1 && !r.Down) small++;
 
             // Only opening the fingers is no click.
-            var o = Ready(i); o.Noise = 1.2; o.Left = 0.78; o.Hold(0.8); o.Acts.Clear(); o.Left = 0.3; o.Hold(0.4); opened += o.Count(HandActKind.LeftDown);
+            var o = Ready(i); o.Noise = 1.2; for (var q = 0.4; q < 0.78; q += 0.007) { o.Left = q; o.Tick(); } o.Hold(0.5); o.Acts.Clear(); o.Left = 0.3; o.Hold(0.4); opened += o.Count(HandActKind.LeftDown);
         }
         log.WriteLine($"quick taps {taps}/{n}, small pinches {small}/{n}, clicks from opening {opened}");
         Assert.True(taps >= 0.95 * n, $"taps {taps}"); Assert.True(small >= 0.85 * n, $"small {small}"); Assert.Equal(0, opened);
@@ -363,23 +452,19 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         Assert.True(clicks >= 0.9 * n, $"{clicks}"); Assert.True(wrong <= 1, $"wrong {wrong}");
     }
 
-    /// <summary>From the owner's lesson: touching fingers measure 0.17 to 0.26 with the index finger and 0.29 to 0.46 with the middle finger, never zero.</summary>
+    /// <summary>From the owner's lesson: touching fingers measure 0.17 to 0.26, never zero.</summary>
     [Fact]
     public void FingersThatTouchButDoNotMeasureZeroStillClick()
     {
-        int clicks = 0, rights = 0, other = 0, n = 200;
+        int clicks = 0, other = 0, n = 200;
         for (var i = 0; i < n; i++)
         {
             var s = Ready(i); s.Noise = 1.2; s.Left = 0.55; s.Hold(0.7); s.Acts.Clear();
             foreach (var q in new[] { 0.6, 0.72, 0.78, 0.785, 0.78, 0.65, 0.55 }) { s.Left = q; s.Tick(); }
             s.Hold(0.3); if (s.Count(HandActKind.LeftDown) == 1 && !s.Down) clicks++; other += s.Count(HandActKind.RightClick);
-
-            var r = Ready(i); r.Noise = 1.2; r.Right = 0.3; r.Hold(0.8); r.Acts.Clear();
-            foreach (var q in new[] { 0.4, 0.55, 0.65, 0.68, 0.67, 0.5, 0.3 }) { r.Right = q; r.Tick(); }
-            r.Hold(0.3); if (r.Count(HandActKind.RightClick) == 1) rights++; other += r.Count(HandActKind.LeftDown);
         }
-        log.WriteLine($"touch that measures 0.24: {clicks}/{n} clicks, 0.36: {rights}/{n} right-clicks, mixed up {other}");
-        Assert.True(clicks >= 0.95 * n, $"{clicks}"); Assert.True(rights >= 0.95 * n, $"{rights}"); Assert.Equal(0, other);
+        log.WriteLine($"touch that measures 0.24: {clicks}/{n} clicks, right-clicks instead {other}");
+        Assert.True(clicks >= 0.95 * n, $"{clicks}"); Assert.Equal(0, other);
     }
 
     [Fact]

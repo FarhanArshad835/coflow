@@ -35,7 +35,7 @@ internal sealed class HandLesson
     private PointD palm; private double size;
     private volatile string label = "move"; private volatile int cue = -1;
 
-    /// <summary>Twelve places over the part of the view that hands really use, then near, far, and the right-click. Mixed, so no two neighbours follow a pattern.</summary>
+    /// <summary>Twelve places over the part of the view that hands really use, then near, far, and holding. Mixed, so no two neighbours follow a pattern.</summary>
     internal static List<Place> Plan(Random r)
     {
         var all = new List<Place>();
@@ -45,7 +45,7 @@ internal sealed class HandLesson
         mixed.Insert(0, new("tap", 0.5, 0.5, 0, 2));
         mixed.AddRange([new("tap", 0.4, 0.5, 1, 2), new("tap", 0.6, 0.55, 1, 2), new("tap", 0.4, 0.5, -1, 2), new("tap", 0.62, 0.5, -1, 2)]);
         mixed.Add(new("free", 0.5, 0.5, 0, 1));
-        foreach (var (x, y) in new[] { (0.5, 0.5), (0.3, 0.45), (0.7, 0.45), (0.45, 0.68) }) mixed.Add(new("right", x, y, 0, 2));
+        foreach (var (x, y) in new[] { (0.5, 0.5), (0.3, 0.45), (0.7, 0.45), (0.45, 0.68) }) mixed.Add(new("hold", x, y, 0, 2));
         return mixed;
     }
 
@@ -80,10 +80,10 @@ internal sealed class HandLesson
 
     private void Say()
     {
-        var p = places[at]; var what = p.Kind == "right" ? "touch thumb and middle finger" : "pinch";
+        var p = places[at]; var what = p.Kind == "hold" ? "pinch and hold until it turns grey" : "pinch once";
         say.Text = p.Kind == "free" ? "Do not pinch now. Move around, relax your fingers, make a fist, scroll"
             : phase == Phase.Go ? p.Size > 0 ? "Bring your hand closer to the camera, into the box" : p.Size < 0 ? "Move your hand further away, into the box" : "Bring your hand into the box"
-            : phase == Phase.Cue ? (p.Kind == "right" ? "Thumb and middle finger" : "Pinch") : $"When the box turns orange, {what} once";
+            : phase == Phase.Cue ? (p.Kind == "hold" ? "Pinch and hold" : "Pinch") : $"When the box turns orange, {what}";
     }
 
     private bool Inside()
@@ -113,7 +113,7 @@ internal sealed class HandLesson
                 phase = Phase.Ready; left = 0.5 + 0.7 * Random.Shared.NextDouble(); Say();
                 break;
             case Phase.Ready when left <= 0:
-                phase = Phase.Cue; left = 1.15; cue = cues++; label = places[at].Kind; box.Stroke = Brushes.Orange; Say();
+                phase = Phase.Cue; left = places[at].Kind == "hold" ? 1.6 : 1.15; cue = cues++; label = places[at].Kind; box.Stroke = Brushes.Orange; Say();
                 break;
             case Phase.Cue when left <= 0:
                 phase = Phase.Rest; left = 0.55; label = "rest"; box.Stroke = Brushes.DimGray; Say();

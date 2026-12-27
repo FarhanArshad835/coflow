@@ -13,26 +13,70 @@ internal static class HandCheck
         {
             var app = new System.Windows.Application();
             using var hooks = new Hooks(app.Dispatcher, "f20");
-            app.Run(new HandPractice(null, Settings.Load().HandSpeed, Settings.Load().HandSound, (s, on) => { var all = Settings.Load(); all.HandSpeed = s; all.HandSound = on; all.Save(); }));
+            app.Run(new HandPractice(null, Settings.Load()));
         });
         ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
         return 0;
     }
 
-    /// <summary>Plays the three sounds and measures how long asking for one takes.</summary>
+    /// <summary>Plays the three sounds and records what Windows really sends to the speakers, so silence cannot pass.</summary>
     public static int Sound()
     {
+        using var devices = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+        using var speakers = devices.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Multimedia);
+        Console.WriteLine($"speakers: {speakers.FriendlyName}, volume {speakers.AudioEndpointVolume.MasterVolumeLevelScalar * 100:0}%, muted {speakers.AudioEndpointVolume.Mute}");
+        using var sound = new HandSound(); sound.Open(); Thread.Sleep(400);
+        if (sound.Problem is { } why) { Console.WriteLine("no sound: " + why); return 1; }
         var ok = true;
-        foreach (var (name, play, wave) in new (string, Func<bool>, byte[])[] { ("click", HandSound.Down, HandSound.DownWave), ("let go", HandSound.Up, HandSound.UpWave), ("right-click", HandSound.Right, HandSound.RightWave) })
+        foreach (var (name, tick) in new[] { ("click", HandSound.Click), ("let go", HandSound.LetGo), ("right-click", HandSound.Right) })
         {
-            var worst = 0.0; var played = true;
-            for (var i = 0; i < 3; i++) { var t = HandCamera.Now; played &= play(); worst = Math.Max(worst, (HandCamera.Now - t) * 1000); Thread.Sleep(350); }
-            int peak = 0, start = -1;
-            for (var i = 44; i + 1 < wave.Length; i += 2) { var v = Math.Abs((int)BitConverter.ToInt16(wave, i)); peak = Math.Max(peak, v); if (start < 0 && v > 1000) start = (i - 44) / 2; }
-            Console.WriteLine($"{name}: played {played}, asking took at most {worst:0.0} ms, {(wave.Length - 44) / 88.2:0} ms long, loudest {peak / 327.68:0}%, heard after {start / 44.1:0.0} ms");
-            ok &= played && peak < 32000;
+            float peak = 0; double heard = -1; var t = HandCamera.Now; sound.Play(tick);
+            while (HandCamera.Now - t < 0.4) { var v = speakers.AudioMeterInformation.MasterPeakValue; if (v > 0.02 && heard < 0) heard = (HandCamera.Now - t) * 1000; peak = Math.Max(peak, v); Thread.Sleep(1); }
+            Console.WriteLine($"{name}: reached the speakers {heard >= 0}, after {heard:0} ms, loudest {peak * 100:0}%"); ok &= heard >= 0;
+        }
+        // The way the owner hears it: from the camera's thread, also in the lesson, where nothing may be clicked.
+        using (var mouse = new HandMouse(1) { Sounds = true, Clicks = false })
+        {
+            Thread.Sleep(900); float peak = 0;
+            var t = new Thread(() => mouse.Do([new HandAct(HandActKind.Pressed, new PointD(0, 0))])); t.Start();
+            for (var end = HandCamera.Now + 0.4; HandCamera.Now < end; Thread.Sleep(1)) peak = Math.Max(peak, speakers.AudioMeterInformation.MasterPeakValue);
+            Console.WriteLine($"a pinch in the lesson: heard {peak > 0.02}, loudest {peak * 100:0}%"); ok &= peak > 0.02;
         }
         return ok ? 0 : 1;
+    }
+
+    /// <summary>A real window with real buttons: a near miss finds the button, a dangerous one is left alone, and typing places are too.</summary>
+    public static int Help()
+    {
+        var bad = 0;
+        var ui = new Thread(() =>
+        {
+            var app = new System.Windows.Application();
+            var ok = new System.Windows.Controls.Button { Content = "Save", Width = 90, Height = 28 }; var delete = new System.Windows.Controls.Button { Content = "Delete file", Width = 90, Height = 28 };
+            var text = new System.Windows.Controls.TextBox { Width = 200, Height = 28 };
+            var canvas = new System.Windows.Controls.Canvas { Background = System.Windows.Media.Brushes.White };
+            foreach (var (e, x, y) in new (System.Windows.UIElement, double, double)[] { (ok, 60, 60), (delete, 60, 160), (text, 60, 260) }) { System.Windows.Controls.Canvas.SetLeft(e, x); System.Windows.Controls.Canvas.SetTop(e, y); canvas.Children.Add(e); }
+            var w = new System.Windows.Window { Title = "Click help check", Width = 420, Height = 420, Content = canvas, Topmost = true, ShowActivated = false, WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen };
+            w.Loaded += (_, _) =>
+            {
+                PointD At(System.Windows.UIElement e, double x, double y) { var p = e.PointToScreen(new System.Windows.Point(x, y)); return new(p.X, p.Y); }
+                var cases = new[] { ("6 px above Save", At(ok, 40, -6), true, At(ok, 0, 0), At(ok, 90, 28)), ("on Save", At(ok, 40, 14), false, default, default), ("6 px above Delete", At(delete, 40, -6), false, default, default), ("in the text field, near its edge", At(text, 5, 14), false, default, default), ("in the middle of nothing", At(ok, 250, 60), false, default, default) };
+                new Thread(() =>
+                {
+                    foreach (var (name, at, helps, from, to) in cases)
+                    {
+                        using var t = new HandTargets(() => at, 14); PointD? got = null; var began = HandCamera.Now; double ms = -1;
+                        while (HandCamera.Now - began < 1.2) { got = t.Help(at); if (got is not null && ms < 0) { ms = (HandCamera.Now - began) * 1000; break; } Thread.Sleep(5); }
+                        var good = helps ? got is { } g && g.X >= from.X && g.X <= to.X && g.Y >= from.Y && g.Y <= to.Y : got is null;
+                        Console.WriteLine($"{(good ? "PASS" : "FAIL")} {name}: {(got is null ? "left alone" : $"moved onto the button, known after {ms:0} ms")}"); if (!good) bad++;
+                    }
+                    w.Dispatcher.BeginInvoke(() => app.Shutdown());
+                }) { IsBackground = true }.Start();
+            };
+            app.Run(w);
+        });
+        ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
+        return bad;
     }
 
     public static async Task<int> Probe(int seconds)

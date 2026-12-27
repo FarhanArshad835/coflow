@@ -1,50 +1,81 @@
-using System.IO;
-using System.Runtime.InteropServices;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
 
 namespace Coflow.App;
 
 /// <summary>
-/// The click you cannot feel in the air, as a short soft tick. Down, up after holding, and right-click sound different, so the
-/// ear knows what happened. Made here from numbers: no files. Plays without waiting, so it never slows the pointer.
+/// The click you cannot feel in the air, as a short soft tick. Click, letting go after a drag, and right-click sound different,
+/// so the ear knows what happened. The sound path stays open while the hand mouse runs: speakers and earphones fall asleep,
+/// and a tick shorter than their waking up would never be heard.
 /// </summary>
-internal static class HandSound
+internal sealed class HandSound : IDisposable
 {
-    private const int Rate = 44100;
-    private const uint Async = 0x1, NoDefault = 0x2, Memory = 0x4;
-    [DllImport("winmm.dll", EntryPoint = "PlaySoundW")] private static extern bool PlaySound(nint sound, nint module, uint flags);
+    private const int Rate = 48000;
+    public static readonly float[] Click = Ticks((0, 1700, 0.4)), LetGo = Ticks((0, 1050, 0.3)), Right = Ticks((0, 1300, 0.35), (0.075, 2000, 0.35));
 
-    public static readonly byte[] DownWave = Wave((0, 1900, 0.34)), UpWave = Wave((0, 1250, 0.2)), RightWave = Wave((0, 1500, 0.3), (0.055, 2100, 0.3));
-    // Windows reads the sound while it plays, so its memory must never move.
-    private static readonly nint down = Pin(DownWave), up = Pin(UpWave), right = Pin(RightWave);
+    private readonly object door = new();
+    private WasapiOut? output; private readonly Source source = new(); private bool gone; private long retry;
 
-    public static bool Down() => Play(down);
-    public static bool Up() => Play(up);
-    public static bool Right() => Play(right);
+    /// <summary>Why there is no sound, or null.</summary>
+    public string? Problem { get; private set; }
 
-    private static nint Pin(byte[] wave) => GCHandle.Alloc(wave, GCHandleType.Pinned).AddrOfPinnedObject();
-    private static bool Play(nint sound)
+    /// <summary>Opens the way to the speakers. Never throws: a PC without speakers can still use the hand mouse.</summary>
+    public void Open()
     {
-        try { return PlaySound(sound, 0, Memory | Async | NoDefault); }
-        catch (Exception e) { Native.Log("hand sound", e); return false; }
+        lock (door)
+        {
+            if (gone || output is not null) return;
+            retry = Environment.TickCount64;
+            try
+            {
+                var o = new WasapiOut(AudioClientShareMode.Shared, true, 15);
+                o.PlaybackStopped += (_, e) => { if (e.Exception is { } x) Native.Log("hand sound", x); lock (door) if (output == o) output = null; try { o.Dispose(); } catch (Exception) { } };
+                o.Init(source); o.Play(); output = o; Problem = null;
+            }
+            catch (Exception e) { Problem = e.Message; Native.Log("hand sound", e); }
+        }
     }
 
-    /// <summary>Ticks as a mono 16-bit wave. Each starts at once and is gone after about 25 ms.</summary>
-    private static byte[] Wave(params (double At, double Pitch, double Loud)[] ticks)
+    public void Play(float[] tick)
     {
-        var n = (int)((ticks.Max(t => t.At) + 0.045) * Rate); var stream = new MemoryStream(); var w = new BinaryWriter(stream);
-        w.Write("RIFF"u8); w.Write(36 + n * 2); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1);
-        w.Write(Rate); w.Write(Rate * 2); w.Write((short)2); w.Write((short)16); w.Write("data"u8); w.Write(n * 2);
-        for (var i = 0; i < n; i++)
+        source.Start(tick);
+        // The earphones were unplugged or the speakers changed: open the new ones, off this thread, and not over and over.
+        if (output is null && Environment.TickCount64 - retry > 1000) ThreadPool.UnsafeQueueUserWorkItem(_ => Open(), null);
+    }
+
+    public void Dispose()
+    {
+        WasapiOut? o; lock (door) { gone = true; o = output; output = null; }
+        try { o?.Stop(); o?.Dispose(); } catch (Exception) { }
+    }
+
+    /// <summary>Silence that never ends, with ticks in it.</summary>
+    private sealed class Source : IWaveProvider
+    {
+        private float[]? now; private int at; private readonly object door = new();
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(Rate, 2);
+        public void Start(float[] tick) { lock (door) { now = tick; at = 0; } }
+
+        public int Read(Span<byte> buffer)
         {
-            double t = (double)i / Rate, v = 0;
+            var to = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(buffer);
+            lock (door)
+                for (var i = 0; i + 1 < to.Length; i += 2) { var v = now is { } t && at < t.Length ? t[at++] : 0f; to[i] = to[i + 1] = v; }
+            return buffer.Length;
+        }
+        public int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+    }
+
+    private static float[] Ticks(params (double At, double Pitch, double Loud)[] ticks)
+    {
+        var n = (int)((ticks.Max(t => t.At) + 0.09) * Rate); var wave = new float[n];
+        for (var i = 0; i < n; i++)
             foreach (var (at, pitch, loud) in ticks)
             {
-                var s = t - at; if (s < 0) continue;
+                var s = (double)i / Rate - at; if (s < 0) continue;
                 // A quick rise keeps it from crackling. The lower second tone makes it sound like a key and not like a beep.
-                v += loud * Math.Min(1, s / 0.0012) * Math.Exp(-s / 0.006) * (0.7 * Math.Sin(2 * Math.PI * pitch * s) + 0.3 * Math.Sin(2 * Math.PI * pitch * 0.42 * s));
+                wave[i] += (float)(loud * Math.Min(1, s / 0.001) * Math.Exp(-s / 0.014) * (0.65 * Math.Sin(2 * Math.PI * pitch * s) + 0.35 * Math.Sin(2 * Math.PI * pitch * 0.42 * s)));
             }
-            w.Write((short)(Math.Clamp(v, -1, 1) * 32000));
-        }
-        return stream.ToArray();
+        return wave;
     }
 }

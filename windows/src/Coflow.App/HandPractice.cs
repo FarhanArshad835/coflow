@@ -33,9 +33,10 @@ internal sealed class HandPractice : Window
 
     private static string Folder => System.IO.Path.Combine(Settings.LocalFolder, "hand");
 
-    public HandPractice(HandMouse? running, double speed, bool sound, Action<double, bool> keep)
+    public HandPractice(HandMouse? running, Settings settings)
     {
-        mouse = running ?? (mine = new HandMouse(speed) { Sounds = sound }); this.keep = keep;
+        mouse = running ?? (mine = new HandMouse(settings.HandSpeed, settings.HandGains) { Sounds = settings.HandSound }); this.settings = settings;
+        mouse.Near = Beside;
         Title = "Hand mouse practice"; WindowState = WindowState.Maximized; Background = new SolidColorBrush(Color.FromRgb(24, 24, 27));
         card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons, Speeds() } };
         var corner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(20), IsHitTestVisible = false, Children = { new Border { BorderBrush = Brushes.DimGray, BorderThickness = new(1), Child = ghost }, state } };
@@ -46,7 +47,7 @@ internal sealed class HandPractice : Window
         mouse.Seen += Look;
         mouse.Failed += Gone;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
-        Closed += (_, _) => { closing = true; lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; mine?.Dispose(); Save(); };
+        Closed += (_, _) => { closing = true; mouse.Near = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; mine?.Dispose(); Save(); };
         Welcome();
     }
 
@@ -64,29 +65,33 @@ internal sealed class HandPractice : Window
         card.Visibility = Visibility.Visible; dot.Visibility = Visibility.Collapsed;
     }
 
-    private readonly Action<double, bool> keep;
+    private readonly Settings settings;
+    private void Keep() { settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.Save(); }
+
+    /// <summary>The dots are drawn, not buttons, so the practice says itself where the one to click is.</summary>
+    private PointD? Beside(PointD at)
+    {
+        lock (door) { if (way != "hand" || goalSize <= 0) return null; var r = goalSize / 2; return ClickHelp.Choose(at, [new(goal.X - r, goal.Y - r, goalSize, goalSize)], 14); }
+    }
     private readonly TextBlock speedText = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(4, 0, 0, 0) };
-    private string Pace() => $"Pointer speed {mouse.Speed * 100:0}%";
+    private string Pace() => mouse.Reaches == 0 ? "Pointer speed learns from every click" : $"Pointer speed learned from {mouse.Reaches} clicks";
 
     private StackPanel Speeds()
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 18, 0, 0) };
-        foreach (var (name, by) in new[] { ("Slower", 1 / 1.2), ("Faster", 1.2) })
-        {
-            var b = new Button { Content = name, FontSize = 16, Padding = new(16, 8, 16, 8), Margin = new(0, 0, 10, 0) };
-            b.Click += (_, _) => { mouse.Speed *= by; keep(mouse.Speed, mouse.Sounds); speedText.Text = Pace(); };
-            row.Children.Add(b);
-        }
+        var again = new Button { Content = "Start learning again", FontSize = 16, Padding = new(16, 8, 16, 8), Margin = new(0, 0, 10, 0) };
+        again.Click += (_, _) => { mouse.Forget(); mouse.Speed = 1; Keep(); speedText.Text = Pace(); };
+        row.Children.Add(again);
         row.Children.Add(speedText);
         var tick = new CheckBox { Content = "Click sound", IsChecked = mouse.Sounds, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(28, 0, 0, 0) };
-        tick.Click += (_, _) => { mouse.Sounds = tick.IsChecked == true; keep(mouse.Speed, mouse.Sounds); if (mouse.Sounds) HandSound.Down(); };
+        tick.Click += (_, _) => { mouse.Sounds = tick.IsChecked == true; Keep(); if (mouse.Sounds) mouse.Tick(); };
         row.Children.Add(tick);
         return row;
     }
 
     private void Welcome() => Say("Hand mouse practice",
         "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n" +
-        "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click. Keep them together to drag.\nTouch thumb and middle finger: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\n\n" +
+        "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\n\n" +
         "Typing or touching the real mouse always takes over. Escape closes this window. Try it freely, then start.",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
 
@@ -137,6 +142,7 @@ internal sealed class HandPractice : Window
         if (Math.Sqrt(Math.Pow(p.X - middle.X, 2) + Math.Pow(p.Y - middle.Y, 2)) > dot.Width / 2) { missed++; return; }
         hits.Add((dot.Width, HandCamera.Now - shown, missed));
         if (++n < Dots) { Place(); return; }
+        speedText.Text = Pace(); Keep();
         var times = hits.Select(x => x.Seconds).Order().ToList(); int first = hits.Count(x => x.Misses == 0), wrong = hits.Sum(x => x.Misses);
         results.Add(new { way, speed = mouse.Speed, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
         way = null; Save();

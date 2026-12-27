@@ -21,7 +21,7 @@ internal sealed class HandMouse : IDisposable
     private readonly HandGlide glide = new();
     private readonly HandPointer pointer;
     private readonly RectD desk;
-    private PointD sent; private bool down, steering;
+    private PointD sent; private bool down, steering; private double downAt;
     private long movedX = long.MinValue, movedY;
 
     /// <summary>On a worker thread, for every camera picture.</summary>
@@ -33,8 +33,10 @@ internal sealed class HandMouse : IDisposable
     [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
 
     /// <summary>A soft tick for every click.</summary>
-    public volatile bool Sounds = true;
-    private double downAt;
+    public bool Sounds { get => sounds; set { sounds = value; if (value) ThreadPool.UnsafeQueueUserWorkItem(_ => sound.Open(), null); } }
+    private volatile bool sounds; private readonly HandSound sound = new();
+    /// <summary>Lets the owner hear the tick, for instance after turning it on.</summary>
+    public void Tick() => sound.Play(HandSound.Click);
 
     /// <summary>False: the pointer moves, but nothing gets clicked or scrolled.</summary>
     public volatile bool Clicks = true;
@@ -42,10 +44,24 @@ internal sealed class HandMouse : IDisposable
     /// <summary>How far the pointer goes for a movement: 1 is normal.</summary>
     public double Speed { get => pointer.Speed; set { lock (door) pointer.Speed = Math.Clamp(value, 0.4, 3); } }
 
-    public HandMouse(double speed)
+    /// <summary>What the owner's reaches taught, to save and put back.</summary>
+    public double[] Learned { get { lock (door) return pointer.Gains.Factors.ToArray(); } }
+    public int Reaches => pointer.Gains.Reaches;
+    public void Forget() { lock (door) pointer.Gains.Reset(); }
+
+    private readonly HandTargets targets;
+    /// <summary>Buttons Windows does not know about, such as the practice dots. Asked first.</summary>
+    public Func<PointD, PointD?>? Near { get; set; }
+    private double Reach => 14 * Math.Max(1, GetDpiForSystem() / 96.0);
+    [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
+
+    public HandMouse(double speed, IReadOnlyList<double>? learned = null)
     {
         desk = new(GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
         pointer = new HandPointer(desk) { Speed = Math.Clamp(speed, 0.4, 3) };
+        pointer.Gains.Load(learned);
+        targets = new HandTargets(() => steering && !down ? Cursor : null, Reach);
+        pointer.Help = at => !Clicks ? null : Near?.Invoke(at) ?? targets.Help(at);
         live = this;
         new Thread(Watch) { IsBackground = true, Name = "Hand camera", Priority = ThreadPriority.AboveNormal }.Start();
         new Thread(Glide) { IsBackground = true, Name = "Hand pointer", Priority = ThreadPriority.AboveNormal }.Start();
@@ -87,19 +103,21 @@ internal sealed class HandMouse : IDisposable
     }
 
     /// <summary>Under the door. A click first puts the pointer exactly where it belongs.</summary>
-    private void Do(IReadOnlyList<HandAct> acts)
+    internal void Do(IReadOnlyList<HandAct> acts)
     {
         foreach (var a in acts)
         {
             if (a.Kind == HandActKind.Move) { glide.Aim(a.At, HandCamera.Now); continue; }
+            // Heard the moment the pinch is seen, before the click itself, so the ear is never late.
+            if (a.Kind == HandActKind.Pressed) { if (sounds) sound.Play(HandSound.Click); continue; }
             // A button that is down still comes up.
             if (!Clicks && !(a.Kind == HandActKind.LeftUp && down)) { glide.Aim(a.At, HandCamera.Now); continue; }
             glide.Reset(a.At);
             switch (a.Kind)
             {
-                case HandActKind.LeftDown: Send(MOUSEEVENTF_LEFTDOWN, a.At); down = true; downAt = HandCamera.Now; if (Sounds) HandSound.Down(); break;
-                case HandActKind.LeftUp: Send(MOUSEEVENTF_LEFTUP, a.At); down = false; if (Sounds && HandCamera.Now - downAt > 0.35) HandSound.Up(); break;
-                case HandActKind.RightClick: Send(MOUSEEVENTF_RIGHTDOWN, a.At); Send(MOUSEEVENTF_RIGHTUP, a.At); if (Sounds) HandSound.Right(); break;
+                case HandActKind.LeftDown: Send(MOUSEEVENTF_LEFTDOWN, a.At); down = true; downAt = HandCamera.Now; break;
+                case HandActKind.LeftUp: Send(MOUSEEVENTF_LEFTUP, a.At); down = false; if (sounds && HandCamera.Now - downAt > 0.1) sound.Play(HandSound.LetGo); break;
+                case HandActKind.RightClick: Send(MOUSEEVENTF_RIGHTDOWN, a.At); Send(MOUSEEVENTF_RIGHTUP, a.At); if (sounds) sound.Play(HandSound.Right); break;
                 case HandActKind.Wheel: Send(MOUSEEVENTF_WHEEL, a.At, a.Wheel); break;
             }
         }
@@ -197,5 +215,6 @@ internal sealed class HandMouse : IDisposable
         if (live == this) live = null;
         stop.Cancel();
         Release();
+        sound.Dispose(); targets.Dispose();
     }
 }
