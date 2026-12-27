@@ -268,7 +268,7 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         for (var i = 0; i < 60; i++)
         {
             var s = Ready(i); s.Lose = 0.02; s.Noise = 1.5; double rest = 0.6;
-            for (var k = 0; k < 600; k++) { rest = Math.Clamp(rest + 0.006 * s.Gauss(), 0.52, 0.7); s.Left = rest; s.Hand = new(s.Hand.X + s.Gauss(), s.Hand.Y); s.Tick(); }
+            for (var k = 0; k < 600; k++) { rest = Math.Clamp(rest + 0.012 * s.Gauss(), 0.52, 0.84); s.Left = rest; s.Hand = new(s.Hand.X + s.Gauss(), s.Hand.Y); s.Tick(); }
             wrong += s.Count(HandActKind.LeftDown); s.Acts.Clear();
             s.Left = 0.5; s.Hold(0.4);
             foreach (var q in new[] { 0.65, 0.85, 1, 1, 0.9, 0.7, 0.6, 0.6, 0.6, 0.6, 0.6 }) { s.Left = q; s.Tick(); }

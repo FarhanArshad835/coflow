@@ -18,7 +18,7 @@ public sealed class HandPointer
     // Distances are in hand sizes (wrist to middle knuckle), so they hold near and far from the camera.
     // A relaxed hand keeps thumb and finger only 0.3 to 0.45 apart and drifts closer, so distance alone is no pinch:
     // a pinch also closes by itself (Fell), and it ends when the fingers part again (Part), not at a fixed distance.
-    private const double Closed = 0.22, Opened = 0.42, Fell = 0.16, Part = 0.13, Relaxed = 0.27;
+    private const double Closed = 0.22, Opened = 0.42, Fell = 0.2, Part = 0.13, Relaxed = 0.27;
     /// <summary>A hand must be held open and calm this long before it gets the pointer. A hand on its way to a cup does not.</summary>
     private const double ArmTime = 0.35, ArmSpeed = 1.2;
     private const double LostGrace = 0.3;
@@ -89,7 +89,7 @@ public sealed class HandPointer
         if (g >= Closed || now - gaps[n - 3].Time > 0.25) return false;
         double Widest(double s) => gaps.Where(q => now - q.Time <= s).Max(gap);
         var closing = g < g1 && g1 < g2 && g1 < Opened + 0.1;
-        if ((closing || g1 < Closed + 0.03) && Widest(0.4) - g >= Fell) return true;
+        if ((closing || g1 < Closed + 0.03) && Widest(0.3) - g >= Fell) return true;
         // A slow, careful pinch: the fingers really touch, and stay.
         return g < 0.14 && g1 < 0.14 && g2 < 0.14 && Widest(1) - g >= Fell;
     }
