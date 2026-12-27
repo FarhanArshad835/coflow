@@ -148,7 +148,7 @@ internal sealed class HandPractice : Window
     private bool leaving;
 
     private void Welcome() => Say("Hand mouse practice",
-        (mouse.OnDesk ? "Lay your hand on the desk under the phone, as on a mouse, fingers away from you. Either hand works: rest one and move the other to change.\n\n" : "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n") +
+        (mouse.OnDesk ? "Lay your hand on the desk under the phone, as on a mouse, fingers away from you. Either hand works: rest one and move the other to change.\nThe box in the corner is your hand's field. Go a little past its edge and the pointer goes on by itself; pull back and it stops.\n\n" : "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n") +
         "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: opens Coflow.\n\n" +
         "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start.",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
@@ -218,6 +218,7 @@ internal sealed class HandPractice : Window
             state.Text = v.Learning && v.Points is not null ? "Keep your hand still for a second, fingers away from you" : v.Points is null ? "No hand in view" : v.Holding ? "Holding" : v.Armed ? mouse.RightHand switch { true => "Your right hand has the pointer", false => "Your left hand has the pointer", _ => "Your hand has the pointer" } : "Hand seen: hold it open and still";
             if (mirror is not null && mouse.Mirrored is { } m && mirror.IsChecked != m) mirror.IsChecked = m;
             ghost.Children.Clear();
+            if (v.Field is { } f0) { double k0 = Math.Min(320 / v.Width, 180 / v.Height); var r0 = new Rectangle { Width = f0.Width * k0, Height = f0.Height * k0, Stroke = v.Coasting ? Brushes.Orange : Brushes.SteelBlue, StrokeThickness = 1.5, RadiusX = 4, RadiusY = 4 }; Canvas.SetLeft(r0, f0.X * k0); Canvas.SetTop(r0, f0.Y * k0); ghost.Children.Add(r0); }
             if (v.Points is not { } p) return;
             var brush = v.Holding ? Brushes.Orange : v.Armed ? Brushes.LightGreen : Brushes.Gray;
             double k = Math.Min(320 / v.Width, 180 / v.Height);
@@ -230,6 +231,8 @@ internal sealed class HandPractice : Window
     {
         try
         {
+            // An empty round never wipes out a real one.
+            lock (door) if (results.Count == 0 && track.Count == 0) return;
             Directory.CreateDirectory(Folder);
             File.WriteAllText(System.IO.Path.Combine(Folder, "practice.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
             lock (door) { File.WriteAllLines(System.IO.Path.Combine(Folder, "points.csv"), track); File.WriteAllLines(System.IO.Path.Combine(Folder, "clicks.csv"), events); }

@@ -5,7 +5,7 @@ using static Coflow.App.Native;
 namespace Coflow.App;
 
 /// <summary>What the hand mouse sees right now, for the owner's eyes and for the practice numbers.</summary>
-internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World, bool Learning = false);
+internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World, bool Learning = false, RectD? Field = null, bool Coasting = false);
 
 /// <summary>
 /// The owner's hand as their mouse. Off until they turn it on. Its events carry their own mark, so the hooks count a hand's
@@ -252,12 +252,13 @@ internal sealed class HandMouse : IDisposable
                 wrist = mine[0]; if (far > 0.03) moved = now;
                 // Which hand it is, and whether it became the other one. In a picture that is right way round, a right hand under a
                 // camera has its thumb on the left; the laptop's camera shows the palm, like a mirror, and there it is the same.
-                sides.Add(CameraPicture.ThumbSide(mine)); if (sides.Count > 9) sides.RemoveAt(0);
+                var thumb = CameraPicture.ThumbSide(mine); if (Math.Abs(thumb) > 0.25) sides.Add(thumb);
+                // Asked once for each hand that comes. While it works, the thumb crosses over with every pinch and says nothing.
                 if (sides.Count == 9)
                 {
                     var right = sides.Order().ElementAt(4) < 0;
-                    if (RightHand is { } had && had != right) { lock (door) { Do(pointer.Yield(now, 0)); steering = false; } AppLog.Info("hand", right ? "now the right hand" : "now the left hand"); }
-                    RightHand = right;
+                    if (RightHand is null) AppLog.Info("hand", right ? "right hand" : "left hand");
+                    RightHand ??= right;
                 }
                 // The hand that has the pointer rests and the other one moves: that is the one they use now.
                 if (!down && now - moved > 0.7 && now - asked > 0.3)
@@ -265,19 +266,19 @@ internal sealed class HandMouse : IDisposable
                     asked = now; var there = model.Other(p.Value, mine);
                     if (there is { } h && second is { } b && Math.Sqrt((h.X - b.X) * (h.X - b.X) + (h.Y - b.Y) * (h.Y - b.Y)) > 0.25 * size)
                     {
-                        model.Take(); second = null; sides.Clear(); moved = now; lock (door) { Do(pointer.Yield(now, 0)); steering = false; }
+                        model.Take(); second = null; sides.Clear(); RightHand = null; moved = now; lock (door) { Do(pointer.Yield(now, 0)); steering = false; }
                         AppLog.Info("hand", "the other hand takes over"); continue;
                     }
                     second = there;
                 }
                 else if (now - moved < 0.3) second = null;
             }
-            else sides.Clear();
+            else if (now - hand > 0.4) { sides.Clear(); RightHand = null; }
             if (points is not null) hand = now;
             bool armed, holding;
             lock (door)
             {
-                var was = steering;
+                var was = steering; pointer.Desk = deskCamera is null ? null : (p.Value.Width, p.Value.Height);
                 // While the pointer still glides, where it is going is the truth, unless something else took it.
                 var real = Cursor;
                 var at = was && Math.Abs(real.X - sent.X) + Math.Abs(real.Y - sent.Y) <= 3 ? glide.At(double.MaxValue) : real;
@@ -290,7 +291,7 @@ internal sealed class HandMouse : IDisposable
                 else if (filling == 0 && Hold > 0) sound.HoldOff();
                 Hold = filling;
             }
-            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World));
+            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World, false, pointer.Field, pointer.Coasting));
         }
     }
 
