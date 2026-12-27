@@ -1,0 +1,134 @@
+using Coflow.Core;
+
+namespace Coflow.Core.Tests;
+
+/// <summary>From the owner's first real round with the hand as their mouse: what went wrong there may not come back.</summary>
+public class HandDailyTests
+{
+    private const double Size = 130;
+    private static PointD[] Hand(double gap, double x = 640, double y = 360, Random? r = null)
+    {
+        var p = new PointD[21]; double N() => r is null ? 0 : (r.NextDouble() - 0.5) * 1.6;
+        void Set(int i, double a, double b) => p[i] = new(x + a * Size + N(), y + b * Size + N());
+        void Finger(int k, double a) { Set(k, a, -0.3); Set(k + 1, a, -0.75); Set(k + 2, a, -0.95); Set(k + 3, a, -1.15); }
+        Set(0, 0, 0.7); Finger(5, -0.25); Finger(9, 0); Finger(13, 0.2); Finger(17, 0.4); Set(1, -0.3, 0.45); Set(2, -0.5, 0.2); Set(3, -0.65, 0);
+        // Thumb and index finger, this far apart in hand sizes.
+        double open = gap / 1.118; Set(4, -0.4 - 0.35 * open, -0.7 + 0.55 * open); Set(8, -0.4 + 0.15 * open, -0.7 - 0.45 * open); return p;
+    }
+
+    private sealed class Play
+    {
+        public readonly HandPointer P = new(new(0, 0, 1920, 1080)); public readonly List<(double T, HandAct A)> Acts = new(); public PointD Cursor = new(960, 540); public double T, X = 640, Y = 360; private readonly Random r = new(4);
+        public void To(double gap, double seconds, double from = double.NaN, double dx = 0) { var n = Math.Max(1, (int)Math.Round(seconds * 30)); for (var i = 1; i <= n; i++) { X += dx * Size / n; Tick(double.IsNaN(from) ? gap : from + (gap - from) * i / n); } }
+        public void Tick(double gap) { T += 1 / 30.0; foreach (var a in P.Step(new HandFrame(T, Hand(gap, X, Y, r)), Cursor)) { Cursor = a.At; Acts.Add((T, a)); } }
+        public int Count(HandActKind k) => Acts.Count(a => a.A.Kind == k);
+        public Play Ready() { To(0.9, 1); Assert.True(P.Armed); Acts.Clear(); return this; }
+    }
+
+    /// <summary>12 of 14 lost clicks: a pinch held for 0.7 to 1.8 seconds opened a menu.</summary>
+    [Theory, InlineData(0.8), InlineData(1.3), InlineData(1.8)]
+    public void AClickHeldForLongIsStillAClick(double held)
+    {
+        var s = new Play().Ready(); s.To(0.05, 0.15, 0.9); s.To(0.05, held); s.To(0.9, 0.15, 0.05); s.To(0.9, 0.4);
+        Assert.Equal(1, s.Count(HandActKind.LeftDown)); Assert.Equal(1, s.Count(HandActKind.LeftUp)); Assert.Equal(0, s.Count(HandActKind.RightClick));
+    }
+
+    [Fact]
+    public void AndTwoSecondsAreARightClick()
+    {
+        var s = new Play().Ready(); s.To(0.05, 0.15, 0.9); s.To(0.05, 2.3); s.To(0.9, 0.15, 0.05); s.To(0.9, 0.4);
+        Assert.Equal(0, s.Count(HandActKind.LeftDown)); Assert.Equal(1, s.Count(HandActKind.RightClick));
+    }
+
+    /// <summary>A hand sinks a little while it holds a pinch. That is no drag; a movement that is meant is one.</summary>
+    [Fact]
+    public void SlowDriftIsAClickAndAQuickMoveIsADrag()
+    {
+        var s = new Play().Ready(); s.To(0.05, 0.15, 0.9); s.To(0.05, 1.3, dx: 0.2); s.To(0.9, 0.15, 0.05); s.To(0.9, 0.3);
+        var down = s.Acts.Single(a => a.A.Kind == HandActKind.LeftDown); var up = s.Acts.Single(a => a.A.Kind == HandActKind.LeftUp); Assert.Equal(down.T, up.T); Assert.Equal(down.A.At, up.A.At);
+        var d = new Play().Ready(); d.To(0.05, 0.15, 0.9); d.To(0.05, 0.25); d.To(0.05, 0.6, dx: 0.8); d.To(0.9, 0.15, 0.05); d.To(0.9, 0.3);
+        Assert.True(d.Acts.Single(a => a.A.Kind == HandActKind.LeftUp).A.At.X - d.Acts.Single(a => a.A.Kind == HandActKind.LeftDown).A.At.X > 80);
+    }
+
+    /// <summary>32 of 201 prompted pinches: the fingers parted only a little and rested there, and nobody noticed.</summary>
+    [Fact]
+    public void PartingTheFingersALittleLetsGo()
+    {
+        var s = new Play().Ready(); s.To(0.1, 0.15, 0.6); s.To(0.1, 0.2); s.To(0.27, 0.1, 0.1); s.To(0.27, 0.6);
+        Assert.True(s.Count(HandActKind.LeftDown) == 1, string.Join(" ", s.Acts.Select(a => $"{a.T:0.00}:{a.A.Kind}")) + $" holding {s.P.Holding} why {s.P.Why} armed {s.P.Armed}"); Assert.Equal(1, s.Count(HandActKind.LeftUp)); Assert.Equal(0, s.Count(HandActKind.RightClick));
+    }
+
+    /// <summary>An open hand that relaxes brings the fingers as near as a loose pinch. It stays there, and that is the difference.</summary>
+    [Theory, InlineData(0.45), InlineData(0.40), InlineData(0.36), InlineData(0.33)]
+    public void RelaxingAnOpenHandClicksNothing(double rest)
+    {
+        var s = new Play().Ready(); s.To(rest, 0.15, 0.9); s.To(rest, 1.2, dx: 0.6); s.To(rest, 1.5); s.To(0.9, 0.3, rest); s.To(0.9, 0.3);
+        Assert.Equal(0, s.Count(HandActKind.LeftDown) + s.Count(HandActKind.RightClick));
+    }
+
+    /// <summary>Relax first, pinch right after: the resting gap is still known.</summary>
+    [Theory, InlineData(0.31), InlineData(0.36), InlineData(0.42)]
+    public void APinchRightAfterRelaxingClicks(double rest)
+    {
+        var s = new Play().Ready(); s.To(rest, 0.03, 0.9); s.To(rest, 0.85); s.To(0.12, 0.1, rest); s.To(0.12, 0.07); s.To(rest, 0.1, 0.12); s.To(rest, 0.5);
+        Assert.True(s.Count(HandActKind.LeftDown) == 1 && s.Count(HandActKind.LeftUp) == 1, string.Join(" ", s.Acts.Select(a => $"{a.T:0.00}:{a.A.Kind}")) + $" holding {s.P.Holding} why {s.P.Why}");
+    }
+
+    /// <summary>From a phone on the books, touching fingers measure 0.30. After a few clicks that is known, and they can carry something.</summary>
+    [Fact]
+    public void ACameraThatMeasuresTouchingFingersWiderIsLearned()
+    {
+        var s = new Play().Ready(); for (var i = 0; i < 8; i++) { s.To(0.29, 0.12, 0.85); s.To(0.29, 0.1); s.To(0.85, 0.12, 0.29); s.To(0.85, 0.7); }
+        Assert.Equal(8, s.Count(HandActKind.LeftDown)); s.Acts.Clear(); s.To(0.29, 0.12, 0.85); s.To(0.29, 0.3); s.To(0.29, 0.6, dx: 0.8); s.To(0.85, 0.12, 0.29); s.To(0.85, 0.4);
+        Assert.True(s.Acts.Single(a => a.A.Kind == HandActKind.LeftUp).A.At.X - s.Acts.Single(a => a.A.Kind == HandActKind.LeftDown).A.At.X > 80);
+    }
+
+    /// <summary>Lazy clicks from a hand that rests nearly closed must not teach that resting is touching.</summary>
+    [Fact]
+    public void LazyClicksDoNotMakeARestingHandAButton()
+    {
+        var s = new Play().Ready(); s.To(0.5, 0.8, 0.9); for (var i = 0; i < 12; i++) { s.To(0.27, 0.1, 0.5); s.To(0.27, 0.1); s.To(0.5, 0.1, 0.27); s.To(0.5, 0.6); }
+        Assert.True(s.Count(HandActKind.LeftDown) >= 11); s.Acts.Clear(); s.To(0.9, 0.3, 0.5); s.To(0.38, 0.15, 0.9); s.To(0.38, 1.2, dx: 0.7); s.To(0.38, 2.5); s.To(0.5, 0.3, 0.38); s.To(0.5, 0.4);
+        Assert.Equal(0, s.Count(HandActKind.LeftDown) + s.Count(HandActKind.RightClick));
+    }
+
+    /// <summary>The least tiring click: from a resting hand, a small quick step and back.</summary>
+    [Theory, InlineData(0.55, 0.30), InlineData(0.45, 0.22), InlineData(0.6, 0.34)]
+    public void ASmallQuickPinchFromARestingHandClicks(double rest, double near)
+    {
+        var s = new Play().Ready(); s.To(rest, 0.6, 0.9); s.To(rest, 1); s.Acts.Clear(); s.To(near, 0.1, rest); s.To(near, 0.1); s.To(rest, 0.1, near); s.To(rest, 0.5);
+        Assert.Equal(1, s.Count(HandActKind.LeftDown)); Assert.Equal(1, s.Count(HandActKind.LeftUp));
+    }
+
+    /// <summary>The pinch itself pushed the pointer off the button: the last moments before it decide.</summary>
+    [Fact]
+    public void AButtonLeftOnlyByThePinchIsStillClicked()
+    {
+        RectD button = new(940, 520, 40, 40); var s = new Play(); s.P.Place = at => button.Contains(at) ? HandPlace.Target : HandPlace.Unknown; s.Ready(); s.To(0.9, 0.5);
+        Assert.True(button.Contains(s.Cursor)); s.To(0.6, 0.1, 0.9, dx: 0.09); s.To(0.05, 0.12, 0.6, dx: 0.09); s.To(0.05, 0.1); s.To(0.9, 0.15, 0.05); s.To(0.9, 0.3);
+        var at = s.Acts.Single(a => a.A.Kind == HandActKind.LeftDown).A.At; Assert.True(button.Contains(at), $"{at}, after {s.Cursor}, {string.Join(" ", s.Acts.Where(a => a.A.Kind == HandActKind.Move).Select(a => $"{a.T:0.00}:{a.A.At.X:0}").TakeLast(14))}");
+    }
+
+    [Fact]
+    public void AFingertipOutsideThePictureStartsNoPinchButKeepsOne()
+    {
+        var s = new Play().Ready(); s.P.Cut = true; s.To(0.05, 0.15, 0.9); s.To(0.05, 0.2); s.To(0.9, 0.15, 0.05); s.To(0.9, 0.4); Assert.Equal(0, s.Count(HandActKind.Pressed));
+        s.P.Cut = false; s.To(0.05, 0.15, 0.9); s.To(0.05, 0.1); s.P.Cut = true; s.To(0.05, 0.2); s.To(0.9, 0.15, 0.05); s.To(0.9, 0.3); Assert.Equal(1, s.Count(HandActKind.LeftDown));
+    }
+
+    /// <summary>13 times in five minutes a shaken desk took the pointer from the hand.</summary>
+    [Fact]
+    public void AShakenMouseIsNobodysHand()
+    {
+        var n = new MouseNudge(); var r = new Random(2);
+        var taken = 0; for (var i = 0; i < 2000; i++) if (n.Moved(i * 0.03, r.Next(-1, 2), r.Next(-1, 2))) taken++; Assert.Equal(0, taken);
+        var calm = new MouseNudge(); for (var i = 0; i < 500; i++) Assert.False(calm.Moved(i * 0.1, i % 2 == 0 ? 2 : -2, 1));
+    }
+
+    [Fact]
+    public void AHandOnTheMouseIsNoticedAtOnce()
+    {
+        var n = new MouseNudge(); var t = 0.0; var moved = 0.0; while (!n.Moved(t, 3, 1)) { t += 0.008; moved += 3; Assert.True(t < 0.1); }
+        Assert.True(moved <= 12); Assert.True(new MouseNudge().Moved(0, 40, 0));
+    }
+}

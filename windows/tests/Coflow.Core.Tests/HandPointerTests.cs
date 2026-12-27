@@ -237,7 +237,7 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
             var s = Ready(i); s.Noise = 1.2; s.Lose = 0.03; var c = s.Cursor;
             foreach (var q in new[] { 0.3, 0.6, 0.85 }) { s.Left = q; s.Tick(); }
             // The filling ring: rises steadily, is full at the end, and is gone afterwards.
-            double ring = 0; var steps = 0; for (var k = 0; k < 48; k++) { s.Tick(); if (s.P.Hold > 0) { Assert.True(s.P.Hold >= ring); ring = s.P.Hold; steps++; } }
+            double ring = 0; var steps = 0; for (var k = 0; k < 48 + (s.P.LongPress - 0.7) * 30; k++) { s.Tick(); if (s.P.Hold > 0) { Assert.True(s.P.Hold >= ring); ring = s.P.Hold; steps++; } }
             Assert.True(ring > 0.85 && steps > 8, $"{ring} {steps}"); Assert.Equal(0, s.P.Hold);
             s.Left = 0.4; s.Hold(0.1); s.Left = 0; s.Hold(0.4);
             Assert.Equal(1, s.Count(HandActKind.RightClick)); Assert.Equal(1, s.Count(HandActKind.Pressed));
@@ -309,7 +309,7 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         {
             var s = Ready(i); s.Noise = 1.2; var push = 0;
             foreach (var q in new[] { 0.4, 0.8, 0.88 }) { s.Left = q; s.Hand = new(s.Hand.X, s.Hand.Y + 0.035 * Sim.Size); s.Tick(); push++; }
-            for (var k = 0; k < 26; k++) { s.Left = k is 9 or 17 ? 0.7 : 0.86; s.Hand = new(s.Hand.X + 0.0015 * Sim.Size, s.Hand.Y); s.Tick(); }
+            for (var k = 0; k < 26 + (s.P.LongPress - 0.7) * 30; k++) { s.Left = k is 9 or 17 ? 0.7 : 0.86; s.Hand = new(s.Hand.X + 0.0015 * Sim.Size, s.Hand.Y); s.Tick(); }
             if (s.Count(HandActKind.RightClick) == 1 && s.Count(HandActKind.LeftDown) == 0) right++;
         }
         log.WriteLine($"holds that shift a little: {right} of 100 right-clicks"); Assert.True(right >= 95, $"{right}");
@@ -368,7 +368,7 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
             var s = new Sim(i) { LeftHand = true }; s.Hold(0.7); Assert.True(s.P.Armed); s.Noise = 1.2;
             var c = s.Cursor; s.Slide(0.5, 0, 0.5); s.Hold(0.3); Assert.True(s.Cursor.X - c.X > 100); s.Acts.Clear();
             s.Pinch(); s.Hold(0.3); Assert.Equal(1, s.Count(HandActKind.LeftDown));
-            foreach (var q in new[] { 0.3, 0.6, 0.85 }) { s.Left = q; s.Tick(); } s.Hold(1); s.Left = 0; s.Hold(0.4); Assert.Equal(1, s.Count(HandActKind.RightClick));
+            foreach (var q in new[] { 0.3, 0.6, 0.85 }) { s.Left = q; s.Tick(); } s.Hold(s.P.LongPress + 0.3); s.Left = 0; s.Hold(0.4); Assert.Equal(1, s.Count(HandActKind.RightClick));
             // The other hand, somewhere else, takes over, as the app tells it.
             c = s.Cursor; s.Acts.Clear(); s.P.Yield(s.T, 0); s.LeftHand = false; s.Hand = new(s.Hand.X - 400, s.Hand.Y + 60); s.Hold(0.8);
             Assert.True(s.P.Armed); Assert.True(Math.Abs(s.Cursor.X - c.X) < 5, $"{s.Cursor.X - c.X}"); Assert.DoesNotContain(s.Acts, a => a.A.Kind != HandActKind.Move);

@@ -28,7 +28,7 @@ internal sealed class HandPractice : Window
     private readonly List<string> track = new();
     private readonly List<object> results = new();
     private string? way; private int n, missed; private double shown; private PointD middle; private readonly List<(double Size, double Seconds, int Misses)> hits = new();
-    private volatile bool byHand; private PointD goal; private double goalSize;
+    private readonly TextBlock corner2 = new() { FontSize = 16, Foreground = Brushes.LightGray, Margin = new(0, 4, 0, 0) }; private volatile bool byHand; private PointD goal; private double goalSize;
     private readonly List<string> events = new();
 
     private static string Folder => System.IO.Path.Combine(Settings.LocalFolder, "hand");
@@ -38,17 +38,17 @@ internal sealed class HandPractice : Window
         // The window before this one still lets go of the camera.
         if (wait) Thread.Sleep(700);
         mouse = running ?? (mine = new HandMouse(settings)); this.settings = settings;
-        mouse.Near = Beside;
+        mouse.Near = Beside; mouse.NearRect = Dot;
         if (mine is not null)
         {
-            ring = new HandRing(mouse);
+            ring = new HandRing(mouse); halo = new HandHalo(mouse);
             // Practising alone, Coflow itself may run beside: its talk key reaches it. A round is no time for that.
             talk = new HandTalk(on => mine.Talking = on, settings);
             mine.Called += () => { if (way is null && lesson is null) talk.Sign(); };
         }
         Title = "Hand mouse practice"; WindowState = WindowState.Maximized; Background = new SolidColorBrush(Color.FromRgb(24, 24, 27));
-        card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons, Speeds() } };
-        var corner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(20), IsHitTestVisible = false, Children = { new Border { BorderBrush = Brushes.DimGray, BorderThickness = new(1), Child = ghost }, state } };
+        card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons, Speeds(), Models() } };
+        var corner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(20), IsHitTestVisible = false, Children = { new Border { BorderBrush = Brushes.DimGray, BorderThickness = new(1), Child = ghost }, state, corner2 } };
         field.Children.Add(dot);
         speedText.Text = Pace();
         back.Click += (_, _) => Back();
@@ -57,7 +57,7 @@ internal sealed class HandPractice : Window
         mouse.Seen += Look;
         mouse.Failed += Gone;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Back(); } };
-        Closed += (_, _) => { closing = true; mouse.Near = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; ring?.Close(); talk?.Dispose(); mine?.Dispose(); Save(); };
+        Closed += (_, _) => { closing = true; mouse.Near = null; mouse.NearRect = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; ring?.Close(); halo?.Close(); talk?.Dispose(); mine?.Dispose(); Save(); };
         Welcome();
     }
 
@@ -79,11 +79,46 @@ internal sealed class HandPractice : Window
     private CheckBox? mirror;
     private void Keep() { if (mouse.OnDesk) { settings.DeskSpeed = mouse.Speed; settings.DeskMirrored = mouse.Mirrored; settings.DeskFingers = mouse.Fingers; settings.DeskGains = mouse.Learned; } else { settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; } settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
 
+    private RectD? Dot(PointD at)
+    {
+        lock (door)
+        {
+            if (way != "hand" || goalSize <= 0) return null;
+            var r = goalSize / 2; var box = new RectD(goal.X - r, goal.Y - r, goalSize, goalSize);
+            return box.Contains(at) || ClickHelp.Choose(at, [box], 14) is not null ? box : null;
+        }
+    }
+
     /// <summary>The dots are drawn, not buttons, so the practice says itself where the one to click is.</summary>
     private PointD? Beside(PointD at)
     {
         lock (door) { if (way != "hand" || goalSize <= 0) return null; var r = goalSize / 2; return ClickHelp.Choose(at, [new(goal.X - r, goal.Y - r, goalSize, goalSize)], 14); }
     }
+    private readonly TextBlock how = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(16, 0, 0, 0) };
+    /// <summary>For comparing: which model finds the fingers, and which camera looks.</summary>
+    private StackPanel Models()
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 14, 0, 0) };
+        var ready = HandOther.Ready(); if (!ready) HandOther.On = false;
+        RadioButton Pick(string text, string group, bool on, bool can, Action go) { var b = new RadioButton { Content = text, GroupName = group, IsChecked = on, IsEnabled = can, FontSize = 16, Foreground = can ? Brushes.White : Brushes.DimGray, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(0, 0, 18, 0) }; b.Click += (_, _) => go(); return b; }
+        RadioButton its = Pick("FAH (new)", "model", HandOther.On, ready, () => HandOther.On = true), own = Pick("Coflow today", "model", !HandOther.On, true, () => HandOther.On = false);
+        row.Children.Add(new TextBlock { Text = "Finger model (key F):", FontSize = 16, Foreground = Brushes.LightGray, Margin = new(0, 0, 12, 0) }); row.Children.Add(its); row.Children.Add(own);
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.F && HandOther.Ready()) { e.Handled = true; HandOther.On = !HandOther.On; its.IsChecked = HandOther.On; own.IsChecked = !HandOther.On; } };
+        row.Children.Add(how); _ = Cameras();
+        return row;
+        async Task Cameras()
+        {
+            try
+            {
+                var names = await HandCamera.Names(); if (mouse.OnDesk || names.Count < 2) return;
+                row.Children.Add(new TextBlock { Text = "Camera:", FontSize = 16, Foreground = Brushes.LightGray, Margin = new(24, 0, 12, 0) });
+                foreach (var name in names)
+                    row.Children.Add(Pick(name, "camera", name == (HandOther.Camera ?? names[0]), true, () => { Keep(); HandOther.Camera = name; Hide(); new HandPractice(null, settings, wait: true).Show(); Close(); }));
+            }
+            catch (Exception e) { Native.Log("cameras", e); }
+        }
+    }
+    private readonly Queue<double> pace = new();
     private readonly TextBlock speedText = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(4, 0, 0, 0) };
     private string Pace() => $"{mouse.Speed * 100:0}%" + (mouse.Reaches == 0 ? "" : $", fine-tuned from {mouse.Reaches} clicks");
 
@@ -128,7 +163,7 @@ internal sealed class HandPractice : Window
             tips.Click += (_, _) => { mouse.Fingers = tips.IsChecked == true; Keep(); Welcome(); };
             row.Children.Add(tips);
         }
-        _ = Offer();
+        if (Settings.CheckFolder is null) _ = Offer();
         // Choosing by ear: each button plays a pinch, then a pinch held until the menu opens.
         foreach (var name in HandSynth.Names)
         {
@@ -153,7 +188,7 @@ internal sealed class HandPractice : Window
 
     private void Welcome() => Say("Hand mouse practice",
         (mouse.OnDesk ? "Lay your hand on the desk under the phone, as on a mouse, fingers away from you. " + (mouse.Fingers ? "Keep your elbow resting. Stretch your fingers to go up, curl them a little to go down, swing your hand to go sideways.\n" : "") + "Either hand works: rest one and move the other to change. A fist lets go, so you can pull your hand back.\n\n" : "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n") +
-        "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: Coflow listens. Then just talk. It stops when you are done, or when you make the sign again.\n\n" +
+        "Open hand: moves the pointer. Hold it still for a moment first.\nA blue frame around a button: pinch now, it will be clicked. No need to aim better.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still for 2 seconds: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: Coflow listens. Then just talk. It stops when you are done, or when you make the sign again.\n\n" +
         "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start.",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
 
@@ -172,7 +207,7 @@ internal sealed class HandPractice : Window
         lesson.Start();
     }
 
-    private bool closing; private readonly HandRing? ring;
+    private bool closing; private readonly HandRing? ring; private readonly HandHalo? halo;
 
     private void Begin(string with)
     {
@@ -217,8 +252,10 @@ internal sealed class HandPractice : Window
         // Points only while a round with the hand runs, to tune the steadiness.
         if (way == "hand" && v.Points is { } q) lock (door) track.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.Time:0.0000},{v.LateMs:0.0},{(v.Armed ? 1 : 0)},{(v.Holding ? 1 : 0)},") + string.Join(",", q.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.X:0.00},{p.Y:0.00}"))) + string.Create(System.Globalization.CultureInfo.InvariantCulture, $",{v.Reach:0.00},{v.Pointer.X:0},{v.Pointer.Y:0},{goal.X:0},{goal.Y:0},{goalSize:0}"));
         byHand = v.Armed || v.Holding;
+        double rate; lock (pace) { pace.Enqueue(v.Time); while (pace.Count > 30) pace.Dequeue(); rate = pace.Count < 2 ? 0 : (pace.Count - 1) / Math.Max(0.001, pace.Last() - pace.First()); }
         Dispatcher.BeginInvoke(() =>
         {
+            how.Text = $"{rate:0} pictures a second, {v.LateMs:0} ms behind"; corner2.Text = (HandOther.On ? "FAH (new)" : "Coflow today") + ", " + how.Text;
             state.Text = v.Learning && v.Points is not null ? "Keep your hand still for a second, fingers away from you" : v.Points is null ? "No hand in view" : v.Holding ? "Holding" : v.Armed ? mouse.RightHand switch { true => "Your right hand has the pointer", false => "Your left hand has the pointer", _ => "Your hand has the pointer" } : "Hand seen: hold it open and still";
             if (mirror is not null && mouse.Mirrored is { } m && mirror.IsChecked != m) mirror.IsChecked = m;
             ghost.Children.Clear();

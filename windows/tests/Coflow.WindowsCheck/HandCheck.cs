@@ -9,6 +9,8 @@ internal static class HandCheck
     /// <summary>The practice window alone, with the app's real hooks, so that typing and the real mouse take over.</summary>
     public static int Practice()
     {
+        // A try-out keeps its own settings, so the owner's stay as they are.
+        if (Environment.GetEnvironmentVariable("COFLOW_TEST_FOLDER") is { Length: > 0 } own) Settings.CheckFolder = own;
         var ui = new Thread(() =>
         {
             var app = new System.Windows.Application();

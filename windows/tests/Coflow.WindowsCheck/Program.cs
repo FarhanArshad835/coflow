@@ -35,6 +35,8 @@ internal static class Program
         if (args.Contains("--turns")) return HandCheck.Turns();
         if (args.Contains("--hand-places")) return HandCheck.Places(48);
         if (Arg(args, "--hand-replay") is { } again) return HandFilms.Replay(again);
+        if (Arg(args, "--hand-tune") is { } job) return HandFilms.Tune(job, Arg(args, "--out")!);
+        if (Arg(args, "--hand-live") is { } own) return HandFilms.Live(own, [(0.7, 1e9), (2.0, 1e9), (2.0, 0.6), (2.0, 0.35), (2.0, 0.25)]);
         if (Arg(args, "--hand-many") is { } many) return HandFilms.Many(many, Arg(args, "--out")!, (Arg(args, "--touch") ?? "0.21").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray());
         if (Arg(args, "--hand-films") is { } films) return HandFilms.Run(films, Arg(args, "--out")!);
         if (args.Contains("--hand-talk")) return await HandCheck.Talk();

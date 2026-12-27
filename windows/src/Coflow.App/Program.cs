@@ -391,7 +391,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     // ---- the hand mouse ----
 
-    private HandRing? ring; private HandMouse? hand; private HandPractice? practice;
+    private HandRing? ring; private HandHalo? halo; private HandMouse? hand; private HandPractice? practice;
 
     /// <summary>On or off. It never starts by itself, so the camera is only on when the owner turned it on.</summary>
     private void ToggleHand()
@@ -399,7 +399,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         if (hand is not null) { StopHand(); return; }
         hand = new HandMouse(Settings);
         hand.Called += () => ui.BeginInvoke(TalkBySign, DispatcherPriority.Input);
-        ring = new HandRing(hand);
+        ring = new HandRing(hand); halo = new HandHalo(hand);
         hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
         tray?.SetHand(true);
     }
@@ -408,7 +408,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     {
         practice?.Close();
         if (hand is not null) { if (hand.OnDesk) { Settings.DeskGains = hand.Learned; Settings.DeskMirrored = hand.Mirrored; } else Settings.HandGains = hand.Learned; Settings.Save(); }
-        ring?.Close(); ring = null;
+        ring?.Close(); ring = null; halo?.Close(); halo = null;
         hand?.Dispose(); hand = null;
         tray?.SetHand(false);
     }

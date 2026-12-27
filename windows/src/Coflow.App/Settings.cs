@@ -70,7 +70,7 @@ internal sealed class Settings
         }
     }
 
-    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Coflow");
+    public static string Folder => CheckFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Coflow");
     /// <summary>Set by the checks, so that they never write into the owner's lessons, programs or logs.</summary>
     internal static string? CheckFolder;
     public static string LocalFolder => CheckFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Coflow");

@@ -22,7 +22,7 @@ internal sealed class HandMouse : IDisposable
     private readonly HandPointer pointer;
     private readonly RectD desk;
     private PointD sent; private bool down, steering; private double downAt;
-    private long movedX = long.MinValue, movedY;
+    private readonly MouseNudge nudge = new();
 
     /// <summary>On a worker thread, for every camera picture.</summary>
     public event Action<HandView>? Seen;
@@ -65,6 +65,10 @@ internal sealed class HandMouse : IDisposable
     private readonly HandTargets targets;
     /// <summary>Buttons Windows does not know about, such as the practice dots. Asked first.</summary>
     public Func<PointD, PointD?>? Near { get; set; }
+    /// <summary>The same, as the place to light up.</summary>
+    public Func<PointD, RectD?>? NearRect { get; set; }
+    /// <summary>The button a pinch would click right now, on the screen, or null. Shown before the pinch, so nobody has to aim longer than needed.</summary>
+    public RectD? Over => steering && Clicks && !Talking && !(down && pointer.Holding) && Cursor is var c ? NearRect?.Invoke(c) ?? targets.Rect(c) : null;
     private double Reach => 14 * Math.Max(1, GetDpiForSystem() / 96.0);
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
 
@@ -109,9 +113,10 @@ internal sealed class HandMouse : IDisposable
     /// <summary>The real mouse moved. A nudge of the desk is not a hand on the mouse.</summary>
     public static void OwnerMoved(int x, int y)
     {
-        if (live is not { } h) return;
-        if (h.movedX != long.MinValue && Math.Abs(x - h.movedX) + Math.Abs(y - h.movedY) > 3) h.Yield(0.8);
-        (h.movedX, h.movedY) = (x, y);
+        // Measured from where the pointer is now, not from where the real mouse left it: the hand has moved it since, and then the
+        // smallest shake of the desk looked like a leap across the screen. In five minutes of real use that took the pointer away 13 times.
+        if (live is not { } h || !GetCursorPos(out var p)) return;
+        if (h.nudge.Moved(HandCamera.Now, x - p.X, y - p.Y)) h.Yield(0.8);
     }
 
     private void Yield(double seconds)
@@ -194,11 +199,27 @@ internal sealed class HandMouse : IDisposable
     {
         try
         {
-            using var model = new HandModel();
-            await using var camera = new HandCamera(deskCamera);
-            await camera.Open();
-            AppLog.Info("hand", $"camera {camera.Name}");
-            await Task.Factory.StartNew(() => Look(model, camera), stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            using var model = new HandModel(); var tries = 0; var worked = false;
+            while (true)
+            {
+                var began = HandCamera.Now;
+                try
+                {
+                    await using var camera = new HandCamera(deskCamera ?? HandOther.Camera);
+                    await camera.Open(); worked = true;
+                    AppLog.Info("hand", $"camera {camera.Name}");
+                    await Task.Factory.StartNew(() => Look(model, camera), stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    return;
+                }
+                // The lid was closed, the PC slept, or a call took the camera for a while: what worked before is opened again by itself.
+                catch (DiveError e) when (worked && !stop.IsCancellationRequested)
+                {
+                    Release(); model.Forget(); if (HandCamera.Now - began > 30) tries = 0;
+                    if (++tries > 60) throw;
+                    if (tries == 1) AppLog.Info("hand", "waiting for the camera: " + e.Message);
+                    await Task.Delay(2000, stop.Token);
+                }
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception e)
@@ -287,6 +308,9 @@ internal sealed class HandMouse : IDisposable
                 // While the pointer still glides, where it is going is the truth, unless something else took it.
                 var real = Cursor;
                 var at = was && Math.Abs(real.X - sent.X) + Math.Abs(real.Y - sent.Y) <= 3 ? glide.At(double.MaxValue) : real;
+                if (HandOther.Touch is { } touch) pointer.LeftTouch = touch;
+                // At the edge of the picture the model guesses the fingertips it cannot see, and guessed ones like to touch.
+                pointer.Cut = points is { } tips && new[] { tips[4], tips[8] }.Any(q => q.X < 0.01 * p.Value.Width || q.X > 0.99 * p.Value.Width || q.Y < 0.01 * p.Value.Height || q.Y > 0.99 * p.Value.Height);
                 var acts = pointer.Step(new HandFrame(p.Value.Time, points), at);
                 if (pointer.Armed && !was || at == real) { glide.Reset(real); sent = real; }
                 Do(acts);

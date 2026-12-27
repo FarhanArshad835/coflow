@@ -39,6 +39,15 @@ internal sealed class HandTargets : IDisposable
         return ClickHelp.Choose(at, f.Rects, reach);
     }
 
+    /// <summary>The button that a click here would land on, helped or not. Never waits.</summary>
+    public RectD? Rect(PointD at)
+    {
+        if (found is not { } f || Math.Abs(f.At.X - at.X) + Math.Abs(f.At.Y - at.Y) > 10) return null;
+        foreach (var r in f.Rects) if (r.Contains(at)) return r;
+        if (ClickHelp.Choose(at, f.Rects, reach) is { } to) foreach (var r in f.Rects) if (r.Contains(to)) return r;
+        return null;
+    }
+
     /// <summary>What the pointer rests on, as far as it was read by now. Never waits: no fresh answer is Unknown.</summary>
     public HandPlace Place(PointD at) => found is { } f && Math.Abs(f.At.X - at.X) + Math.Abs(f.At.Y - at.Y) <= 10 ? f.Place : HandPlace.Unknown;
 

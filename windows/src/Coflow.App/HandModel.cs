@@ -154,10 +154,11 @@ internal sealed class HandModel : IDisposable
     }
 
     /// <summary>The picture is turned from now on: look for the hand anew.</summary>
-    public void Forget() => look = null;
+    public void Forget() { look = null; anew = true; }
+    private bool anew = true, was, held;
 
     /// <summary>A hand is being followed, so the next picture is cheap.</summary>
-    public bool Following => look is not null;
+    public bool Following => HandOther.On ? held : look is not null;
     public double Sure { get; private set; }
     /// <summary>Thumb to index finger in the model's own 3D guess, in centimetres. Only measured for now.</summary>
     public double Reach { get; private set; }
@@ -166,6 +167,13 @@ internal sealed class HandModel : IDisposable
 
     public PointD[]? Find(CameraPicture picture)
     {
+        if (HandOther.On != was) { was = HandOther.On; look = null; anew = true; held = false; }
+        if (was)
+        {
+            HandOther.Find(picture, anew, out var its, out var sure, out var world); anew = false; Sure = sure; held = its is not null;
+            if (held) { var w = World = world; Reach = 100 * Math.Sqrt(Math.Pow(w[12] - w[24], 2) + Math.Pow(w[13] - w[25], 2) + Math.Pow(w[14] - w[26], 2)); }
+            return its;
+        }
         // A lost hand is searched for in the same picture, so one bad guess costs milliseconds and not a picture.
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -199,6 +207,7 @@ internal sealed class HandModel : IDisposable
     /// <summary>Is there a second hand? Where its palm is, or null. As slow as searching, so not for every picture.</summary>
     public PointD? Other(CameraPicture p, PointD[] current)
     {
+        if (HandOther.On) return null;
         PointD middle = new((current[0].X + current[9].X) / 2, (current[0].Y + current[9].Y) / 2);
         var size = Math.Sqrt(Math.Pow(current[9].X - current[0].X, 2) + Math.Pow(current[9].Y - current[0].Y, 2));
         other = Palm(p, middle, size * 1.1); return other is { } o ? new(o.X, o.Y) : null;
