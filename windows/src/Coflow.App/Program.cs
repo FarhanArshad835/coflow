@@ -365,13 +365,14 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     // ---- the hand mouse ----
 
-    private HandMouse? hand; private HandPractice? practice;
+    private HandRing? ring; private HandMouse? hand; private HandPractice? practice;
 
     /// <summary>On or off. It never starts by itself, so the camera is only on when the owner turned it on.</summary>
     private void ToggleHand()
     {
         if (hand is not null) { StopHand(); return; }
-        hand = new HandMouse(Settings.HandSpeed, Settings.HandGains) { Sounds = Settings.HandSound };
+        hand = new HandMouse(Settings.HandSpeed, Settings.HandGains) { Sounds = Settings.HandSound, SoundStyle = Settings.HandSoundStyle };
+        ring = new HandRing(hand);
         hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
         tray?.SetHand(true);
     }
@@ -380,6 +381,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     {
         practice?.Close();
         if (hand is not null) { Settings.HandGains = hand.Learned; Settings.Save(); }
+        ring?.Close(); ring = null;
         hand?.Dispose(); hand = null;
         tray?.SetHand(false);
     }

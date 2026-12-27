@@ -35,8 +35,9 @@ internal sealed class HandPractice : Window
 
     public HandPractice(HandMouse? running, Settings settings)
     {
-        mouse = running ?? (mine = new HandMouse(settings.HandSpeed, settings.HandGains) { Sounds = settings.HandSound }); this.settings = settings;
+        mouse = running ?? (mine = new HandMouse(settings.HandSpeed, settings.HandGains) { Sounds = settings.HandSound, SoundStyle = settings.HandSoundStyle }); this.settings = settings;
         mouse.Near = Beside;
+        if (mine is not null) ring = new HandRing(mouse);
         Title = "Hand mouse practice"; WindowState = WindowState.Maximized; Background = new SolidColorBrush(Color.FromRgb(24, 24, 27));
         card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons, Speeds() } };
         var corner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(20), IsHitTestVisible = false, Children = { new Border { BorderBrush = Brushes.DimGray, BorderThickness = new(1), Child = ghost }, state } };
@@ -47,7 +48,7 @@ internal sealed class HandPractice : Window
         mouse.Seen += Look;
         mouse.Failed += Gone;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
-        Closed += (_, _) => { closing = true; mouse.Near = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; mine?.Dispose(); Save(); };
+        Closed += (_, _) => { closing = true; mouse.Near = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; ring?.Close(); mine?.Dispose(); Save(); };
         Welcome();
     }
 
@@ -66,7 +67,7 @@ internal sealed class HandPractice : Window
     }
 
     private readonly Settings settings;
-    private void Keep() { settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.Save(); }
+    private void Keep() { settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
 
     /// <summary>The dots are drawn, not buttons, so the practice says itself where the one to click is.</summary>
     private PointD? Beside(PointD at)
@@ -84,8 +85,15 @@ internal sealed class HandPractice : Window
         row.Children.Add(again);
         row.Children.Add(speedText);
         var tick = new CheckBox { Content = "Click sound", IsChecked = mouse.Sounds, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(28, 0, 0, 0) };
-        tick.Click += (_, _) => { mouse.Sounds = tick.IsChecked == true; Keep(); if (mouse.Sounds) mouse.Tick(); };
+        tick.Click += (_, _) => { mouse.Sounds = tick.IsChecked == true; Keep(); if (mouse.Sounds) _ = mouse.Sample(); };
         row.Children.Add(tick);
+        // Choosing by ear: each button plays a pinch, then a pinch held until the menu opens.
+        foreach (var name in HandSynth.Names)
+        {
+            var b = new RadioButton { Content = name, GroupName = "sound", IsChecked = name == mouse.SoundStyle, FontSize = 16, Foreground = Brushes.LightGray, VerticalContentAlignment = VerticalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new(16, 0, 0, 0) };
+            b.Click += (_, _) => { mouse.SoundStyle = name; Keep(); _ = mouse.Sample(); };
+            row.Children.Add(b);
+        }
         return row;
     }
 
@@ -110,7 +118,7 @@ internal sealed class HandPractice : Window
         lesson.Start();
     }
 
-    private bool closing;
+    private bool closing; private readonly HandRing? ring;
 
     private void Begin(string with)
     {

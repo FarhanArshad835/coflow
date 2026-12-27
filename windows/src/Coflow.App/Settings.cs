@@ -33,6 +33,8 @@ internal sealed class Settings
     [JsonPropertyName("background")] public bool Background { get; set; } = true;
     /// <summary>A soft tick when the hand mouse clicks.</summary>
     [JsonPropertyName("handSound")] public bool HandSound { get; set; } = true;
+    /// <summary>Which sounds: one of HandSynth.Names.</summary>
+    [JsonPropertyName("handSoundStyle")] public string HandSoundStyle { get; set; } = HandSynth.Names[0];
     /// <summary>What the hand mouse learned about its owner's speed (HandGain). Null: nothing yet.</summary>
     [JsonPropertyName("handGains")] public double[]? HandGains { get; set; }
     /// <summary>How far the pointer goes when the hand mouse moves. 1 is normal.</summary>

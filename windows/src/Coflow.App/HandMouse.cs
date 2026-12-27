@@ -36,7 +36,16 @@ internal sealed class HandMouse : IDisposable
     public bool Sounds { get => sounds; set { sounds = value; if (value) ThreadPool.UnsafeQueueUserWorkItem(_ => sound.Open(), null); } }
     private volatile bool sounds; private readonly HandSound sound = new();
     /// <summary>Lets the owner hear the tick, for instance after turning it on.</summary>
-    public void Tick() => sound.Play(HandSound.Click);
+    public async Task Sample()
+    {
+        sound.Pinch(); await Task.Delay(650); sound.Pinch(); await Task.Delay(240); sound.Hold(); await Task.Delay(460); sound.Menu();
+    }
+    public string SoundStyle { get => sound.Style; set => sound.Style = value; }
+    private double Side(PointD p) => (p.X - desk.X) / Math.Max(1, desk.Width) * 2 - 1;
+
+    /// <summary>For the ring around the pointer: the still pinch filling up (0 to 1), and the last thing that happened.</summary>
+    public double Hold { get; private set; }
+    public (HandActKind Kind, double Time) Happened { get; private set; } = (HandActKind.Move, 0);
 
     /// <summary>False: the pointer moves, but nothing gets clicked or scrolled.</summary>
     public volatile bool Clicks = true;
@@ -109,15 +118,17 @@ internal sealed class HandMouse : IDisposable
         {
             if (a.Kind == HandActKind.Move) { glide.Aim(a.At, HandCamera.Now); continue; }
             // Heard the moment the pinch is seen, before the click itself, so the ear is never late.
-            if (a.Kind == HandActKind.Pressed) { if (sounds) sound.Play(HandSound.Click); continue; }
+            if (a.Kind == HandActKind.Pressed) { if (sounds) sound.Pinch(Side(a.At)); Happened = (a.Kind, HandCamera.Now); continue; }
             // A button that is down still comes up.
+            if (a.Kind != HandActKind.Wheel) Happened = (a.Kind, HandCamera.Now);
+            if (a.Kind == HandActKind.RightClick && sounds) sound.Menu(Side(a.At));
             if (!Clicks && !(a.Kind == HandActKind.LeftUp && down)) { glide.Aim(a.At, HandCamera.Now); continue; }
             glide.Reset(a.At);
             switch (a.Kind)
             {
-                case HandActKind.LeftDown: Send(MOUSEEVENTF_LEFTDOWN, a.At); down = true; downAt = HandCamera.Now; break;
-                case HandActKind.LeftUp: Send(MOUSEEVENTF_LEFTUP, a.At); down = false; if (sounds && HandCamera.Now - downAt > 0.1) sound.Play(HandSound.LetGo); break;
-                case HandActKind.RightClick: Send(MOUSEEVENTF_RIGHTDOWN, a.At); Send(MOUSEEVENTF_RIGHTUP, a.At); if (sounds) sound.Play(HandSound.Right); break;
+                case HandActKind.LeftDown: Send(MOUSEEVENTF_LEFTDOWN, a.At); down = true; downAt = HandCamera.Now; if (sounds && pointer.Holding) sound.Lift(Side(a.At)); break;
+                case HandActKind.LeftUp: Send(MOUSEEVENTF_LEFTUP, a.At); down = false; if (sounds && HandCamera.Now - downAt > 0.1) sound.Drop(Side(a.At)); break;
+                case HandActKind.RightClick: Send(MOUSEEVENTF_RIGHTDOWN, a.At); Send(MOUSEEVENTF_RIGHTUP, a.At); break;
                 case HandActKind.Wheel: Send(MOUSEEVENTF_WHEEL, a.At, a.Wheel); break;
             }
         }
@@ -196,6 +207,10 @@ internal sealed class HandMouse : IDisposable
                 if (pointer.Armed && !was || at == real) { glide.Reset(real); sent = real; }
                 Do(acts);
                 steering = armed = pointer.Armed; holding = pointer.Holding;
+                var filling = pointer.Hold;
+                if (sounds && filling > 0 && Hold == 0) sound.Hold(Side(at));
+                else if (filling == 0 && Hold > 0) sound.HoldOff();
+                Hold = filling;
             }
             Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World));
         }

@@ -28,11 +28,16 @@ internal static class HandCheck
         using var sound = new HandSound(); sound.Open(); Thread.Sleep(400);
         if (sound.Problem is { } why) { Console.WriteLine("no sound: " + why); return 1; }
         var ok = true;
-        foreach (var (name, tick) in new[] { ("click", HandSound.Click), ("let go", HandSound.LetGo), ("right-click", HandSound.Right) })
+        foreach (var style in HandSynth.Names)
         {
-            float peak = 0; double heard = -1; var t = HandCamera.Now; sound.Play(tick);
-            while (HandCamera.Now - t < 0.4) { var v = speakers.AudioMeterInformation.MasterPeakValue; if (v > 0.02 && heard < 0) heard = (HandCamera.Now - t) * 1000; peak = Math.Max(peak, v); Thread.Sleep(1); }
-            Console.WriteLine($"{name}: reached the speakers {heard >= 0}, after {heard:0} ms, loudest {peak * 100:0}%"); ok &= heard >= 0;
+            sound.Style = style; var set = HandSynth.Make(style);
+            foreach (var (name, play, wave) in new (string, Action, float[])[] { ("pinch", () => sound.Pinch(), set.Pinch[0]), ("hold", () => sound.Hold(), set.Hold), ("menu", () => sound.Menu(), set.Menu), ("pick up", () => sound.Lift(), set.Lift), ("put down", () => sound.Drop(), set.Drop) })
+            {
+                float peak = 0; double heard = -1; var t = HandCamera.Now; play();
+                while (HandCamera.Now - t < 0.75) { var v = speakers.AudioMeterInformation.MasterPeakValue; if (v > 0.01 && heard < 0) heard = (HandCamera.Now - t) * 1000; peak = Math.Max(peak, v); Thread.Sleep(1); }
+                var loud = wave.Max(Math.Abs); var clean = wave.All(float.IsFinite) && loud is > 0.1f and < 0.5f && Math.Abs(wave[^2]) < 0.001f;
+                Console.WriteLine($"{style} {name}: heard {heard >= 0} after {heard:0} ms, {wave.Length / 96.0:0} ms long, made at {loud * 100:0}%, clean {clean}"); ok &= heard >= 0 && clean;
+            }
         }
         // The way the owner hears it: from the camera's thread, also in the lesson, where nothing may be clicked.
         using (var mouse = new HandMouse(1) { Sounds = true, Clicks = false })
@@ -43,6 +48,22 @@ internal static class HandCheck
             Console.WriteLine($"a pinch in the lesson: heard {peak > 0.02}, loudest {peak * 100:0}%"); ok &= peak > 0.02;
         }
         return ok ? 0 : 1;
+    }
+
+    /// <summary>Draws the ring's stages into one picture, on light and on dark.</summary>
+    public static int Ring(string file)
+    {
+        var t = new Thread(() =>
+        {
+            var stages = new (HandActKind, double, double)[] { (HandActKind.Pressed, 0.02, 0), (HandActKind.Pressed, 0.12, 0), (HandActKind.Pressed, 9, 0.15), (HandActKind.Pressed, 9, 0.5), (HandActKind.Pressed, 9, 0.9), (HandActKind.RightClick, 0.05, 0), (HandActKind.RightClick, 0.2, 0), (HandActKind.LeftDown, 0.05, 0) };
+            var all = new System.Windows.Controls.Primitives.UniformGrid { Rows = 2, Width = 88 * stages.Length, Height = 176 };
+            foreach (var back in new[] { System.Windows.Media.Brushes.White, System.Windows.Media.Brushes.Black })
+                foreach (var (kind, age, hold) in stages) { var f = new HandRing.Face { Width = 88, Height = 88 }; f.Set(kind, age, hold); all.Children.Add(new System.Windows.Controls.Border { Background = back, Child = f }); }
+            var size = new System.Windows.Size(all.Width, all.Height); all.Measure(size); all.Arrange(new(size)); all.UpdateLayout();
+            var b = new System.Windows.Media.Imaging.RenderTargetBitmap((int)all.Width * 2, (int)all.Height * 2, 192, 192, System.Windows.Media.PixelFormats.Pbgra32); b.Render(all);
+            var e = new System.Windows.Media.Imaging.PngBitmapEncoder(); e.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(b)); using var o = System.IO.File.Create(file); e.Save(o);
+        });
+        t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); return 0;
     }
 
     /// <summary>A real window with real buttons: a near miss finds the button, a dangerous one is left alone, and typing places are too.</summary>

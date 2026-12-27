@@ -234,7 +234,10 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         {
             var s = Ready(i); s.Noise = 1.2; s.Lose = 0.03; var c = s.Cursor;
             foreach (var q in new[] { 0.3, 0.6, 0.85 }) { s.Left = q; s.Tick(); }
-            s.Hold(1.6); s.Left = 0.4; s.Hold(0.1); s.Left = 0; s.Hold(0.4);
+            // The filling ring: rises steadily, is full at the end, and is gone afterwards.
+            double ring = 0; var steps = 0; for (var k = 0; k < 48; k++) { s.Tick(); if (s.P.Hold > 0) { Assert.True(s.P.Hold >= ring); ring = s.P.Hold; steps++; } }
+            Assert.True(ring > 0.85 && steps > 8, $"{ring} {steps}"); Assert.Equal(0, s.P.Hold);
+            s.Left = 0.4; s.Hold(0.1); s.Left = 0; s.Hold(0.4);
             Assert.Equal(1, s.Count(HandActKind.RightClick)); Assert.Equal(1, s.Count(HandActKind.Pressed));
             Assert.Equal(0, s.Count(HandActKind.LeftDown)); Assert.Equal(0, s.Count(HandActKind.LeftUp));
             var at = s.Acts.Single(a => a.A.Kind == HandActKind.RightClick).A.At;
@@ -267,6 +270,19 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
             wrong += s.Acts.Count(a => a.A.Kind is HandActKind.Pressed or HandActKind.LeftDown or HandActKind.RightClick);
         }
         log.WriteLine($"{n} fists: {wrong} wrong clicks"); Assert.Equal(0, wrong);
+    }
+
+    /// <summary>From the owner's third lesson: a hand held a little bent pinched clearly, and nothing happened.</summary>
+    [Fact]
+    public void ASlightlyBentHandStillClicks()
+    {
+        var clicks = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            var s = Ready(i); (s.Middle, s.Ring, s.Little) = (0.4, 0.5, 0.75); s.Hold(0.7); s.Acts.Clear();
+            s.Pinch(); s.Hold(0.3); if (s.Count(HandActKind.LeftDown) == 1) clicks++;
+        }
+        log.WriteLine($"slightly bent hand: {clicks} of 100 clicks"); Assert.True(clicks >= 97, $"{clicks}");
     }
 
     [Fact]

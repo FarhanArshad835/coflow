@@ -29,8 +29,12 @@ public sealed class HandPointer
     private const double Slack = 0.006;
     private const double DoubleClick = 0.6;
     private const double LongPress = 0.7;
-    /// <summary>The other fingers stay straight in a real pinch (1.24 and more). In a fist, or one that just opened, they do not.</summary>
-    private const double Straight = 1.12;
+    /// <summary>
+    /// The other fingers stay out in a real pinch, and in a fist they fold. A hand that is simply held a little bent (1.04 and
+    /// more) clicks too, as long as those fingers keep still: folding moves them by 0.3, a pinch by 0.05.
+    /// </summary>
+    private const double Straight = 1.12, Bent = 1.04, Folding = 0.12;
+    private bool FingersOut => fists.Count > 0 && fists.Min(q => q.Straight) is var least && (least >= Straight || least >= Bent && fists.Max(q => q.Straight) - least < Folding);
 
     private enum Pose { Rest, Move, Scroll }
 
@@ -76,6 +80,9 @@ public sealed class HandPointer
     /// <summary>The hand has the pointer.</summary>
     public bool Armed { get; private set; }
     public bool Holding => left;
+    /// <summary>How far a still pinch is on its way to a right-click: 0 to 1. Starts a moment after the pinch, so a plain click never shows it.</summary>
+    public double Hold => left && !drag && last - pressedAt > HoldShows && deepest < LeftTouch + LeftRoom + 0.05 ? Math.Clamp((last - pressedAt - HoldShows) / (LongPress - HoldShows), 0.01, 1) : 0;
+    private const double HoldShows = 0.24;
 
     /// <summary>The owner typed or moved the real mouse: the hand gives way at once.</summary>
     public IReadOnlyList<HandAct> Yield(double now, double seconds = 0.8)
@@ -284,7 +291,7 @@ public sealed class HandPointer
         else if (mode == Pose.Move)
         {
             // A closing fist also brings the thumb to the index finger, and so does one that opens. The other fingers tell.
-            if (fists.All(q => q.Straight >= Straight) && Pinched(now, q => q.Left, LeftTouch + LeftRoom))
+            if (FingersOut && Pinched(now, q => q.Left, LeftTouch + LeftRoom))
             {
                 // Pinching pushes the hand, so the click goes where the pointer was before the fingers moved.
                 var aim = Before(now, q => q.Left, opening: false);

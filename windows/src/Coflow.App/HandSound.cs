@@ -4,14 +4,24 @@ using NAudio.Wave;
 namespace Coflow.App;
 
 /// <summary>
-/// The click you cannot feel in the air, as a short soft tick. Click, letting go after a drag, and right-click sound different,
-/// so the ear knows what happened. The sound path stays open while the hand mouse runs: speakers and earphones fall asleep,
-/// and a tick shorter than their waking up would never be heard.
+/// The touch you cannot feel in the air, as sound. A pinch, picking up, putting down and right-click each have their own, and
+/// holding climbs until the menu opens. It comes from the side of the desktop where the pointer is. The sound path stays open
+/// while the hand mouse runs: speakers and earphones fall asleep, and a short sound would be over before they wake.
 /// </summary>
 internal sealed class HandSound : IDisposable
 {
-    private const int Rate = 48000;
-    public static readonly float[] Click = Ticks((0, 1700, 0.4)), LetGo = Ticks((0, 1050, 0.3)), Right = Ticks((0, 1300, 0.35), (0.075, 2000, 0.35));
+    private HandSynth.Set set = HandSynth.Make(null); private string style = HandSynth.Names[0]; private int turn;
+    /// <summary>One of HandSynth.Names.</summary>
+    public string Style { get => style; set { if (value == style || !HandSynth.Names.Contains(value)) return; style = value; set = HandSynth.Make(value); } }
+
+    /// <summary>Side: -1 is the left end of the desktop, 1 the right.</summary>
+    public void Pinch(double side = 0) => Play(set.Pinch[turn++ % set.Pinch.Length], side);
+    public void Hold(double side = 0) => Play(set.Hold, side, holds: true);
+    /// <summary>The hold ended early: it fades away and does not break off.</summary>
+    public void HoldOff() => source.Fade();
+    public void Menu(double side = 0) { source.Fade(); Play(set.Menu, side); }
+    public void Lift(double side = 0) { source.Fade(); Play(set.Lift, side); }
+    public void Drop(double side = 0) => Play(set.Drop, side);
 
     private readonly object door = new();
     private WasapiOut? output; private readonly Source source = new(); private bool gone; private long retry;
@@ -36,9 +46,9 @@ internal sealed class HandSound : IDisposable
         }
     }
 
-    public void Play(float[] tick)
+    private void Play(float[] sound, double side, bool holds = false)
     {
-        source.Start(tick);
+        source.Start(sound, side, holds);
         // The earphones were unplugged or the speakers changed: open the new ones, off this thread, and not over and over.
         if (output is null && Environment.TickCount64 - retry > 1000) ThreadPool.UnsafeQueueUserWorkItem(_ => Open(), null);
     }
@@ -49,33 +59,34 @@ internal sealed class HandSound : IDisposable
         try { o?.Stop(); o?.Dispose(); } catch (Exception) { }
     }
 
-    /// <summary>Silence that never ends, with ticks in it.</summary>
+    /// <summary>Silence that never ends, with sounds in it. Several may ring at once, so a quick double click is not cut short.</summary>
     private sealed class Source : IWaveProvider
     {
-        private float[]? now; private int at; private readonly object door = new();
-        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(Rate, 2);
-        public void Start(float[] tick) { lock (door) { now = tick; at = 0; } }
+        private sealed class Voice { public required float[] Sound; public float Left, Right, Gain = 1, Step; public int At; public bool Holds; }
+        private readonly List<Voice> voices = new(); private readonly object door = new();
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(HandSynth.Rate, 2);
+
+        public void Start(float[] sound, double side, bool holds)
+        {
+            // Gently: the other ear always hears it too.
+            var pan = (float)(0.35 * Math.Clamp(side, -1, 1));
+            lock (door) { if (voices.Count > 7) voices.RemoveAt(0); voices.Add(new() { Sound = sound, Left = 1 - Math.Max(0, pan), Right = 1 + Math.Min(0, pan), Holds = holds }); }
+        }
+        public void Fade() { lock (door) foreach (var v in voices) if (v.Holds) v.Step = 1f / (0.05f * HandSynth.Rate); }
 
         public int Read(Span<byte> buffer)
         {
-            var to = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(buffer);
+            var to = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(buffer); to.Clear();
             lock (door)
-                for (var i = 0; i + 1 < to.Length; i += 2) { var v = now is { } t && at < t.Length ? t[at++] : 0f; to[i] = to[i + 1] = v; }
+            {
+                foreach (var v in voices)
+                    for (var i = 0; i + 1 < to.Length && v.At + 1 < v.Sound.Length && v.Gain > 0; i += 2, v.At += 2, v.Gain -= v.Step)
+                    { to[i] += v.Sound[v.At] * v.Left * v.Gain; to[i + 1] += v.Sound[v.At + 1] * v.Right * v.Gain; }
+                voices.RemoveAll(v => v.At + 1 >= v.Sound.Length || v.Gain <= 0);
+            }
+            for (var i = 0; i < to.Length; i++) to[i] = Math.Clamp(to[i], -1, 1);
             return buffer.Length;
         }
         public int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
-    }
-
-    private static float[] Ticks(params (double At, double Pitch, double Loud)[] ticks)
-    {
-        var n = (int)((ticks.Max(t => t.At) + 0.09) * Rate); var wave = new float[n];
-        for (var i = 0; i < n; i++)
-            foreach (var (at, pitch, loud) in ticks)
-            {
-                var s = (double)i / Rate - at; if (s < 0) continue;
-                // A quick rise keeps it from crackling. The lower second tone makes it sound like a key and not like a beep.
-                wave[i] += (float)(loud * Math.Min(1, s / 0.001) * Math.Exp(-s / 0.014) * (0.65 * Math.Sin(2 * Math.PI * pitch * s) + 0.35 * Math.Sin(2 * Math.PI * pitch * 0.42 * s)));
-            }
-        return wave;
     }
 }
