@@ -86,6 +86,50 @@ internal static class HandCheck
         return f.Count > 0 ? 0 : 1;
     }
 
+    /// <summary>What a camera really delivers, and how a hand looks to the model there. Only numbers.</summary>
+    public static async Task<int> Cameras(string name, int seconds)
+    {
+        Console.WriteLine("cameras: " + string.Join(", ", await HandCamera.Names()));
+        using var model = new HandModel(); await using var camera = new HandCamera(name); await camera.Open(); Console.WriteLine($"{camera.Name}: {camera.Format}");
+        var gaps = new List<double>(); var ms = new List<double>(); var late = new List<double>(); double last = 0; int n = 0, hands = 0, same = 0; ulong sum = 0; string shape = ""; double turn = 0, size = 0, sure = 0; var side = 0.0;
+        for (var end = HandCamera.Now + seconds; HandCamera.Now < end;)
+        {
+            if (camera.Next(500) is not { } p) continue;
+            n++; shape = $"{p.Width}x{p.Height}"; if (last > 0) gaps.Add((p.Time - last) * 1000); last = p.Time;
+            // The same picture again is no new picture, whatever rate the driver claims.
+            ulong now = 0; for (var i = p.Width * (p.Height / 3); i < p.Width * (p.Height * 2 / 3); i += 97) now = now * 31 + p.Data[i]; if (now == sum) same++; sum = now;
+            var t = HandCamera.Now; var q = model.Find(p); ms.Add((HandCamera.Now - t) * 1000); late.Add((t - p.Time) * 1000);
+            if (q is null) continue; hands++; double dx = q[9].X - q[0].X, dy = q[9].Y - q[0].Y; turn = Math.Atan2(dx, -dy) * 180 / Math.PI; size = Math.Sqrt(dx * dx + dy * dy); sure = model.Sure; side = ((q[4].X - q[0].X) * -dy + (q[4].Y - q[0].Y) * dx) / size / size;
+        }
+        static string M(List<double> l) => l.Count == 0 ? "none" : $"{l.Order().ElementAt(l.Count / 2):0.0} (slowest twentieth {l.Order().ElementAt((int)(l.Count * 0.95)):0.0})";
+        Console.WriteLine($"{shape}: {n / (double)seconds:0.0} pictures a second, {same} of {n} were repeats; ms between {M(gaps)}, ms to find the hand {M(ms)}, ms waiting in Windows {M(late)}");
+        Console.WriteLine($"a hand in {hands} of {n}; last one {size:0} px, fingers point {turn:0} degrees from up, thumb side {side:0.00}, sure {sure:0.00}"); return 0;
+    }
+
+    /// <summary>
+    /// The whole delay, from the screen through the camera and back into this program. Point the camera at the monitor. A window
+    /// changes between dark and light a little slower than once a second, and the picture's own change is timed. Keeps only times.
+    /// </summary>
+    public static async Task<int> Delay(string name, int times)
+    {
+        await using var camera = new HandCamera(name); await camera.Open(); System.Windows.Window? w = null; using var up = new ManualResetEventSlim();
+        var ui = new Thread(() => { w = new System.Windows.Window { Title = "Delay check", WindowStyle = System.Windows.WindowStyle.None, Topmost = true, ShowActivated = false, ShowInTaskbar = false, Width = 900, Height = 620, WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen, Background = System.Windows.Media.Brushes.Black }; w.Loaded += (_, _) => up.Set(); w.Show(); System.Windows.Threading.Dispatcher.Run(); });
+        ui.SetApartmentState(ApartmentState.STA); ui.IsBackground = true; ui.Start(); up.Wait(); Thread.Sleep(900);
+        var seen = new List<double>(); var light = false; var weak = 0; const int G = 24;
+        double[] Grid(CameraPicture p) { var g = new double[G * G]; for (var y = 0; y < G; y++) for (var x = 0; x < G; x++) g[y * G + x] = p.Data[(int)((y + 0.5) * p.Height / G) * p.Width + (int)((x + 0.5) * p.Width / G)]; return g; }
+        for (var k = 0; k < times; k++)
+        {
+            double[]? before = null; for (var end = HandCamera.Now + 0.45; HandCamera.Now < end;) if (camera.Next(200) is { } p) before = Grid(p);
+            if (before is null) continue; light = !light; var t = 0.0; var on = light;
+            // Counted from when the new colour is drawn. The monitor adds a few milliseconds of its own.
+            w!.Dispatcher.Invoke(() => { w.Background = on ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Black; w.UpdateLayout(); }); w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle); t = HandCamera.Now;
+            var got = -1.0; for (; HandCamera.Now - t < 0.8;) { if (camera.Next(100) is not { } p) continue; var g = Grid(p); var changed = g.Zip(before, (a, b) => (on ? a - b : b - a) > 25 ? 1 : 0).Sum(); if (changed > G * G / 16) { got = (HandCamera.Now - t) * 1000; break; } }
+            if (got > 0) seen.Add(got); else weak++;
+        }
+        w!.Dispatcher.InvokeShutdown(); seen.Sort();
+        Console.WriteLine(seen.Count < 4 ? $"{camera.Name}: the picture hardly changed ({seen.Count} of {times}). Is the camera pointing at the window?" : $"{camera.Name}: whole delay {seen[seen.Count / 2]:0} ms (from {seen[0]:0} to {seen[^1]:0}), seen {seen.Count} of {times} times"); return 0;
+    }
+
     /// <summary>Draws the ring's stages into one picture, on light and on dark.</summary>
     public static int Ring(string file)
     {

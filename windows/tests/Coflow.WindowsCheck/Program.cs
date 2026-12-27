@@ -31,6 +31,8 @@ internal static class Program
     {
         // Started by the browser in the bridge check: this program is the extension's host, as Coflow.exe is.
         if (Bridge.Started(Environment.GetCommandLineArgs())) return Bridge.Relay();
+        if (Arg(args, "--delay") is { } delay) return await HandCheck.Delay(delay, 14);
+        if (Arg(args, "--camera") is { } cam) return await HandCheck.Cameras(cam, int.Parse(Arg(args, "--seconds") ?? "8"));
         if (Arg(args, "--head-keep") is { } done) return HandCheck.HeadKeep(done);
         if (args.Contains("--head-test")) return HandCheck.Head();
         if (Arg(args, "--head") is { } headSeconds) return await HandCheck.HeadProbe(int.Parse(headSeconds));

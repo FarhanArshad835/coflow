@@ -18,6 +18,14 @@ internal sealed class HandCamera : IAsyncDisposable
     private int width, height; private double time; private bool fresh;
 
     public string Name { get; private set; } = "";
+    /// <summary>What it sends, as text.</summary>
+    public string Format { get; private set; } = "";
+    private readonly string? wanted;
+    /// <summary>Part of a camera's name, or null for the first one Windows knows.</summary>
+    public HandCamera(string? wanted = null) => this.wanted = wanted;
+
+    /// <summary>Every camera that gives a colour picture.</summary>
+    public static async Task<IReadOnlyList<string>> Names() => (await MediaFrameSourceGroup.FindAllAsync()).Where(g => g.SourceInfos.Any(i => i.SourceKind == MediaFrameSourceKind.Color)).Select(g => g.DisplayName).ToList();
     /// <summary>Why the camera stopped by itself: unplugged, or taken by another app.</summary>
     public string? Broke { get; private set; }
 
@@ -26,7 +34,9 @@ internal sealed class HandCamera : IAsyncDisposable
     public async Task Open()
     {
         var groups = await MediaFrameSourceGroup.FindAllAsync();
-        var group = groups.FirstOrDefault(g => g.SourceInfos.Any(i => i.SourceKind == MediaFrameSourceKind.Color)) ?? throw new DiveError("No camera was found.");
+        var colour = groups.Where(g => g.SourceInfos.Any(i => i.SourceKind == MediaFrameSourceKind.Color)).ToList();
+        var group = (wanted is null ? colour.FirstOrDefault() : colour.FirstOrDefault(g => g.DisplayName.Contains(wanted, StringComparison.OrdinalIgnoreCase)))
+            ?? throw new DiveError(wanted is null ? "No camera was found." : $"The camera {wanted} is not there. Is it connected, and is its app open?");
         Name = group.DisplayName;
         // Alone we may choose the fastest format. If a video call has the camera, share it as it is.
         foreach (var mode in new[] { MediaCaptureSharingMode.ExclusiveControl, MediaCaptureSharingMode.SharedReadOnly })
@@ -41,7 +51,10 @@ internal sealed class HandCamera : IAsyncDisposable
                     static double Rate(MediaFrameFormat f) => (double)f.FrameRate.Numerator / Math.Max(1, f.FrameRate.Denominator);
                     var best = source.SupportedFormats.Where(f => f.VideoFormat.Height is >= 480 and <= 1080 && Rate(f) >= 24)
                         .OrderByDescending(f => Math.Min(60, Math.Round(Rate(f)))).ThenBy(f => Math.Abs((int)f.VideoFormat.Height - 720)).ThenBy(f => f.Subtype == "NV12" ? 0 : 1).FirstOrDefault();
+                    // A phone's app may offer nothing but its own size.
+                    best ??= source.SupportedFormats.OrderByDescending(f => Math.Min(60, Math.Round(Rate(f)))).ThenBy(f => f.VideoFormat.Height).FirstOrDefault();
                     if (best is not null) await source.SetFormatAsync(best);
+                    Format = string.Join("; ", source.SupportedFormats.Select(f => $"{f.VideoFormat.Width}x{f.VideoFormat.Height} {f.Subtype} {Rate(f):0}").Distinct()) + (best is null ? "" : $" -> {best.VideoFormat.Width}x{best.VideoFormat.Height} {best.Subtype} {Rate(best):0}");
                 }
                 reader = await capture.CreateFrameReaderAsync(source, MediaEncodingSubtypes.Nv12);
                 reader.AcquisitionMode = MediaFrameReaderAcquisitionMode.Realtime;
