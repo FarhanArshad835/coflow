@@ -33,13 +33,14 @@ internal sealed class HandPractice : Window
 
     private static string Folder => System.IO.Path.Combine(Settings.LocalFolder, "hand");
 
-    public HandPractice(HandMouse? running)
+    public HandPractice(HandMouse? running, double speed, Action<double> keep)
     {
-        mouse = running ?? (mine = new HandMouse());
+        mouse = running ?? (mine = new HandMouse(speed)); this.keep = keep;
         Title = "Hand mouse practice"; WindowState = WindowState.Maximized; Background = new SolidColorBrush(Color.FromRgb(24, 24, 27));
-        card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons } };
+        card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons, Speeds() } };
         var corner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(20), IsHitTestVisible = false, Children = { new Border { BorderBrush = Brushes.DimGray, BorderThickness = new(1), Child = ghost }, state } };
         field.Children.Add(dot);
+        speedText.Text = Pace();
         Content = new Grid { Children = { field, card, corner } };
         field.MouseLeftButtonDown += Down;
         mouse.Seen += Look;
@@ -61,6 +62,23 @@ internal sealed class HandPractice : Window
             buttons.Children.Add(b);
         }
         card.Visibility = Visibility.Visible; dot.Visibility = Visibility.Collapsed;
+    }
+
+    private readonly Action<double> keep;
+    private readonly TextBlock speedText = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(4, 0, 0, 0) };
+    private string Pace() => $"Pointer speed {mouse.Speed * 100:0}%";
+
+    private StackPanel Speeds()
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 18, 0, 0) };
+        foreach (var (name, by) in new[] { ("Slower", 1 / 1.2), ("Faster", 1.2) })
+        {
+            var b = new Button { Content = name, FontSize = 16, Padding = new(16, 8, 16, 8), Margin = new(0, 0, 10, 0) };
+            b.Click += (_, _) => { mouse.Speed *= by; keep(mouse.Speed); speedText.Text = Pace(); };
+            row.Children.Add(b);
+        }
+        row.Children.Add(speedText);
+        return row;
     }
 
     private void Welcome() => Say("Hand mouse practice",
@@ -100,7 +118,7 @@ internal sealed class HandPractice : Window
         hits.Add((dot.Width, HandCamera.Now - shown, missed));
         if (++n < Dots) { Place(); return; }
         var times = hits.Select(x => x.Seconds).Order().ToList(); int first = hits.Count(x => x.Misses == 0), wrong = hits.Sum(x => x.Misses);
-        results.Add(new { way, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
+        results.Add(new { way, speed = mouse.Speed, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
         way = null; Save();
         Say("Done", $"{first} of {Dots} dots hit on the first click, {wrong} misses, {times[times.Count / 2]:0.0} seconds for a typical dot.",
             ("Again with my hand", () => Begin("hand")), ("Again with my touchpad", () => Begin("touchpad")), ("Close", Close));

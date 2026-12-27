@@ -58,6 +58,9 @@ public sealed class HandPointer
 
     public HandPointer(RectD bounds) => this.bounds = bounds;
 
+    /// <summary>The owner's own choice: 1 is normal, 2 is twice as far for the same movement.</summary>
+    public double Speed { get; set; } = 1;
+
     /// <summary>The hand has the pointer.</summary>
     public bool Armed { get; private set; }
     public bool Holding => left;
@@ -99,10 +102,14 @@ public sealed class HandPointer
     private PointD Clamp(PointD p) => new(Math.Clamp(p.X, bounds.MinX, bounds.MaxX - 1), Math.Clamp(p.Y, bounds.MinY, bounds.MaxY - 1));
 
     /// <summary>Screen pixels for one hand size of movement. Slow is for small buttons, fast is for crossing the screen.</summary>
-    internal static double Gain(double speed)
+    internal double Gain(double speed)
     {
-        var t = Math.Clamp((speed - 0.15) / 2.35, 0, 1);
-        return 260 + 1240 * t * t * (3 - 2 * t);
+        // A resting arm moves at a calm 0.3 to 1.2 hands a second, so that has to carry the pointer far already.
+        // Wider desks (two monitors) get more, only for movements that are meant to travel.
+        var t = Math.Clamp((speed - 0.12) / 2.4, 0, 1);
+        var far = 3300 * Math.Clamp(bounds.Width / 3840, 0.6, 1.3) * Speed;
+        var near = 240 * Math.Sqrt(Speed);
+        return near + (far - near) * Math.Pow(t, 0.85);
     }
 
     /// <summary>Call for every picture, also when no hand was found. Cursor is where the pointer really is.</summary>
@@ -208,7 +215,7 @@ public sealed class HandPointer
             {
                 // Pinching pushes the hand, so the click goes where the pointer was before the fingers moved.
                 var aim = isLeft ? Before(now, q => q.Left, opening: false) : Before(now, q => q.Right, opening: false);
-                if (isLeft && now - lastDownAt < DoubleClick && D(aim, lastDown) < 30) aim = lastDown;
+                if (isLeft && now - lastDownAt < DoubleClick && D(aim, lastDown) < 8) aim = lastDown;
                 Go(aim);
                 if (isLeft)
                 {

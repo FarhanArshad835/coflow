@@ -32,10 +32,13 @@ internal sealed class HandMouse : IDisposable
     [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
     [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
 
-    public HandMouse()
+    /// <summary>How far the pointer goes for a movement: 1 is normal.</summary>
+    public double Speed { get => pointer.Speed; set { lock (door) pointer.Speed = Math.Clamp(value, 0.4, 3); } }
+
+    public HandMouse(double speed)
     {
         desk = new(GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        pointer = new HandPointer(desk);
+        pointer = new HandPointer(desk) { Speed = Math.Clamp(speed, 0.4, 3) };
         live = this;
         new Thread(Watch) { IsBackground = true, Name = "Hand camera", Priority = ThreadPriority.AboveNormal }.Start();
         new Thread(Glide) { IsBackground = true, Name = "Hand pointer", Priority = ThreadPriority.AboveNormal }.Start();

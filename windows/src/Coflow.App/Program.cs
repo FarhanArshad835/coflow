@@ -371,7 +371,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private void ToggleHand()
     {
         if (hand is not null) { StopHand(); return; }
-        hand = new HandMouse();
+        hand = new HandMouse(Settings.HandSpeed);
         hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
         tray?.SetHand(true);
     }
@@ -386,7 +386,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private void PracticeHand()
     {
         if (practice is not null) { practice.Activate(); return; }
-        practice = new HandPractice(hand);
+        practice = new HandPractice(hand, Settings.HandSpeed, s => { Settings.HandSpeed = s; Settings.Save(); });
         practice.Closed += (_, _) => practice = null;
         practice.Show(); practice.Activate();
     }

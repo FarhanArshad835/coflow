@@ -9,12 +9,15 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
     {
         public const double Size = 130;
         public readonly Random R;
-        public readonly HandPointer P = new(Screen);
+        public readonly HandPointer P;
         public PointD Cursor = new(960, 540), Hand = new(640, 360);
         public double T, Index = 1, Middle = 1, Ring = 1, Little = 1, Left, Right, Noise = 0.8, Shake, Lose; private double wx, wy;
         public readonly List<(double T, HandAct A)> Acts = new();
         public bool Down;
-        public Sim(int seed) => R = new Random(seed);
+        public Sim(int seed, RectD? desk = null) { R = new Random(seed); P = new(desk ?? Screen); }
+        public double Travel;
+        /// <summary>The hand speed that moves the pointer this many pixels a second: what a person learns in a minute.</summary>
+        private double Learned(double px) { double lo = 0, hi = 2.2; for (var i = 0; i < 20; i++) { var m = (lo + hi) / 2; if (P.Gain(m) * m < px) lo = m; else hi = m; } return lo; }
         public double Gauss() => Math.Sqrt(-2 * Math.Log(1 - R.NextDouble())) * Math.Cos(2 * Math.PI * R.NextDouble());
 
         public PointD[] Points()
@@ -79,10 +82,10 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
             {
                 var c = seen.Dequeue();
                 double ex = target.X - c.X, ey = target.Y - c.Y, e = Math.Sqrt(ex * ex + ey * ey);
-                var want = e < within ? 0 : Math.Min(2.4, 0.06 + e / 260);
+                var want = e < within ? 0 : Math.Max(0.06, Learned(2.6 * e));
                 double wx = e > 0 ? ex / e * want : 0, wy = e > 0 ? ey / e * want : 0;
                 vx += 0.45 * (wx * (1 + 0.15 * Gauss()) - vx); vy += 0.45 * (wy * (1 + 0.15 * Gauss()) - vy);
-                Hand = new(Hand.X + vx * Size / 30, Hand.Y + vy * Size / 30);
+                Hand = new(Hand.X + vx * Size / 30, Hand.Y + vy * Size / 30); Travel += Math.Sqrt(vx * vx + vy * vy) / 30;
                 Tick(); seen.Enqueue(Cursor);
                 still = e < within ? still + 1 : 0;
                 if (still >= 6) break;
@@ -112,7 +115,7 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
-    private static Sim Ready(int seed) { var s = new Sim(seed); s.Hold(0.7); Assert.True(s.P.Armed); return s; }
+    private static Sim Ready(int seed, RectD? desk = null) { var s = new Sim(seed, desk); s.Hold(0.7); Assert.True(s.P.Armed); return s; }
 
     [Theory]
     [InlineData(40, 0.98), InlineData(24, 0.95), InlineData(16, 0.9)]
@@ -132,6 +135,35 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         times.Sort();
         log.WriteLine($"{px}px: hit {hit}/{n}, exactly one click {one}/{n}, median time to target {times[n / 2]:0.00}s, slowest tenth {times[n * 9 / 10]:0.00}s");
         Assert.True(hit >= least * n, $"{px}px: {hit}/{n}");
+    }
+
+    /// <summary>The owner has two monitors and had to wave the arm across the air.</summary>
+    [Fact]
+    public void TwoMonitorsNeedLittleMovement()
+    {
+        RectD desk = new(-1920, 0, 3840, 1080); var travel = new List<double>(); var times = new List<double>(); int hit = 0, n = 200;
+        for (var i = 0; i < n; i++)
+        {
+            var s = Ready(i, desk); s.Noise = 1.5; s.Shake = 0.5; s.Lose = 0.02; s.Cursor = new(1700, 540); s.Tick();
+            PointD t = new(-1700 + s.R.Next(300), s.R.Next(100, 980));
+            times.Add(s.Reach(t, 9)); travel.Add(s.Travel); s.Acts.Clear(); s.Pinch(); s.Hold(0.3);
+            var d = s.Acts.Where(a => a.A.Kind == HandActKind.LeftDown).ToList();
+            if (d.Count == 1 && Math.Abs(d[0].A.At.X - t.X) <= 15 && Math.Abs(d[0].A.At.Y - t.Y) <= 15) hit++;
+        }
+        travel.Sort(); times.Sort();
+        log.WriteLine($"across two monitors: {travel[n / 2]:0.0} hands of movement (most {travel[^1]:0.0}), {times[n / 2]:0.00}s, 30px buttons hit {hit}/{n}");
+        Assert.True(travel[n / 2] < 3, $"{travel[n / 2]}"); Assert.True(hit >= 0.95 * n, $"{hit}");
+    }
+
+    [Fact]
+    public void ASmallCorrectionAfterAMissMovesTheNextClick()
+    {
+        for (var i = 0; i < 50; i++)
+        {
+            var s = Ready(i); s.Pinch(); s.Slide(0.08, 0, 0.2); s.Hold(0.15); s.Pinch();
+            var d = s.Acts.Where(a => a.A.Kind == HandActKind.LeftDown).ToList();
+            Assert.Equal(2, d.Count); Assert.True(d[1].A.At.X - d[0].A.At.X > 8, $"{d[1].A.At.X - d[0].A.At.X}");
+        }
     }
 
     [Fact]

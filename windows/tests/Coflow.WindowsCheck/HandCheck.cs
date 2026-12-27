@@ -13,7 +13,7 @@ internal static class HandCheck
         {
             var app = new System.Windows.Application();
             using var hooks = new Hooks(app.Dispatcher, "f20");
-            app.Run(new HandPractice(null));
+            app.Run(new HandPractice(null, Settings.Load().HandSpeed, s => { var all = Settings.Load(); all.HandSpeed = s; all.Save(); }));
         });
         ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
         return 0;

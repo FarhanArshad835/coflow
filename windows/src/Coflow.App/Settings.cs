@@ -31,6 +31,8 @@ internal sealed class Settings
     [JsonPropertyName("pictures")] public string Pictures { get; set; } = "live";
     /// <summary>Work in a window behind the owner's, without their mouse and keyboard, so they can go on meanwhile.</summary>
     [JsonPropertyName("background")] public bool Background { get; set; } = true;
+    /// <summary>How far the pointer goes when the hand mouse moves. 1 is normal.</summary>
+    [JsonPropertyName("handSpeed")] public double HandSpeed { get; set; } = 1;
     /// <summary>Ask GitHub once a day for a newer Coflow. On by default.</summary>
     [JsonPropertyName("checkUpdates")] public bool CheckUpdates { get; set; } = true;
     /// <summary>Share anonymous usage data (off by default). See <see cref="Usage"/> and the README's privacy section.</summary>
