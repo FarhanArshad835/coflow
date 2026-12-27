@@ -333,6 +333,36 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         Assert.True(taps >= 0.95 * n, $"taps {taps}"); Assert.True(small >= 0.85 * n, $"small {small}"); Assert.Equal(0, opened);
     }
 
+    /// <summary>Aiming with nearly closed fingers, as people do: the pinch is only a small step. And moving about like that clicks nothing.</summary>
+    [Fact]
+    public void AfterAimingASmallStepClicksAndMovingAboutDoesNot()
+    {
+        int clicks = 0, n = 200, wrong = 0; double minutes = 0;
+        for (var i = 0; i < n; i++)
+        {
+            var s = Ready(i); s.Noise = 1; s.Left = 0.67; s.Slide(0.6, 0, 0.5); s.Hold(0.6); s.Acts.Clear();
+            foreach (var q in new[] { 0.72, 0.78, 0.79, 0.79, 0.78, 0.72, 0.67 }) { s.Left = q; s.Tick(); }
+            s.Hold(0.3); if (s.Count(HandActKind.LeftDown) == 1 && !s.Down) clicks++;
+        }
+        for (var i = 0; i < 60; i++)
+        {
+            var s = Ready(i); s.Noise = 1; double rest = 0.6, way = 1, from = s.T;
+            while (s.T - from < 20)
+            {
+                var go = s.R.Next(20, 70);
+                for (var k = 0; k < go; k++)
+                {
+                    rest = Math.Clamp(rest + 0.008 * s.Gauss(), 0.5, 0.72); s.Left = rest;
+                    if (k < 12) s.Hand = new(s.Hand.X + way * 5, s.Hand.Y); s.Tick();
+                }
+                way = -way;
+            }
+            minutes += (s.T - from) / 60; wrong += s.Count(HandActKind.LeftDown);
+        }
+        log.WriteLine($"small step after aiming: {clicks}/{n} clicks; moving about with relaxed fingers: {wrong} wrong in {minutes:0} minutes");
+        Assert.True(clicks >= 0.9 * n, $"{clicks}"); Assert.True(wrong <= 1, $"wrong {wrong}");
+    }
+
     /// <summary>From the owner's lesson: touching fingers measure 0.17 to 0.26 with the index finger and 0.29 to 0.46 with the middle finger, never zero.</summary>
     [Fact]
     public void FingersThatTouchButDoNotMeasureZeroStillClick()

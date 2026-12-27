@@ -83,9 +83,9 @@ public sealed class HandPointer
         return acts;
     }
 
-    private const double TapNear = 0.32, TapFell = 0.25, SmallNear = 0.2, SmallPart = 0.62, SmallFell = 0.1, Bounce = 0.06, Quick = 0.1;
+    private const double TapNear = 0.32, TapFell = 0.25, SmallPart = 0.62, SmallFell = 0.1, AimPart = 0.72, AimFell = 0.09, AimQuick = 0.08, AimTime = 2.5, Bounce = 0.06, Quick = 0.1;
     /// <summary>The last pinch was a tap that is over already. And how far apart the fingers rested before it.</summary>
-    private bool tapped; private double rested, openSince = double.NaN;
+    private bool tapped; private double rested, openSince = double.NaN, travelled = double.NegativeInfinity;
     private readonly List<(double Time, PointD At)> ways = new();
 
     /// <summary>The hand is aiming, not travelling. Clicks are made at rest, so small signs count only then.</summary>
@@ -123,10 +123,13 @@ public sealed class HandPointer
             }
             // A small pinch from a relaxed hand: much closer than the fingers were resting just now, twice.
             var rest = gaps.Where(q => now - q.Time is > 0.12 and < 0.6).Select(gap).Order().ToList();
-            if (rest.Count >= 4 && g < SmallNear && g1 < SmallNear + 0.03)
+            if (rest.Count >= 4 && n >= 7)
             {
-                var usual = rest[rest.Count / 2];
-                if (g < SmallPart * usual && g1 < (SmallPart + 0.12) * usual && usual - g >= SmallFell && gaps.Skip(n - 6).Take(3).Average(gap) - (g + g1) / 2 >= Quick) { rested = usual; return true; }
+                // While aiming, the fingers rest nearly closed, so a real pinch is a small step down to where they touch: quick, and seen twice.
+                var usual = rest[rest.Count / 2]; var wide = gaps.Skip(n - 7).Take(4).Select(gap).Order().ElementAt(1);
+                // People move, stop and click. Just after a movement a small sign is enough; a hand that rests for long only drifts.
+                var (limit, part, fell, quick) = now - travelled < AimTime ? (closed, AimPart, AimFell, AimQuick) : (closed - 0.07, SmallPart, SmallFell, Quick);
+                if (g < limit && g1 < limit + 0.03 && g < part * usual && usual - g >= fell && wide - (g + g1) / 2 >= quick) { rested = usual; return true; }
             }
         }
         if (g >= closed) return false;
@@ -200,6 +203,7 @@ public sealed class HandPointer
         beforeLeft = li; beforeRight = ri;
         gaps.Add((now, li, ri)); gaps.RemoveAll(q => now - q.Time > 1);
         ways.Add((now, smooth)); ways.RemoveAll(q => now - q.Time > 0.5);
+        if (ways.Count > 4 && !Still(now)) travelled = now;
 
         if (!Armed)
         {
