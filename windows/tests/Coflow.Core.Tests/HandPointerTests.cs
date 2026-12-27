@@ -313,6 +313,21 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         log.WriteLine($"holds that shift a little: {right} of 100 right-clicks"); Assert.True(right >= 95, $"{right}");
     }
 
+    /// <summary>From 24,960 simulated clicks with the owner's recorded pinches: the hand pushes before the fingers visibly close.</summary>
+    [Fact]
+    public void AHandThatPushesBeforeItPinchesStillClicksWhereItRested()
+    {
+        double worst = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            var s = Ready(i); s.Slide(0.5, 0, 0.5); s.Hold(0.35); var aim = s.Cursor;
+            foreach (var push in new[] { 0.02, 0.03, 0.04, 0.03 }) { s.Hand = new(s.Hand.X, s.Hand.Y + push * Sim.Size); s.Tick(); }
+            s.Pinch(twitch: 0.08); s.Hold(0.2);
+            var d = s.Acts.Single(a => a.A.Kind == HandActKind.LeftDown).A.At; worst = Math.Max(worst, Math.Max(Math.Abs(d.X - aim.X), Math.Abs(d.Y - aim.Y)));
+        }
+        log.WriteLine($"pushed before the pinch: furthest click {worst:0.0}px from the aim"); Assert.True(worst <= 8, $"{worst}");
+    }
+
     [Fact]
     public void ANearMissClicksTheButtonBeside()
     {

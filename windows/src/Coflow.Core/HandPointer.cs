@@ -29,6 +29,8 @@ public sealed class HandPointer
     private const double Slack = 0.006;
     private const double DoubleClick = 0.6;
     private const double LongPress = 0.7;
+    /// <summary>Pixels between two pictures that still count as resting.</summary>
+    private const double RestStep = 2.5;
     /// <summary>
     /// In a fist the other fingers fold (by 0.3 and more) or are folded (below 0.95). In a pinch they stay as they are, and in
     /// real use that is often half bent, so bent alone is no reason to ignore a click. A hand that just was a fist is still opening.
@@ -328,14 +330,14 @@ public sealed class HandPointer
         }
         else reach.Clear();
         past.Add(new(now, at, li, ri));
-        past.RemoveAll(q => now - q.Time > 0.4);
+        past.RemoveAll(q => now - q.Time > 0.75);
         return acts;
     }
 
     /// <summary>Where the pointer was just before the fingers began to close (or, for a drop, to open).</summary>
     private PointD Before(double now, Func<Past, double> gap, bool opening)
     {
-        var best = at;
+        var best = at; var began = past.Count - 1;
         var edge = opening ? double.PositiveInfinity : double.NegativeInfinity;
         double first = past.Count > 0 ? gap(past[^1]) : 0; var level = 0;
         for (var i = past.Count - 1; i >= 0; i--)
@@ -343,10 +345,19 @@ public sealed class HandPointer
             var g = gap(past[i]);
             // Going back in time the gap grows until the pinch began. A small wobble does not end the search.
             if (opening ? g > edge + 0.04 : g < edge - 0.04) break;
-            if (opening ? g < edge - 0.04 : g > edge + 0.04) { edge = g; best = past[i].At; level = 0; }
+            if (opening ? g < edge - 0.04 : g > edge + 0.04) { edge = g; best = past[i].At; began = i; level = 0; }
             // The gap no longer changes: the fingers had not started yet. Looking further back would undo the owner's last correction.
             else if (++level >= 2 && Math.Abs(edge - first) > 0.1) break;
         }
+        // The hand often starts to push before the fingers visibly close. People stop before they click, so if the pointer rested
+        // just before, that is the place. If it never rested, it was still being steered and the start of the pinch counts.
+        if (!opening)
+            for (var i = began; i >= 2 && past[began].Time - past[i].Time <= 0.3; i--)
+                if (D(past[i].At, past[i - 1].At) < RestStep && D(past[i - 1].At, past[i - 2].At) < RestStep)
+                {
+                    if (D(past[i].At, at) <= 220) return past[i].At;
+                    break;
+                }
         // A long way back means the hand was travelling on purpose, not twitching.
         return D(best, at) <= 90 ? best : at;
     }
