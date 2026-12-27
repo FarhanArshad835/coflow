@@ -67,10 +67,10 @@ internal sealed class HandMouse : IDisposable
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
 
     /// <summary>With everything the owner chose and taught.</summary>
-    public HandMouse(Settings s) : this(s.HandSpeed, s.HandGains)
+    public HandMouse(Settings s) : this(s.HandSpeed, s.DeskCamera is null ? s.HandGains : s.DeskGains)
     {
         Sounds = s.HandSound; SoundStyle = s.HandSoundStyle;
-        deskCamera = s.DeskCamera; pointer.OnDesk = deskCamera is not null; mirrored = s.DeskMirrored; if (deskCamera is not null) pointer.Speed = Math.Clamp(s.DeskReach, 0.4, 3);
+        deskCamera = s.DeskCamera; pointer.OnDesk = deskCamera is not null; mirrored = s.DeskMirrored; if (deskCamera is not null) { pointer.Speed = Math.Clamp(s.DeskSpeed, 0.4, 3); pointer.Fingers = s.DeskFingers; }
     }
 
     /// <summary>
@@ -84,6 +84,8 @@ internal sealed class HandMouse : IDisposable
     private string? deskCamera;
     /// <summary>The hand lies on the desk under a camera of its own.</summary>
     public bool OnDesk => deskCamera is not null;
+    /// <summary>The fingertips steer, not the palm.</summary>
+    public bool Fingers { get => pointer.Fingers; set { lock (door) { Do(pointer.Yield(HandCamera.Now, 0.1)); pointer.Fingers = value; } } }
     public HandMouse(double speed, IReadOnlyList<double>? learned = null)
     {
         desk = new(GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));

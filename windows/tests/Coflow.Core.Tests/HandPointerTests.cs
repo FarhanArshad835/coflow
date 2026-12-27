@@ -388,6 +388,35 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
+    private static Sim Resting(int seed)
+    {
+        var s = new Sim(seed) { Index = 0.8, Middle = 0.7, Ring = 0.7, Little = 0.7, Noise = 0.6, Shake = 0.3 }; s.P.OnDesk = s.P.Fingers = true; s.P.Speed = 1.5;
+        s.Hold(1.2); Assert.True(s.P.Armed); return s;
+    }
+    private static void Fold(Sim s, double to, double time) { double a = s.Middle; var n = (int)(time * 30); for (var i = 1; i <= n; i++) { s.Middle = s.Ring = s.Little = a + (to - a) * i / n; s.Tick(); } }
+
+    [Fact]
+    public void StretchingTheFingersGoesUpAndCurlingGoesDownWithTheArmStill()
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            var s = Resting(i); var y = s.Cursor.Y; Fold(s, 1, 0.4); s.Hold(0.3); Assert.True(s.Cursor.Y < y - 100, $"up {s.Cursor.Y - y}");
+            y = s.Cursor.Y; Fold(s, 0.7, 0.4); s.Hold(0.3); Assert.True(s.Cursor.Y > y + 100, $"down {s.Cursor.Y - y}");
+            Assert.True(s.P.Armed); Assert.DoesNotContain(s.Acts, a => a.A.Kind is HandActKind.LeftDown or HandActKind.RightClick or HandActKind.Wheel);
+        }
+    }
+
+    [Fact]
+    public void AFistOnTheDeskLeavesThePointerWhereItWas()
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            var s = Resting(i); var was = s.Cursor; var open = s.Index;
+            s.Index = 0.1; Fold(s, 0, 0.25); s.Hold(0.3); Assert.True(Math.Abs(s.Cursor.Y - was.Y) < 40, $"closing {s.Cursor.Y - was.Y}");
+            was = s.Cursor; s.Index = open; Fold(s, 0.7, 0.25); s.Hold(0.4); Assert.True(Math.Abs(s.Cursor.Y - was.Y) < 40, $"opening {s.Cursor.Y - was.Y}");
+        }
+    }
+
     [Fact]
     public void ANearMissClicksTheButtonBeside()
     {
