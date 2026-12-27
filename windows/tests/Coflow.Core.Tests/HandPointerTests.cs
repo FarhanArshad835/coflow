@@ -311,6 +311,28 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         Assert.Equal(0, wrong); Assert.True(clicks >= 58, $"{clicks}"); Assert.True(longest < 0.35, $"{longest}");
     }
 
+    /// <summary>From real rounds: half the clicks on the dot were quick taps the camera never saw closed, or small pinches from a relaxed hand.</summary>
+    [Fact]
+    public void QuickTapsAndSmallPinchesClickOnce()
+    {
+        int taps = 0, small = 0, opened = 0, n = 200;
+        for (var i = 0; i < n; i++)
+        {
+            var s = Ready(i); s.Noise = 1.2; s.Left = 0.45; s.Hold(0.7); s.Acts.Clear();
+            foreach (var q in new[] { 0.62, 0.76, 0.55, 0.45, 0.45, 0.45 }) { s.Left = q; s.Tick(); }
+            s.Hold(0.4); if (s.Count(HandActKind.LeftDown) == 1 && !s.Down) taps++;
+
+            var r = Ready(i); r.Noise = 1.2; r.Left = 0.72; r.Hold(0.8); r.Acts.Clear();
+            foreach (var q in new[] { 0.78, 0.85, 0.88, 0.88, 0.8, 0.72, 0.7 }) { r.Left = q; r.Tick(); }
+            r.Hold(0.4); if (r.Count(HandActKind.LeftDown) == 1 && !r.Down) small++;
+
+            // Only opening the fingers is no click.
+            var o = Ready(i); o.Noise = 1.2; o.Left = 0.78; o.Hold(0.8); o.Acts.Clear(); o.Left = 0.3; o.Hold(0.4); opened += o.Count(HandActKind.LeftDown);
+        }
+        log.WriteLine($"quick taps {taps}/{n}, small pinches {small}/{n}, clicks from opening {opened}");
+        Assert.True(taps >= 0.95 * n, $"taps {taps}"); Assert.True(small >= 0.85 * n, $"small {small}"); Assert.Equal(0, opened);
+    }
+
     [Fact]
     public void TwoBadPicturesAroundAGapAreNotAPinch()
     {
