@@ -96,7 +96,7 @@ internal sealed class HandPractice : Window
         {
             lesson = null;
             if (closing) return;
-            Say(whole && n > 1500 ? "Thank you" : "Not enough yet", whole && n > 1500 ? $"{n} moments of your hand are saved on this PC, as points and not as pictures." : "The camera lost your hand too often. Try once more with more light on your hand.",
+            Say(whole && n > 1200 ? "Thank you" : "Not enough yet", whole && n > 1200 ? $"{n} moments of your hand are saved on this PC, as points and not as pictures." : "Too many places were skipped, or the camera lost your hand. Try once more, with more light on your hand.",
                 ("Teach it again", Teach), ("Start with my hand", () => Begin("hand")), ("Close", Close));
         });
         lesson.Start();
