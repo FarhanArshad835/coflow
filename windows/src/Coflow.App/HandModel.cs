@@ -148,7 +148,7 @@ internal sealed class HandModel : IDisposable
         return null;
     }
 
-    private static void Pixel(in CameraPicture p, double x, double y, Span<float> to)
+    internal static void Pixel(in CameraPicture p, double x, double y, Span<float> to)
     {
         // Mirrored here, so nothing else needs to know.
         x = p.Width - 1 - x;

@@ -10,3 +10,5 @@ Downloaded by `Support/setup-speech`, not part of this repository: the NVIDIA Pa
 OsmoDive is an independent project. It is not made or approved by OpenAI, Anthropic, NVIDIA or Apple.
 
 The hand mouse on Windows uses MediaPipe's palm detection and hand landmark models by Google (Apache License 2.0), in the ONNX form from [OpenCV Zoo](https://github.com/opencv/opencv_zoo) (`windows/src/Coflow.App/hand/`, unchanged).
+
+Head aiming uses the YuNet face detection model by Shiqi Yu and contributors (MIT License), from [OpenCV Zoo](https://github.com/opencv/opencv_zoo) (`windows/src/Coflow.App/hand/face.onnx`, unchanged on disk).

@@ -50,6 +50,27 @@ internal static class HandCheck
         return ok ? 0 : 1;
     }
 
+    /// <summary>The head test alone.</summary>
+    public static int Head()
+    {
+        var ui = new Thread(() => { var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; app.Startup += (_, _) => new HeadTest().Closed += () => app.Shutdown(); app.Run(); });
+        ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join(); return 0;
+    }
+
+    /// <summary>Only numbers: how fast a face is found and how steady its points are.</summary>
+    public static async Task<int> HeadProbe(int seconds)
+    {
+        using var model = new HeadModel(); await using var camera = new HandCamera(); await camera.Open(); var ms = new List<double>(); var f = new List<double[]>(); var n = 0;
+        for (var end = HandCamera.Now + seconds; HandCamera.Now < end;)
+        {
+            if (camera.Next(500) is not { } p) continue; n++; var t = HandCamera.Now; var q = model.Find(p); ms.Add((HandCamera.Now - t) * 1000);
+            if (q is not null && HeadFit.Features(q, p.Width, p.Height) is { } x) f.Add(x);
+        }
+        Console.WriteLine($"{n} pictures, a face in {f.Count}, {ms.Order().ElementAt(ms.Count / 2):0.0} ms each");
+        if (f.Count > 20) for (var i = 0; i < HeadFit.Count; i++) { var d = f.Zip(f.Skip(1), (a, b) => Math.Abs(b[i] - a[i])).Order().ToList(); Console.WriteLine($"  measurement {i}: middle {f.Select(x => x[i]).Order().ElementAt(f.Count / 2):0.000}, changes by {d[d.Count / 2]:0.0000} from picture to picture"); }
+        return f.Count > 0 ? 0 : 1;
+    }
+
     /// <summary>Draws the ring's stages into one picture, on light and on dark.</summary>
     public static int Ring(string file)
     {
