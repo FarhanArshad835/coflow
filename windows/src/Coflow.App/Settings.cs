@@ -35,14 +35,10 @@ internal sealed class Settings
     [JsonPropertyName("handSound")] public bool HandSound { get; set; } = true;
     /// <summary>Which sounds: one of HandSynth.Names.</summary>
     [JsonPropertyName("handSoundStyle")] public string HandSoundStyle { get; set; } = HandSynth.Names[0];
-    /// <summary>The head aims and the hand finishes. Works once the head test was done.</summary>
-    [JsonPropertyName("headAim")] public bool HeadAim { get; set; } = true;
-    /// <summary>The head test: for each dot eight measurements of the face and where the dot was. Null: not done.</summary>
-    [JsonPropertyName("headShown")] public double[][]? HeadShown { get; set; }
-    /// <summary>The desktop the head test was done on. On another one it would point to the wrong places.</summary>
-    [JsonPropertyName("headDesk")] public string? HeadDesk { get; set; }
-    /// <summary>Hand movement while the head aims. Separate, because then the hand only does the last bit.</summary>
-    [JsonPropertyName("headReach")] public double HeadReach { get; set; } = 1;
+    /// <summary>Part of the name of a camera that looks down on the desk, for the hand. Null: the hand is shown to the laptop's own camera.</summary>
+    [JsonPropertyName("deskCamera")] public string? DeskCamera { get; set; }
+    /// <summary>Hand movement on the desk. Separate, because a resting hand moves less than one in the air.</summary>
+    [JsonPropertyName("deskReach")] public double DeskReach { get; set; } = 1.5;
     /// <summary>What the hand mouse learned about its owner's speed (HandGain). Null: nothing yet.</summary>
     [JsonPropertyName("handCurve")] public double[]? HandGains { get; set; }
     /// <summary>How far the pointer goes when the hand mouse moves. 1 is normal.</summary>

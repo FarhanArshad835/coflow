@@ -100,7 +100,25 @@ internal sealed unsafe class Onnx : IDisposable
 }
 
 /// <summary>A camera picture in the camera's own NV12 format: brightness for every pixel, then colour for every four.</summary>
-internal readonly record struct CameraPicture(byte[] Data, int Width, int Height, double Time);
+internal readonly record struct CameraPicture(byte[] Data, int RawWidth, int RawHeight, double Time)
+{
+    /// <summary>A camera that faces the owner is a mirror. One that looks down on the desk is not.</summary>
+    public bool Above { get; init; }
+    /// <summary>From above: quarter turns clockwise that put the far side of the desk on top, however the phone lies.</summary>
+    public int Turn { get; init; }
+    // The picture as it is looked at. Everything else works in these.
+    public int Width => (Turn & 1) == 0 ? RawWidth : RawHeight;
+    public int Height => (Turn & 1) == 0 ? RawHeight : RawWidth;
+
+    /// <summary>From a place in the picture as looked at to the place in the camera's own.</summary>
+    public (double X, double Y) Raw(double x, double y) => !Above ? (RawWidth - 1 - x, y) : (Turn & 3) switch
+    {
+        1 => (y, RawHeight - 1 - x), 2 => (RawWidth - 1 - x, RawHeight - 1 - y), 3 => (RawWidth - 1 - y, x), _ => (x, y),
+    };
+
+    /// <summary>The turn that makes fingers point away from the owner. Degrees: where they point now, clockwise from up, in the unturned picture.</summary>
+    public static int TurnFor(double degrees) => (((int)Math.Round(-degrees / 90) % 4) + 4) % 4;
+}
 
 /// <summary>
 /// Finds the 21 points of a hand (MediaPipe's palm and hand models, Apache 2.0, from OpenCV's model zoo).
@@ -124,6 +142,9 @@ internal sealed class HandModel : IDisposable
             for (var y = 0; y < grid; y++) for (var x = 0; x < grid; x++) for (var k = 0; k < each; k++) a.Add(((x + 0.5f) / grid, (y + 0.5f) / grid));
         anchors = a.ToArray();
     }
+
+    /// <summary>The picture is turned from now on: look for the hand anew.</summary>
+    public void Forget() => look = null;
 
     /// <summary>A hand is being followed, so the next picture is cheap.</summary>
     public bool Following => look is not null;
@@ -150,14 +171,14 @@ internal sealed class HandModel : IDisposable
 
     internal static void Pixel(in CameraPicture p, double x, double y, Span<float> to)
     {
-        // Mirrored here, so nothing else needs to know.
-        x = p.Width - 1 - x;
-        if (x < 0 || y < 0 || x > p.Width - 1 || y > p.Height - 1) { to[0] = to[1] = to[2] = 0; return; }
-        int x0 = (int)x, y0 = (int)y, x1 = Math.Min(x0 + 1, p.Width - 1), y1 = Math.Min(y0 + 1, p.Height - 1);
+        // Mirrored or turned here, so nothing else needs to know.
+        (x, y) = p.Raw(x, y); int wide = p.RawWidth, high = p.RawHeight;
+        if (x < 0 || y < 0 || x > wide - 1 || y > high - 1) { to[0] = to[1] = to[2] = 0; return; }
+        int x0 = (int)x, y0 = (int)y, x1 = Math.Min(x0 + 1, wide - 1), y1 = Math.Min(y0 + 1, high - 1);
         float fx = (float)(x - x0), fy = (float)(y - y0);
-        var d = p.Data; int r0 = y0 * p.Width, r1 = y1 * p.Width;
+        var d = p.Data; int r0 = y0 * wide, r1 = y1 * wide;
         var l = (d[r0 + x0] * (1 - fx) + d[r0 + x1] * fx) * (1 - fy) + (d[r1 + x0] * (1 - fx) + d[r1 + x1] * fx) * fy;
-        var c = p.Width * p.Height + (y0 >> 1) * p.Width + (x0 & ~1);
+        var c = wide * high + (y0 >> 1) * wide + (x0 & ~1);
         float u = d[c] - 128f, v = d[c + 1] - 128f; l = 1.164f * (l - 16);
         to[0] = Math.Clamp((l + 1.596f * v) / 255, 0, 1);
         to[1] = Math.Clamp((l - 0.392f * u - 0.813f * v) / 255, 0, 1);

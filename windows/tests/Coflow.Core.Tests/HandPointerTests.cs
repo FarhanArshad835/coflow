@@ -16,8 +16,6 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         public bool Down;
         public Sim(int seed, RectD? desk = null) { R = new Random(seed); P = new(desk ?? Screen); }
         public double Travel;
-        /// <summary>Knows that a small push is enough to call the pointer.</summary>
-        public bool Gentle; private double came = double.NaN;
         /// <summary>The hand speed that moves the pointer this many pixels a second: what a person learns in a minute.</summary>
         private double Learned(double px) { double lo = 0, hi = 2.2; for (var i = 0; i < 20; i++) { var m = (lo + hi) / 2; if (P.Gain(m) * m < px) lo = m; else hi = m; } return lo; }
         public double Gauss() => Math.Sqrt(-2 * Math.Log(1 - R.NextDouble())) * Math.Cos(2 * Math.PI * R.NextDouble());
@@ -89,8 +87,6 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
                 var want = e < within ? 0 : Math.Max(0.06, Learned(2.6 * e));
                 double wx = e > 0 ? ex / e * want : 0, wy = e > 0 ? ey / e * want : 0;
                 vx += 0.45 * (wx * (1 + 0.15 * Gauss()) - vx); vy += 0.45 * (wy * (1 + 0.15 * Gauss()) - vy);
-                // They wait for the pointer to come, and see it a moment later.
-                if (Gentle && (P.Jumps == 0 || T - (came = double.IsNaN(came) ? T : came) < 0.23)) { var v = Math.Sqrt(vx * vx + vy * vy); if (v > 0.45) { vx *= 0.45 / v; vy *= 0.45 / v; } }
                 Hand = new(Hand.X + vx * Size / 30, Hand.Y + vy * Size / 30); Travel += Math.Sqrt(vx * vx + vy * vy) / 30;
                 Tick(); seen.Enqueue(Cursor);
                 still = e < within ? still + 1 : 0;
@@ -141,56 +137,6 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         times.Sort();
         log.WriteLine($"{px}px: hit {hit}/{n}, exactly one click {one}/{n}, median time to target {times[n / 2]:0.00}s, slowest tenth {times[n * 9 / 10]:0.00}s");
         Assert.True(hit >= least * n, $"{px}px: {hit}/{n}");
-    }
-
-    /// <summary>The owner's head comes within 155 px, 258 px most of the time (their own test, 36 dots on two monitors).</summary>
-    [Fact]
-    public void TheHeadAimsAndTheHandFinishesWithAFewCentimetres()
-    {
-        RectD desk = new(-1920, 0, 3840, 1080); const int n = 200;
-        foreach (var way in new[] { "without the head", "head, pushing as before", "head, a small push" })
-        {
-        var travel = new List<double>(); int jumped = 0, hit = 0;
-        for (var i = 0; i < n; i++)
-        {
-            var s = Ready(i, desk); s.Noise = 1.3; s.Shake = 0.5; s.Cursor = new(s.R.Next(-1800, 1800), s.R.Next(80, 1000)); s.Tick(); s.Hold(0.4);
-            PointD t; do t = new(s.R.Next(-1800, 1800), s.R.Next(80, 1000)); while (Math.Abs(t.X - s.Cursor.X) < 700);
-            s.Gentle = way.EndsWith("small push"); if (way != "without the head") s.P.Look = s.Cursor; s.Pinch(); s.Hold(0.8); if (way != "without the head") s.P.Look = new(t.X + 130 * s.Gauss(), t.Y + 110 * s.Gauss()); s.Travel = 0;
-            s.Reach(t, 9); travel.Add(s.Travel * 9.5); jumped += Math.Min(1, s.P.Jumps); s.Acts.Clear(); s.Pinch(); s.Hold(0.3);
-            var d = s.Acts.Where(a => a.A.Kind == HandActKind.LeftDown).ToList(); if (d.Count == 1 && Math.Abs(d[0].A.At.X - t.X) <= 15 && Math.Abs(d[0].A.At.Y - t.Y) <= 15) hit++;
-        }
-        var s2 = way.EndsWith("small push"); travel.Sort(); log.WriteLine($"{way}: {travel[n / 2]:0.0} cm of hand movement (worst tenth {travel[n * 9 / 10]:0.0}), jumped {jumped}/{n}, 30px buttons hit {hit}/{n}");
-        if (way == "without the head") { Assert.Equal(0, jumped); continue; }
-        Assert.True(jumped >= 0.97 * n, $"{jumped}"); Assert.True(travel[n / 2] < (s2 ? 8 : 12), $"{travel[n / 2]}"); Assert.True(hit >= 0.95 * n, $"{hit}");
-        }
-    }
-
-    /// <summary>A pointer that jumps by itself would be worse than a slow one.</summary>
-    [Fact]
-    public void TheHeadAloneNeverMovesThePointer()
-    {
-        RectD desk = new(-1920, 0, 3840, 1080);
-        for (var i = 0; i < 60; i++)
-        {
-            // Reading: the head goes everywhere, the hand rests.
-            var s = Ready(i, desk); s.Noise = 1.3; s.Shake = 0.5;
-            // Before the first click it is not known how the owner sits, so nothing jumps.
-            s.P.Look = new(1800, 540); s.Hold(0.4); s.Slide(0.4, 0, 0.4); Assert.True(s.P.Jumps == 0, $"no click yet {i}");
-            s.P.Look = s.Cursor; s.Hold(0.4); s.Pinch(); s.Hold(0.8); var c = s.Cursor;
-            for (var k = 0; k < 300; k++) { if (k % 12 == 0) s.P.Look = new(s.R.Next(-1900, 1900), s.R.Next(0, 1080)); s.Tick(); }
-            Assert.True(s.P.Jumps == 0, $"reading {i}"); Assert.True(Math.Abs(s.Cursor.X - c.X) < 15);
-            // Close work: the head is near the pointer. The other way: the hand goes left while the head looks right.
-            s.P.Look = new(s.Cursor.X + 250, s.Cursor.Y); s.Hold(0.4); s.Slide(0.3, 0, 0.4); Assert.True(s.P.Jumps == 0, $"near {i}");
-            s.Hold(0.5); s.P.Look = new(1800, 540); s.Hold(0.3); s.Slide(-0.4, 0, 0.4); Assert.True(s.P.Jumps == 0, $"other way {i}");
-            // The head arrives late, half a second after the hand set off: it still helps. But not when the hand is about to arrive.
-            s.P.Look = null; s.Hold(0.5); s.Slide(-0.35, 0, 0.5); s.P.Look = new(-1850, s.Cursor.Y); var before = s.P.Jumps; s.Slide(-0.2, 0, 0.27); Assert.True(s.P.Jumps == before + 1, $"late {i}");
-            s.P.Look = null; s.Hold(0.6); s.Slide(0.35, 0, 0.5); s.Slide(0.03, 0, 0.12); s.P.Look = new(1800, 540); s.Slide(0.05, 0, 0.25); Assert.True(s.P.Jumps == before + 1, $"arriving {i}"); var had = s.P.Jumps;
-            // From a real round: nearly there, the head has not turned, but its point is 900 px off. The hand is left alone.
-            s.P.Look = new(s.Cursor.X + 900, s.Cursor.Y); s.Hold(0.4); s.Pinch(); s.Hold(0.8); s.Slide(0.25, 0, 0.4); Assert.True(s.P.Jumps == had, $"nearly there {i}");
-            // Dragging never jumps, or a file would land where the owner only glanced.
-            s.Hold(0.5); s.Left = 0.6; s.Tick(); s.Left = 1; s.Hold(0.1); s.P.Look = new(-1800, 540); s.Slide(-0.6, 0, 0.6); Assert.True(s.Down); Assert.True(s.P.Jumps == had, $"drag {i}");
-            s.Left = 0.3; s.Tick(); s.Left = 0; s.Hold(0.3);
-        }
     }
 
     /// <summary>The owner has two monitors and had to wave the arm across the air.</summary>

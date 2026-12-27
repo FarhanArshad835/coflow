@@ -50,42 +50,6 @@ internal static class HandCheck
         return ok ? 0 : 1;
     }
 
-    /// <summary>The head test alone.</summary>
-    public static int Head()
-    {
-        var ui = new Thread(() => { var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; app.Startup += (_, _) => { var t = new HeadTest(); t.Closed += () => app.Shutdown(); t.Learned += dots => { var s = Settings.Load(); s.HeadShown = dots; s.HeadDesk = HandMouse.Desk; s.Save(); }; }; app.Run(); });
-        ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join(); return 0;
-    }
-
-    /// <summary>Takes a finished head test from its file into the settings, so it need not be done again.</summary>
-    public static int HeadKeep(string file)
-    {
-        var inv = System.Globalization.CultureInfo.InvariantCulture; var dots = new List<double[]>();
-        foreach (var g in System.IO.File.ReadLines(file).Select(l => l.Split(',').Select(v => double.Parse(v, inv)).ToArray()).Where(r => r.Length == 17 && r[2] == 1).GroupBy(r => r[1]))
-        {
-            var f = g.Select(r => HeadFit.Features(Enumerable.Range(0, 5).Select(i => new PointD(r[7 + 2 * i], r[8 + 2 * i])).ToArray(), 1280, 720)).Where(x => x is not null).Select(x => x!).ToList();
-            if (f.Count >= 5) dots.Add([.. Enumerable.Range(0, HeadFit.Count).Select(i => f.Select(x => x[i]).Order().ElementAt(f.Count / 2)), g.First()[4], g.First()[5]]);
-        }
-        var seen = dots.Select(d => HeadAim.Back(d)!.Value).ToList(); var miss = HeadFit.Misses(seen).Select(m => Math.Sqrt(m.X * m.X + m.Y * m.Y)).Order().ToList();
-        Console.WriteLine($"{dots.Count} dots, typical miss {miss[miss.Count / 2]:0} px, most {miss[(int)(miss.Count * 0.85)]:0} px, desktop {HandMouse.Desk}");
-        if (dots.Count < 24 || miss[miss.Count / 2] > 400) return 1;
-        var s = Settings.Load(); s.HeadShown = dots.ToArray(); s.HeadDesk = HandMouse.Desk; s.Save(); return 0;
-    }
-
-    /// <summary>Only numbers: how fast a face is found and how steady its points are.</summary>
-    public static async Task<int> HeadProbe(int seconds)
-    {
-        using var model = new HeadModel(); await using var camera = new HandCamera(); await camera.Open(); var ms = new List<double>(); var f = new List<double[]>(); var n = 0;
-        for (var end = HandCamera.Now + seconds; HandCamera.Now < end;)
-        {
-            if (camera.Next(500) is not { } p) continue; n++; var t = HandCamera.Now; var q = model.Find(p); ms.Add((HandCamera.Now - t) * 1000);
-            if (q is not null && HeadFit.Features(q, p.Width, p.Height) is { } x) f.Add(x);
-        }
-        Console.WriteLine($"{n} pictures, a face in {f.Count}, {ms.Order().ElementAt(ms.Count / 2):0.0} ms each");
-        if (f.Count > 20) for (var i = 0; i < HeadFit.Count; i++) { var d = f.Zip(f.Skip(1), (a, b) => Math.Abs(b[i] - a[i])).Order().ToList(); Console.WriteLine($"  measurement {i}: middle {f.Select(x => x[i]).Order().ElementAt(f.Count / 2):0.000}, changes by {d[d.Count / 2]:0.0000} from picture to picture"); }
-        return f.Count > 0 ? 0 : 1;
-    }
-
     /// <summary>What a camera really delivers, and how a hand looks to the model there. Only numbers.</summary>
     public static async Task<int> Cameras(string name, int seconds)
     {
@@ -128,6 +92,21 @@ internal static class HandCheck
         }
         w!.Dispatcher.InvokeShutdown(); seen.Sort();
         Console.WriteLine(seen.Count < 4 ? $"{camera.Name}: the picture hardly changed ({seen.Count} of {times}). Is the camera pointing at the window?" : $"{camera.Name}: whole delay {seen[seen.Count / 2]:0} ms (from {seen[0]:0} to {seen[^1]:0}), seen {seen.Count} of {times} times"); return 0;
+    }
+
+    /// <summary>However the phone lies above the desk, the far side comes out on top, right stays right, and nothing is mirrored.</summary>
+    public static int Turns()
+    {
+        var bad = 0; const int W = 640, H = 360;
+        foreach (var (name, fx, fy) in new[] { ("top", 0, -1), ("right", 1, 0), ("bottom", 0, 1), ("left", -1, 0) })
+        {
+            // In the camera's own picture a hand's fingers point this way. Its owner's right is a quarter turn on.
+            var degrees = Math.Atan2(fx, -fy) * 180 / Math.PI; var p = new CameraPicture(new byte[W * H * 3 / 2], W, H, 0) { Above = true, Turn = CameraPicture.TurnFor(degrees + 20) };
+            PointD fingers = new(W / 2 + fx * 100, H / 2 + fy * 100), right = new(W / 2 - fy * 100, H / 2 + fx * 100); double cx = p.Width / 2.0, cy = p.Height / 2.0;
+            bool At(double x, double y, PointD want) { var (rx, ry) = p.Raw(x, y); return Math.Abs(rx - want.X) < 2 && Math.Abs(ry - want.Y) < 2; }
+            var ok = At(cx, cy - 100, fingers) && At(cx + 100, cy, right); if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} fingers toward the {name} of the camera's picture: turned by {p.Turn * 90}, {p.Width}x{p.Height}");
+        }
+        return bad;
     }
 
     /// <summary>Draws the ring's stages into one picture, on light and on dark.</summary>

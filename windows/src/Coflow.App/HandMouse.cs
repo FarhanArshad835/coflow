@@ -5,7 +5,7 @@ using static Coflow.App.Native;
 namespace Coflow.App;
 
 /// <summary>What the hand mouse sees right now, for the owner's eyes and for the practice numbers.</summary>
-internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World, PointD? Look = null, int Jumps = 0);
+internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World);
 
 /// <summary>
 /// The owner's hand as their mouse. Off until they turn it on. Its events carry their own mark, so the hooks count a hand's
@@ -70,17 +70,12 @@ internal sealed class HandMouse : IDisposable
     public HandMouse(Settings s) : this(s.HandSpeed, s.HandGains)
     {
         Sounds = s.HandSound; SoundStyle = s.HandSoundStyle;
-        if (s.HeadAim && s.HeadShown is { Length: >= 8 } dots && s.HeadDesk == Desk) { headDots = dots; pointer.Speed = Math.Clamp(s.HeadReach, 0.4, 3); }
+        deskCamera = s.DeskCamera; if (deskCamera is not null) pointer.Speed = Math.Clamp(s.DeskReach, 0.4, 3);
     }
 
-    // Read by the camera's thread when it starts, so it is all there before the first picture.
-    private double[][]? headDots; private volatile HeadAim? head; private double jumpEnds;
-    /// <summary>The head brings the pointer near.</summary>
-    public bool HeadAims => headDots is not null;
-    public int Jumps => pointer.Jumps;
-    /// <summary>The monitors as they stand, as text.</summary>
-    public static string Desk => $"{GetSystemMetrics(SM_XVIRTUALSCREEN)},{GetSystemMetrics(SM_YVIRTUALSCREEN)},{GetSystemMetrics(SM_CXVIRTUALSCREEN)},{GetSystemMetrics(SM_CYVIRTUALSCREEN)}";
-
+    private string? deskCamera;
+    /// <summary>The hand lies on the desk under a camera of its own.</summary>
+    public bool OnDesk => deskCamera is not null;
     public HandMouse(double speed, IReadOnlyList<double>? learned = null)
     {
         desk = new(GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
@@ -133,9 +128,7 @@ internal sealed class HandMouse : IDisposable
     {
         foreach (var a in acts)
         {
-            // While a jump is still on its way, small movements only change where it ends.
-            if (a.Kind == HandActKind.Jump) { jumpEnds = HandCamera.Now + HandGlide.JumpTime; glide.Aim(a.At, HandCamera.Now, HandGlide.JumpTime); continue; }
-            if (a.Kind == HandActKind.Move) { var left = jumpEnds - HandCamera.Now; glide.Aim(a.At, HandCamera.Now, Math.Max(0.028, left)); continue; }
+            if (a.Kind == HandActKind.Move) { glide.Aim(a.At, HandCamera.Now); continue; }
             if (a.Kind == HandActKind.Call)
             {
                 Happened = (HandActKind.RightClick, HandCamera.Now); if (sounds) sound.Menu(Side(a.At));
@@ -189,9 +182,8 @@ internal sealed class HandMouse : IDisposable
         try
         {
             using var model = new HandModel();
-            await using var camera = new HandCamera();
+            await using var camera = new HandCamera(deskCamera);
             await camera.Open();
-            if (headDots is { } dots) try { var h = new HeadAim(dots); if (h.Ready) head = h; else h.Dispose(); } catch (Exception e) { Log("head aim", e); }
             AppLog.Info("hand", $"camera {camera.Name}");
             await Task.Factory.StartNew(() => Look(model, camera), stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
@@ -201,13 +193,13 @@ internal sealed class HandMouse : IDisposable
             Log("hand mouse", e);
             if (!stop.IsCancellationRequested) Failed?.Invoke(e is DiveError ? e.Message : "The hand mouse stopped. Turn it on again.");
         }
-        finally { Release(); head?.Dispose(); }
+        finally { Release(); }
     }
 
     private void Look(HandModel model, HandCamera camera)
     {
         Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
-        double hand = HandCamera.Now, picture = HandCamera.Now; var n = 0;
+        double hand = HandCamera.Now, picture = HandCamera.Now; var n = 0; var turn = -1; var ways = new List<double>();
         while (!stop.IsCancellationRequested)
         {
             var p = camera.Next(200); var now = HandCamera.Now;
@@ -221,9 +213,21 @@ internal sealed class HandMouse : IDisposable
             picture = now;
             // Nobody there for a while: look a few times a second, which costs next to nothing.
             if (now - hand > 10 && !model.Following && ++n % 5 != 0) continue;
+            if (deskCamera is not null) p = p.Value with { Above = true, Turn = Math.Max(0, turn) };
             var points = model.Find(p.Value);
+            if (deskCamera is not null && turn < 0)
+            {
+                // However the phone lies: the fingers of a hand at rest point away from its owner.
+                if (points is not null) ways.Add(Math.Atan2(points[9].X - points[0].X, points[0].Y - points[9].Y) * 180 / Math.PI);
+                if (ways.Count >= 15)
+                {
+                    // Averaged as directions, since 179 and -179 are neighbours.
+                    turn = CameraPicture.TurnFor(Math.Atan2(ways.Average(a => Math.Sin(a * Math.PI / 180)), ways.Average(a => Math.Cos(a * Math.PI / 180))) * 180 / Math.PI);
+                    AppLog.Info("hand", $"desk camera turned by {turn * 90} degrees"); model.Forget();
+                }
+                continue;
+            }
             if (points is not null) hand = now;
-            var look = points is not null ? head?.See(p.Value, points) : null;
             bool armed, holding;
             lock (door)
             {
@@ -231,18 +235,16 @@ internal sealed class HandMouse : IDisposable
                 // While the pointer still glides, where it is going is the truth, unless something else took it.
                 var real = Cursor;
                 var at = was && Math.Abs(real.X - sent.X) + Math.Abs(real.Y - sent.Y) <= 3 ? glide.At(double.MaxValue) : real;
-                pointer.Look = look;
                 var acts = pointer.Step(new HandFrame(p.Value.Time, points), at);
                 if (pointer.Armed && !was || at == real) { glide.Reset(real); sent = real; }
                 Do(acts);
-                if (Clicks) foreach (var a in acts) if (a.Kind == HandActKind.LeftDown) head?.Clicking(a.At);
                 steering = armed = pointer.Armed; holding = pointer.Holding;
                 var filling = pointer.Hold;
                 if (sounds && filling > 0 && Hold == 0) sound.Hold(Side(at));
                 else if (filling == 0 && Hold > 0) sound.HoldOff();
                 Hold = filling;
             }
-            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World, look, pointer.Jumps));
+            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World));
         }
     }
 

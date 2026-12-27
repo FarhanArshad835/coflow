@@ -33,8 +33,10 @@ internal sealed class HandPractice : Window
 
     private static string Folder => System.IO.Path.Combine(Settings.LocalFolder, "hand");
 
-    public HandPractice(HandMouse? running, Settings settings)
+    public HandPractice(HandMouse? running, Settings settings, bool wait = false)
     {
+        // The window before this one still lets go of the camera.
+        if (wait) Thread.Sleep(700);
         mouse = running ?? (mine = new HandMouse(settings)); this.settings = settings;
         mouse.Near = Beside;
         if (mine is not null)
@@ -73,7 +75,7 @@ internal sealed class HandPractice : Window
     }
 
     private readonly Settings settings;
-    private void Keep() { if (mouse.HeadAims) settings.HeadReach = mouse.Speed; else settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
+    private void Keep() { if (mouse.OnDesk) settings.DeskReach = mouse.Speed; else settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
 
     /// <summary>The dots are drawn, not buttons, so the practice says itself where the one to click is.</summary>
     private PointD? Beside(PointD at)
@@ -81,7 +83,21 @@ internal sealed class HandPractice : Window
         lock (door) { if (way != "hand" || goalSize <= 0) return null; var r = goalSize / 2; return ClickHelp.Choose(at, [new(goal.X - r, goal.Y - r, goalSize, goalSize)], 14); }
     }
     private readonly TextBlock speedText = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(4, 0, 0, 0) };
-    private string Pace() => $"{mouse.Speed * 100:0}%" + (mouse.Reaches == 0 ? "" : $", fine-tuned from {mouse.Reaches} clicks") + (mouse.HeadAims ? ", your head aims" : "");
+    private string Pace() => $"{mouse.Speed * 100:0}%" + (mouse.Reaches == 0 ? "" : $", fine-tuned from {mouse.Reaches} clicks");
+
+    private readonly CheckBox desk = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0), Visibility = Visibility.Collapsed };
+
+    /// <summary>A second camera is there: offer to put it above the desk. The window opens again with the other camera.</summary>
+    private async Task Offer()
+    {
+        try
+        {
+            var name = settings.DeskCamera ?? (await HandCamera.Names()).Skip(1).FirstOrDefault(); if (name is null || mine is null) return;
+            desk.Content = $"Hand on the desk ({name})"; desk.IsChecked = settings.DeskCamera is not null; desk.Visibility = Visibility.Visible;
+            desk.Click += (_, _) => { Keep(); settings.DeskCamera = desk.IsChecked == true ? name : null; settings.Save(); Hide(); var again = new HandPractice(null, settings, wait: true); again.Show(); Close(); };
+        }
+        catch (Exception e) { Native.Log("desk camera", e); }
+    }
 
     private StackPanel Speeds()
     {
@@ -99,12 +115,8 @@ internal sealed class HandPractice : Window
         var tick = new CheckBox { Content = "Click sound", IsChecked = mouse.Sounds, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(28, 0, 0, 0) };
         tick.Click += (_, _) => { mouse.Sounds = tick.IsChecked == true; Keep(); if (mouse.Sounds) _ = mouse.Sample(); };
         row.Children.Add(tick);
-        if (settings.HeadShown is not null)
-        {
-            var aims = new CheckBox { Content = "My head aims (next start)", IsChecked = settings.HeadAim, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0) };
-            aims.Click += (_, _) => { settings.HeadAim = aims.IsChecked == true; settings.Save(); };
-            row.Children.Add(aims);
-        }
+        row.Children.Add(desk);
+        _ = Offer();
         // Choosing by ear: each button plays a pinch, then a pinch held until the menu opens.
         foreach (var name in HandSynth.Names)
         {
@@ -128,9 +140,9 @@ internal sealed class HandPractice : Window
     private bool leaving;
 
     private void Welcome() => Say("Hand mouse practice",
-        "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n" +
+        (mouse.OnDesk ? "Lay your hand on the desk under the phone, as on a mouse, fingers away from you.\n\n" : "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n") +
         "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: opens Coflow.\n\n" +
-        "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start." + (mouse.HeadAims ? "\n\nYour head aims: look at the dot and start with a small push of your hand. It starts after your first click, and only for places far away." : "") + "",
+        "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start.",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
 
     private HandLesson? lesson;
@@ -182,7 +194,7 @@ internal sealed class HandPractice : Window
         if (++n < Dots) { Place(); return; }
         speedText.Text = Pace(); Keep();
         var times = hits.Select(x => x.Seconds).Order().ToList(); int first = hits.Count(x => x.Misses == 0), wrong = hits.Sum(x => x.Misses);
-        results.Add(new { way, speed = mouse.Speed, head = mouse.HeadAims, jumps = mouse.Jumps, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
+        results.Add(new { way, speed = mouse.Speed, desk = mouse.OnDesk, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
         way = null; Save();
         Say("Done", $"{first} of {Dots} dots hit on the first click, {wrong} misses, {times[times.Count / 2]:0.0} seconds for a typical dot.",
             ("Again with my hand", () => Begin("hand")), ("Again with my touchpad", () => Begin("touchpad")), ("Menu", Welcome));
@@ -191,7 +203,7 @@ internal sealed class HandPractice : Window
     private void Look(HandView v)
     {
         // Points only while a round with the hand runs, to tune the steadiness.
-        if (way == "hand" && v.Points is { } q) lock (door) track.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.Time:0.0000},{v.LateMs:0.0},{(v.Armed ? 1 : 0)},{(v.Holding ? 1 : 0)},") + string.Join(",", q.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.X:0.00},{p.Y:0.00}"))) + string.Create(System.Globalization.CultureInfo.InvariantCulture, $",{v.Reach:0.00},{v.Pointer.X:0},{v.Pointer.Y:0},{goal.X:0},{goal.Y:0},{goalSize:0},{v.Look?.X ?? -9999:0},{v.Look?.Y ?? -9999:0},{v.Jumps}"));
+        if (way == "hand" && v.Points is { } q) lock (door) track.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.Time:0.0000},{v.LateMs:0.0},{(v.Armed ? 1 : 0)},{(v.Holding ? 1 : 0)},") + string.Join(",", q.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.X:0.00},{p.Y:0.00}"))) + string.Create(System.Globalization.CultureInfo.InvariantCulture, $",{v.Reach:0.00},{v.Pointer.X:0},{v.Pointer.Y:0},{goal.X:0},{goal.Y:0},{goalSize:0}"));
         byHand = v.Armed || v.Holding;
         Dispatcher.BeginInvoke(() =>
         {
