@@ -36,9 +36,9 @@ internal sealed class Settings
     /// <summary>Which sounds: one of HandSynth.Names.</summary>
     [JsonPropertyName("handSoundStyle")] public string HandSoundStyle { get; set; } = HandSynth.Names[0];
     /// <summary>What the hand mouse learned about its owner's speed (HandGain). Null: nothing yet.</summary>
-    [JsonPropertyName("handGains")] public double[]? HandGains { get; set; }
+    [JsonPropertyName("handCurve")] public double[]? HandGains { get; set; }
     /// <summary>How far the pointer goes when the hand mouse moves. 1 is normal.</summary>
-    [JsonPropertyName("handSpeed")] public double HandSpeed { get; set; } = 1;
+    [JsonPropertyName("handReach")] public double HandSpeed { get; set; } = 1;
     /// <summary>Ask GitHub once a day for a newer Coflow. On by default.</summary>
     [JsonPropertyName("checkUpdates")] public bool CheckUpdates { get; set; } = true;
     /// <summary>Share anonymous usage data (off by default). See <see cref="Usage"/> and the README's privacy section.</summary>

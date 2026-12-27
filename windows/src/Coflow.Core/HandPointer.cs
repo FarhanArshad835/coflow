@@ -30,11 +30,11 @@ public sealed class HandPointer
     private const double DoubleClick = 0.6;
     private const double LongPress = 0.7;
     /// <summary>
-    /// The other fingers stay out in a real pinch, and in a fist they fold. A hand that is simply held a little bent (1.04 and
-    /// more) clicks too, as long as those fingers keep still: folding moves them by 0.3, a pinch by 0.05.
+    /// In a fist the other fingers fold (by 0.3 and more) or are folded (below 0.95). In a pinch they stay as they are, and in
+    /// real use that is often half bent, so bent alone is no reason to ignore a click. A hand that just was a fist is still opening.
     /// </summary>
-    private const double Straight = 1.12, Bent = 1.04, Folding = 0.12;
-    private bool FingersOut => fists.Count > 0 && fists.Min(q => q.Straight) is var least && (least >= Straight || least >= Bent && fists.Max(q => q.Straight) - least < Folding);
+    private const double Fist = 0.95, Folding = 0.15;
+    private bool FingersOut => fists.Count > 0 && fists.Min(q => q.Straight) >= Fist && fists.Where(q => fists[^1].Time - q.Time <= 0.45).Max(q => q.Straight) - fists[^1].Straight < Folding;
 
     private enum Pose { Rest, Move, Scroll }
 
@@ -67,7 +67,7 @@ public sealed class HandPointer
 
     public HandPointer(RectD bounds) => this.bounds = bounds;
 
-    /// <summary>The owner's own choice: 1 is normal, 2 is twice as far for the same movement.</summary>
+    /// <summary>The owner's own choice of how little to move: 1 is normal, 2 is twice as far for the same movement.</summary>
     public double Speed { get; set; } = 1;
     /// <summary>What the owner's own reaches taught about speed.</summary>
     public HandGain Gains { get; } = new();
@@ -165,12 +165,12 @@ public sealed class HandPointer
     /// <summary>Screen pixels for one hand size of movement. Slow is for small buttons, fast is for crossing the screen.</summary>
     internal double Gain(double speed)
     {
-        // A resting arm moves at a calm 0.3 to 1.2 hands a second, so that has to carry the pointer far already.
+        // The faster the hand, the further each bit of it carries: a slow hand aims, a quick one crosses the desk with a flick.
         // Wider desks (two monitors) get more, only for movements that are meant to travel.
         var t = Math.Clamp((speed - 0.12) / 2.4, 0, 1);
         var far = 3300 * Math.Clamp(bounds.Width / 3840, 0.6, 1.3) * Speed;
         var near = 240 * Math.Sqrt(Speed);
-        return (near + (far - near) * Math.Pow(t, 0.85)) * Gains.At(speed);
+        return (near + (far - near) * Math.Pow(t, 1.3)) * Gains.At(speed);
     }
 
     /// <summary>A whole click, on the button if one is right beside.</summary>
@@ -232,7 +232,7 @@ public sealed class HandPointer
         ways.Add((now, smooth)); ways.RemoveAll(q => now - q.Time > 0.5);
         if (ways.Count > 4 && !Still(now)) travelled = now;
         double Out(int tip, int mid) => D(p[0], p[tip]) / Math.Max(1, D(p[0], p[mid]));
-        fists.Add((now, (Out(12, 10) + Out(16, 14) + Out(20, 18)) / 3)); fists.RemoveAll(q => now - q.Time > 0.45);
+        fists.Add((now, (Out(12, 10) + Out(16, 14) + Out(20, 18)) / 3)); fists.RemoveAll(q => now - q.Time > 0.8);
 
         if (!Armed)
         {

@@ -75,11 +75,17 @@ internal sealed class HandPractice : Window
         lock (door) { if (way != "hand" || goalSize <= 0) return null; var r = goalSize / 2; return ClickHelp.Choose(at, [new(goal.X - r, goal.Y - r, goalSize, goalSize)], 14); }
     }
     private readonly TextBlock speedText = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(4, 0, 0, 0) };
-    private string Pace() => mouse.Reaches == 0 ? "Pointer speed learns from every click" : $"Pointer speed learned from {mouse.Reaches} clicks";
+    private string Pace() => $"{mouse.Speed * 100:0}%" + (mouse.Reaches == 0 ? "" : $", fine-tuned from {mouse.Reaches} clicks");
 
     private StackPanel Speeds()
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 18, 0, 0) };
+        foreach (var (name, by) in new[] { ("Less hand movement", 1.2), ("More precise", 1 / 1.2) })
+        {
+            var b = new Button { Content = name, FontSize = 16, Padding = new(16, 8, 16, 8), Margin = new(0, 0, 10, 0) };
+            b.Click += (_, _) => { mouse.Speed *= by; Keep(); speedText.Text = Pace(); };
+            row.Children.Add(b);
+        }
         var again = new Button { Content = "Start learning again", FontSize = 16, Padding = new(16, 8, 16, 8), Margin = new(0, 0, 10, 0) };
         again.Click += (_, _) => { mouse.Forget(); mouse.Speed = 1; Keep(); speedText.Text = Pace(); };
         row.Children.Add(again);

@@ -7,9 +7,9 @@ namespace Coflow.Core;
 public sealed class HandGain
 {
     public const int Bins = 12;
-    private const double Width = 0.25, Rate = 0.16, Least = 0.12;
+    private const double Width = 0.25, Rate = 0.16, Least = 0.6;
     /// <summary>Slow movements are for small buttons and for the hand's own shaking, so they may only speed up a little.</summary>
-    private static double Most(int bin) => bin switch { 0 => 1.3, 1 => 1.7, _ => 2.8 };
+    private static double Most(int bin) => bin switch { 0 => 1.3, 1 => 1.5, _ => 1.7 };
     /// <summary>One moment of a reach: hands a second, and where the pointer was.</summary>
     public readonly record struct Moment(double Speed, PointD At);
 
@@ -20,6 +20,9 @@ public sealed class HandGain
     public int Reaches { get; private set; }
 
     public IReadOnlyList<double> Factors => factors;
+    public const double LevelLow = 0.85, LevelHigh = 1.5;
+    /// <summary>The middle of the factors over the speeds that hands really use.</summary>
+    public double Level => Math.Exp(factors.Skip(1).Take(8).Average(Math.Log));
 
     /// <summary>Puts back what was saved. Anything odd is ignored.</summary>
     public void Load(IReadOnlyList<double>? saved)
@@ -82,6 +85,10 @@ public sealed class HandGain
         }
         if (!learned) return;
         Reaches++;
+        // People get used to any pointer and push just as far as it needs. So their pushes tell the shape of the curve, and not
+        // how much they want to move: that is their own choice, and learning may not take it away.
+        var level = Level;
+        if (level is < LevelLow or > LevelHigh) { var back = Math.Clamp(level, LevelLow, LevelHigh) / level; for (var i = 0; i < Bins; i++) factors[i] = Math.Clamp(factors[i] * back, Least, Most(i)); }
         // Neighbours stay close, so the pointer never lurches where two speeds meet.
         for (var i = 1; i < Bins; i++) factors[i] = Math.Clamp(factors[i], factors[i - 1] * 0.7, Math.Min(Most(i), factors[i - 1] * 1.45));
     }
