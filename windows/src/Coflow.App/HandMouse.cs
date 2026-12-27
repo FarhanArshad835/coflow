@@ -32,6 +32,10 @@ internal sealed class HandMouse : IDisposable
     [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
     [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
 
+    /// <summary>A soft tick for every click.</summary>
+    public volatile bool Sounds = true;
+    private double downAt;
+
     /// <summary>False: the pointer moves, but nothing gets clicked or scrolled.</summary>
     public volatile bool Clicks = true;
 
@@ -93,9 +97,9 @@ internal sealed class HandMouse : IDisposable
             glide.Reset(a.At);
             switch (a.Kind)
             {
-                case HandActKind.LeftDown: Send(MOUSEEVENTF_LEFTDOWN, a.At); down = true; break;
-                case HandActKind.LeftUp: Send(MOUSEEVENTF_LEFTUP, a.At); down = false; break;
-                case HandActKind.RightClick: Send(MOUSEEVENTF_RIGHTDOWN, a.At); Send(MOUSEEVENTF_RIGHTUP, a.At); break;
+                case HandActKind.LeftDown: Send(MOUSEEVENTF_LEFTDOWN, a.At); down = true; downAt = HandCamera.Now; if (Sounds) HandSound.Down(); break;
+                case HandActKind.LeftUp: Send(MOUSEEVENTF_LEFTUP, a.At); down = false; if (Sounds && HandCamera.Now - downAt > 0.35) HandSound.Up(); break;
+                case HandActKind.RightClick: Send(MOUSEEVENTF_RIGHTDOWN, a.At); Send(MOUSEEVENTF_RIGHTUP, a.At); if (Sounds) HandSound.Right(); break;
                 case HandActKind.Wheel: Send(MOUSEEVENTF_WHEEL, a.At, a.Wheel); break;
             }
         }

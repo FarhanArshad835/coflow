@@ -33,9 +33,9 @@ internal sealed class HandPractice : Window
 
     private static string Folder => System.IO.Path.Combine(Settings.LocalFolder, "hand");
 
-    public HandPractice(HandMouse? running, double speed, Action<double> keep)
+    public HandPractice(HandMouse? running, double speed, bool sound, Action<double, bool> keep)
     {
-        mouse = running ?? (mine = new HandMouse(speed)); this.keep = keep;
+        mouse = running ?? (mine = new HandMouse(speed) { Sounds = sound }); this.keep = keep;
         Title = "Hand mouse practice"; WindowState = WindowState.Maximized; Background = new SolidColorBrush(Color.FromRgb(24, 24, 27));
         card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons, Speeds() } };
         var corner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(20), IsHitTestVisible = false, Children = { new Border { BorderBrush = Brushes.DimGray, BorderThickness = new(1), Child = ghost }, state } };
@@ -64,7 +64,7 @@ internal sealed class HandPractice : Window
         card.Visibility = Visibility.Visible; dot.Visibility = Visibility.Collapsed;
     }
 
-    private readonly Action<double> keep;
+    private readonly Action<double, bool> keep;
     private readonly TextBlock speedText = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(4, 0, 0, 0) };
     private string Pace() => $"Pointer speed {mouse.Speed * 100:0}%";
 
@@ -74,10 +74,13 @@ internal sealed class HandPractice : Window
         foreach (var (name, by) in new[] { ("Slower", 1 / 1.2), ("Faster", 1.2) })
         {
             var b = new Button { Content = name, FontSize = 16, Padding = new(16, 8, 16, 8), Margin = new(0, 0, 10, 0) };
-            b.Click += (_, _) => { mouse.Speed *= by; keep(mouse.Speed); speedText.Text = Pace(); };
+            b.Click += (_, _) => { mouse.Speed *= by; keep(mouse.Speed, mouse.Sounds); speedText.Text = Pace(); };
             row.Children.Add(b);
         }
         row.Children.Add(speedText);
+        var tick = new CheckBox { Content = "Click sound", IsChecked = mouse.Sounds, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(28, 0, 0, 0) };
+        tick.Click += (_, _) => { mouse.Sounds = tick.IsChecked == true; keep(mouse.Speed, mouse.Sounds); if (mouse.Sounds) HandSound.Down(); };
+        row.Children.Add(tick);
         return row;
     }
 

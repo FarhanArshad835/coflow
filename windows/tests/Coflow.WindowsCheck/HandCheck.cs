@@ -13,10 +13,26 @@ internal static class HandCheck
         {
             var app = new System.Windows.Application();
             using var hooks = new Hooks(app.Dispatcher, "f20");
-            app.Run(new HandPractice(null, Settings.Load().HandSpeed, s => { var all = Settings.Load(); all.HandSpeed = s; all.Save(); }));
+            app.Run(new HandPractice(null, Settings.Load().HandSpeed, Settings.Load().HandSound, (s, on) => { var all = Settings.Load(); all.HandSpeed = s; all.HandSound = on; all.Save(); }));
         });
         ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
         return 0;
+    }
+
+    /// <summary>Plays the three sounds and measures how long asking for one takes.</summary>
+    public static int Sound()
+    {
+        var ok = true;
+        foreach (var (name, play, wave) in new (string, Func<bool>, byte[])[] { ("click", HandSound.Down, HandSound.DownWave), ("let go", HandSound.Up, HandSound.UpWave), ("right-click", HandSound.Right, HandSound.RightWave) })
+        {
+            var worst = 0.0; var played = true;
+            for (var i = 0; i < 3; i++) { var t = HandCamera.Now; played &= play(); worst = Math.Max(worst, (HandCamera.Now - t) * 1000); Thread.Sleep(350); }
+            int peak = 0, start = -1;
+            for (var i = 44; i + 1 < wave.Length; i += 2) { var v = Math.Abs((int)BitConverter.ToInt16(wave, i)); peak = Math.Max(peak, v); if (start < 0 && v > 1000) start = (i - 44) / 2; }
+            Console.WriteLine($"{name}: played {played}, asking took at most {worst:0.0} ms, {(wave.Length - 44) / 88.2:0} ms long, loudest {peak / 327.68:0}%, heard after {start / 44.1:0.0} ms");
+            ok &= played && peak < 32000;
+        }
+        return ok ? 0 : 1;
     }
 
     public static async Task<int> Probe(int seconds)
