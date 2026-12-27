@@ -33,6 +33,10 @@ internal static class Program
         if (Bridge.Started(Environment.GetCommandLineArgs())) return Bridge.Relay();
         if (Arg(args, "--desk-look") is { } above) return await HandCheck.DeskLook(above, 10);
         if (args.Contains("--turns")) return HandCheck.Turns();
+        if (args.Contains("--hand-places")) return HandCheck.Places(48);
+        if (Arg(args, "--hand-replay") is { } again) return HandFilms.Replay(again);
+        if (Arg(args, "--hand-many") is { } many) return HandFilms.Many(many, Arg(args, "--out")!, (Arg(args, "--touch") ?? "0.21").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+        if (Arg(args, "--hand-films") is { } films) return HandFilms.Run(films, Arg(args, "--out")!);
         if (args.Contains("--hand-talk")) return await HandCheck.Talk();
         if (Arg(args, "--delay") is { } delay) return await HandCheck.Delay(delay, 14);
         if (Arg(args, "--camera") is { } cam) return await HandCheck.Cameras(cam, int.Parse(Arg(args, "--seconds") ?? "8"));

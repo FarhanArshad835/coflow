@@ -95,6 +95,7 @@ internal sealed class HandMouse : IDisposable
         pointer.Gains.Load(learned);
         targets = new HandTargets(() => steering && !down ? Cursor : null, Reach);
         pointer.Help = at => !Clicks ? null : Near?.Invoke(at) ?? targets.Help(at);
+        pointer.Place = at => !Clicks ? HandPlace.Unknown : Near?.Invoke(at) is not null ? HandPlace.Target : targets.Place(at);
         live = this;
         new Thread(Watch) { IsBackground = true, Name = "Hand camera", Priority = ThreadPriority.AboveNormal }.Start();
         new Thread(Glide) { IsBackground = true, Name = "Hand pointer", Priority = ThreadPriority.AboveNormal }.Start();

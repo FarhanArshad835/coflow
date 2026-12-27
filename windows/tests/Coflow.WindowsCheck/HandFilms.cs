@@ -1,0 +1,114 @@
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Coflow.App;
+using Coflow.Core;
+
+namespace Coflow.WindowsCheck;
+
+/// <summary>
+/// Plays films of a simulated hand, whose true joints are known, through the app's own hand finder and click rules.
+/// Says for each movement how far the found points are off, how steady the pointer is, and what got clicked. Touches no mouse.
+/// </summary>
+internal static class HandFilms
+{
+    private sealed record Film(string name, string light, int fps, Dictionary<string, int> want, int[] sizes, double[][] truth, JsonElement? info = null, JsonElement? cm = null, string? how = null);
+
+    public static int Run(string folder, string outFile)
+    {
+        var files = Directory.GetFiles(folder, "*.bin").Order().ToArray(); var results = new System.Collections.Concurrent.ConcurrentBag<object>();
+        // The finder keeps its place from picture to picture, so each film gets one of its own.
+        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount - 3) }, f => { try { results.Add(One(f)); } catch (Exception e) { Console.WriteLine($"{Path.GetFileName(f)}: {e.Message}"); } });
+        File.WriteAllText(outFile, JsonSerializer.Serialize(results)); Console.WriteLine($"{results.Count} films"); return 0;
+    }
+
+    /// <summary>The finger positions of an earlier run through the click rules again, with other values for what a touch measures. No pictures, so it takes seconds.</summary>
+    public static int Replay(string file)
+    {
+        using var all = JsonDocument.Parse(File.ReadAllText(file));
+        foreach (var touch in new[] { 0.21, 0.24, 0.27, 0.30, 0.33, 0.36 })
+        {
+            int want = 0, got = 0, extra = 0, wantDrag = 0, drags = 0, falls = 0, wantRight = 0, rights = 0; var bad = new List<string>();
+            foreach (var film in all.RootElement.EnumerateArray())
+            {
+                var name = film.GetProperty("name").GetString()!; var h = new HandPointer(new(0, 0, 1920, 1080)) { LeftTouch = touch }; PointD c = new(960, 540); int i = 0, clicks = 0, drag = 0, right = 0; double down = 0;
+                foreach (var f in film.GetProperty("found").EnumerateArray())
+                {
+                    PointD[]? q = f.ValueKind == JsonValueKind.Null ? null : Enumerable.Range(0, 21).Select(k => new PointD(f[k * 2].GetDouble(), f[k * 2 + 1].GetDouble())).ToArray(); var t = i++ / 30.0;
+                    foreach (var e in h.Step(new HandFrame(t, q), c)) { c = e.At; if (e.Kind == HandActKind.LeftDown) down = t; else if (e.Kind == HandActKind.LeftUp) { if (t - down > 0.15) drag++; else clicks++; } else if (e.Kind == HandActKind.RightClick) right++; }
+                }
+                int W(string k) => film.GetProperty("want").TryGetProperty(k, out var v) ? v.GetInt32() : 0;
+                want += W("click"); got += Math.Min(clicks, W("click")); extra += Math.Max(0, clicks - W("click")); wantDrag += W("drag"); drags += Math.Min(drag, W("drag")); falls += Math.Max(0, drag - W("drag")); wantRight += W("right"); rights += Math.Min(right, W("right")); falls += Math.Max(0, right - W("right"));
+                if (clicks != W("click") || drag != W("drag") || right != W("right")) bad.Add($"{name[5..]} ({film.GetProperty("light").GetString()}) {clicks}/{W("click")}" + (drag + W("drag") > 0 ? $" drag {drag}/{W("drag")}" : "") + (right + W("right") > 0 ? $" right {right}/{W("right")}" : ""));
+            }
+            Console.WriteLine($"touch {touch:0.00}: clicks {got} of {want}, unwanted clicks {extra}, drags {drags} of {wantDrag}, right clicks {rights} of {wantRight}, other unwanted {falls}\n    " + string.Join("; ", bad));
+        }
+        return 0;
+    }
+
+    /// <summary>Thousands of random movements, already as finger points, through the click rules. Settings are "touch" values, with a third digit for what lies under the pointer: 0 old rule, 1 unknown, 2 a button, 3 nothing; 5 to 8 the same with the network; one line of numbers for each movement and setting.</summary>
+    private static string? network;
+    public static int Many(string file, string outFile, double[] touches)
+    {
+        var all = File.ReadAllBytes(file); var n = BitConverter.ToInt32(all, 0); using var heads = JsonDocument.Parse(all.AsMemory(4, n)); var list = heads.RootElement.EnumerateArray().ToArray(); var start = 4 + n; var rows = new string[list.Length * touches.Length];
+        Parallel.For(0, list.Length, i =>
+        {
+            int count = list[i].GetProperty("n").GetInt32(), at = start + list[i].GetProperty("at").GetInt32() * 4; var begin = list[i].GetProperty("start").GetDouble();
+            for (var s = 0; s < touches.Length; s++)
+            {
+                var h = new HandPointer(new(0, 0, 1920, 1080)) { LeftTouch = Math.Floor(touches[s] * 100 + 0.01) / 100 }; var where = (int)Math.Round(touches[s] * 1000) % 10; if (where >= 5) { where -= 5; h.Sense = new HandSense(network ??= File.ReadAllText(Path.Combine(Path.GetDirectoryName(file)!, "sense.json"))); } h.Place = where == 0 ? null : _ => (HandPlace)(where - 1); PointD c = new(960, 540), aim = c; int clicks = 0, drags = 0, rights = 0, calls = 0, wheels = 0, armed = 0; double down = -1, off = -1, first = -1, dragged = 0; PointD from = c;
+                for (var k = 0; k < count; k++)
+                {
+                    float F(int j) => BitConverter.ToSingle(all, at + (k * 43 + j) * 4); var lost = F(0) < 0; var t = k / list[i].GetProperty("fps").GetDouble();
+                    PointD[]? p = lost ? null : Enumerable.Range(0, 21).Select(j => new PointD(F(1 + j * 2), F(2 + j * 2))).ToArray(); if (t < begin) aim = c;
+                    foreach (var e in h.Step(new HandFrame(t, p), c))
+                    {
+                        c = e.At;
+                        if (e.Kind == HandActKind.LeftDown) { down = t; from = e.At; if (off < 0) { off = Math.Sqrt(Math.Pow(e.At.X - aim.X, 2) + Math.Pow(e.At.Y - aim.Y, 2)); first = t; } }
+                        else if (e.Kind == HandActKind.LeftUp) { if (t - down > 0.15) { drags++; dragged = Math.Max(dragged, t - down); } else clicks++; }
+                        else if (e.Kind == HandActKind.RightClick) rights++; else if (e.Kind == HandActKind.Call) calls++; else if (e.Kind == HandActKind.Wheel) wheels++;
+                    }
+                    if (h.Armed) armed++;
+                }
+                rows[i * touches.Length + s] = FormattableString.Invariant($"{i},{touches[s]},{clicks},{drags},{rights},{calls},{wheels},{off:0.0},{first:0.00},{dragged:0.00},{armed / (double)count:0.00}");
+            }
+        });
+        File.WriteAllLines(outFile, rows); Console.WriteLine($"{list.Length} movements, {touches.Length} settings"); return 0;
+    }
+
+    private static object One(string file)
+    {
+        var all = File.ReadAllBytes(file); var n = BitConverter.ToInt32(all, 0); var film = JsonSerializer.Deserialize<Film>(Encoding.UTF8.GetString(all, 4, n))!;
+        var stills = film.want.ContainsKey("stills"); using var model = new HandModel(); RectD desk = new(0, 0, 1920, 1080); var noise = new Random(5);
+        // Two sets of rules: a camera that faces the owner (the palm steers), and the desk's own (the fingertips steer).
+        HandPointer Face() => new(desk);
+        HandPointer Desk() => new(desk) { OnDesk = true, Fingers = true, Speed = 1.5 };
+        HandPointer real = Face(), ideal = Face(), deskReal = Desk(); PointD a = new(960, 540), b = a, c2 = a; var deskActs = new List<object>(); var deskPointer = new List<double[]>(); var deskArmed = new List<bool>(); var at = 4 + n;
+        var found = new List<double[]?>(); var acts = new List<object>(); var idealActs = new List<object>(); var pointer = new List<double[]>(); var idealPointer = new List<double[]>(); var ms = new List<double>(); var sure = new List<double>(); var armed = new List<bool>();
+        for (var i = 0; i < film.sizes.Length; i++)
+        {
+            var p = Picture(all, at, film.sizes[i], i / (double)film.fps, noise); at += film.sizes[i];
+            var t = HandCamera.Now; if (stills) model.Forget(); var points = model.Find(p); if (stills && points is not null) points = model.Find(p); ms.Add((HandCamera.Now - t) * 1000); sure.Add(Math.Round(model.Sure, 2));
+            found.Add(points?.SelectMany(q => new[] { Math.Round(q.X, 1), Math.Round(q.Y, 1) }).ToArray());
+            var truth = Enumerable.Range(0, 21).Select(k => new PointD(p.Width - 1 - film.truth[i][k * 2], film.truth[i][k * 2 + 1])).ToArray();
+            void Do(HandPointer h, PointD[]? q, ref PointD c, List<object> list, List<double[]> way) { foreach (var e in h.Step(new HandFrame(p.Time, q), c)) { c = e.At; if (e.Kind != HandActKind.Move) list.Add(new { t = Math.Round(p.Time, 2), kind = e.Kind.ToString(), e.Wheel }); } way.Add([Math.Round(c.X, 1), Math.Round(c.Y, 1)]); }
+            Do(real, points, ref a, acts, pointer); Do(ideal, truth, ref b, idealActs, idealPointer); armed.Add(real.Armed); Do(deskReal, points, ref c2, deskActs, deskPointer); deskArmed.Add(deskReal.Armed);
+        }
+        return new { film.name, film.light, film.want, film.fps, film.truth, found, acts, idealActs, pointer, idealPointer, ms, sure, armed, deskActs, deskPointer, deskArmed, film.info, film.cm, film.how };
+    }
+
+    private static readonly sbyte[] Grain = MakeGrain();
+    private static sbyte[] MakeGrain() { var r = new Random(5); var g = new sbyte[1 << 22]; for (var i = 0; i < g.Length; i++) g[i] = (sbyte)Math.Round((r.NextDouble() + r.NextDouble() - 1) * 7); return g; }
+
+    /// <summary>A picture as a phone sends it: NV12, with a camera's grain.</summary>
+    private static CameraPicture Picture(byte[] all, int at, int size, double time, Random noise)
+    {
+        using var s = new MemoryStream(all, at, size); var image = new FormatConvertedBitmap(BitmapDecoder.Create(s, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0], PixelFormats.Bgr24, null, 0);
+        int w = image.PixelWidth, h = image.PixelHeight; var c = new byte[w * h * 3]; image.CopyPixels(c, w * 3, 0); var d = new byte[w * h * 3 / 2];
+        var g = noise.Next(1 << 22); for (var i = 0; i < w * h; i++) d[i] = (byte)Math.Clamp(((66 * c[i * 3 + 2] + 129 * c[i * 3 + 1] + 25 * c[i * 3] + 128) >> 8) + 16 + Grain[(g + i) & ((1 << 22) - 1)], 0, 255);
+        for (var y = 0; y < h; y += 2) for (var x = 0; x < w; x += 2) { var i = (y * w + x) * 3; var o = w * h + (y >> 1) * w + x; d[o] = (byte)(((-38 * c[i + 2] - 74 * c[i + 1] + 112 * c[i] + 128) >> 8) + 128); d[o + 1] = (byte)(((112 * c[i + 2] - 94 * c[i + 1] - 18 * c[i] + 128) >> 8) + 128); }
+        return new(d, w, h, time);
+    }
+}

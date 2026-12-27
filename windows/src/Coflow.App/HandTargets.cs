@@ -11,7 +11,9 @@ namespace Coflow.App;
 /// </summary>
 internal sealed class HandTargets : IDisposable
 {
-    private sealed record Found(PointD At, IReadOnlyList<RectD> Rects);
+    private sealed record Found(PointD At, IReadOnlyList<RectD> Rects, HandPlace Place);
+    // Plain content. Only a browser says for these whether a click does something, so only there their silence means anything.
+    private static readonly HashSet<ControlType> Still = [ControlType.Text, ControlType.Group, ControlType.Document, ControlType.Image];
     private static readonly HashSet<ControlType> Clickable = [ControlType.Button, ControlType.CheckBox, ControlType.RadioButton, ControlType.Hyperlink, ControlType.MenuItem,
         ControlType.TabItem, ControlType.ListItem, ControlType.TreeItem, ControlType.SplitButton, ControlType.ComboBox];
     // A click beside these must stay beside them: helping someone close or delete something is no help.
@@ -37,6 +39,9 @@ internal sealed class HandTargets : IDisposable
         return ClickHelp.Choose(at, f.Rects, reach);
     }
 
+    /// <summary>What the pointer rests on, as far as it was read by now. Never waits: no fresh answer is Unknown.</summary>
+    public HandPlace Place(PointD at) => found is { } f && Math.Abs(f.At.X - at.X) + Math.Abs(f.At.Y - at.Y) <= 10 ? f.Place : HandPlace.Unknown;
+
     private void Watch()
     {
         try
@@ -48,25 +53,43 @@ internal sealed class HandTargets : IDisposable
                 if (where() is not { } at) { found = null; continue; }
                 var moved = Math.Abs(at.X - last.X) + Math.Abs(at.Y - last.Y); last = at;
                 if (moved > 12 || found is { } f && Math.Abs(f.At.X - at.X) + Math.Abs(f.At.Y - at.Y) <= 3) continue;
-                try { found = new(at, Around(automation, at)); }
+                try { var rects = Around(automation, at, out var place); found = new(at, rects, place); }
                 catch (Exception) { found = null; stop.Token.WaitHandle.WaitOne(300); }
             }
         }
         catch (Exception e) { Native.Log("hand targets", e); }
     }
 
-    private IReadOnlyList<RectD> Around(UIA3Automation automation, PointD at)
+    internal IReadOnlyList<RectD> Around(UIA3Automation automation, PointD at, out HandPlace place)
     {
-        var rects = new List<RectD>();
+        var rects = new List<RectD>(); place = HandPlace.Target;
         // Already on something: the click is right as it is. In a text field every place means something.
         if (Of(automation, at, out var text) is { } here) return [here];
         if (text) return [];
+        var empty = Empty(automation, at);
         for (var i = 0; i < 8 && !stop.IsCancellationRequested; i++)
         {
             var a = i * Math.PI / 4;
             if (Of(automation, new(at.X + Math.Cos(a) * reach, at.Y + Math.Sin(a) * reach), out _) is { } r && !rects.Contains(r)) rects.Add(r);
         }
+        // Right beside a button counts as the button, since the click will be moved onto it.
+        place = ClickHelp.Choose(at, rects, reach) is not null ? HandPlace.Target : empty && rects.Count == 0 ? HandPlace.Nothing : HandPlace.Unknown;
         return rects;
+    }
+
+    /// <summary>The app itself says that a click does nothing here. A picture, a canvas or an app that says nothing at all is not empty: nobody knows.</summary>
+    private static bool Empty(UIA3Automation automation, PointD p)
+    {
+        var e = automation.FromPoint(new System.Drawing.Point((int)Math.Round(p.X), (int)Math.Round(p.Y)));
+        for (var up = 0; up < 5 && e is not null; up++)
+        {
+            var kind = e.Properties.ControlType.ValueOrDefault;
+            if (!Still.Contains(kind) || e.Properties.FrameworkId.ValueOrDefault != "Chrome" || kind == ControlType.Image) return false;
+            if (kind == ControlType.Document) return up > 0;
+            if (e.Patterns.LegacyIAccessible.PatternOrDefault is not { } old || !string.IsNullOrEmpty(old.DefaultAction.ValueOrDefault) || e.Patterns.Invoke.IsSupported || e.Properties.IsKeyboardFocusable.ValueOrDefault) return false;
+            e = e.Parent;
+        }
+        return true;
     }
 
     private static RectD? Of(UIA3Automation automation, PointD p, out bool text)

@@ -19,6 +19,24 @@ internal static class HandCheck
         return 0;
     }
 
+    /// <summary>Asks for places all over the screen what lies there. Only looks: moves nothing, and prints counts and times, never names or text.</summary>
+    public static int Places(int columns)
+    {
+        using var automation = new FlaUI.UIA3.UIA3Automation { ConnectionTimeout = TimeSpan.FromMilliseconds(300), TransactionTimeout = TimeSpan.FromMilliseconds(300) }; using var targets = new HandTargets(() => null, 14);
+        int w = Native.GetSystemMetrics(0), h = Native.GetSystemMetrics(1), rows = Math.Max(1, columns * h / w), slow = 0; var count = new Dictionary<HandPlace, int>(); var ms = new List<double>(); var map = new List<string>();
+        for (var y = 0; y < rows; y++)
+        {
+            var line = "";
+            for (var x = 0; x < columns; x++)
+            {
+                var t = HandCamera.Now; HandPlace p; try { targets.Around(automation, new((x + 0.5) * w / columns, (y + 0.5) * h / rows), out p); } catch (Exception) { p = HandPlace.Unknown; slow++; }
+                ms.Add((HandCamera.Now - t) * 1000); count[p] = count.GetValueOrDefault(p) + 1; line += p switch { HandPlace.Target => 'B', HandPlace.Nothing => '.', _ => '?' };
+            }
+            map.Add(line);
+        }
+        Console.WriteLine($"{ms.Count} places: " + string.Join(", ", count.Select(c => $"{c.Key} {c.Value}")) + $"; no answer {slow}; ms for one {ms.Order().ElementAt(ms.Count / 2):0} (slowest twentieth {ms.Order().ElementAt((int)(ms.Count * 0.95)):0})"); map.ForEach(Console.WriteLine); return 0;
+    }
+
     /// <summary>Plays the three sounds and records what Windows really sends to the speakers, so silence cannot pass.</summary>
     public static int Sound()
     {
