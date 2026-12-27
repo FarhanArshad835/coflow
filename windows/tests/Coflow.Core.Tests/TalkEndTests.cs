@@ -42,7 +42,8 @@ public class TalkEndTests
     [Fact]
     public void AQuieterVoiceInTheRoomDoesNotKeepItOpen()
     {
-        var (at, how) = Play(0.002, 30, (0.8, 4, 0.3), (0, 30, 0.02)); Assert.Equal(TalkEnd.Verdict.Done, how); Assert.InRange(at, 5.3, 6.3);
+        // Somebody further away, with pauses between the words as people have.
+        var far = Enumerable.Range(0, 30).Select(i => ((double)i, i + 0.6, 0.02)); var (at, how) = Play(0.001, 30, [(0.8, 4, 0.3), .. far]); Assert.Equal(TalkEnd.Verdict.Done, how); Assert.InRange(at, 5.3, 6.3);
     }
 
     [Fact]

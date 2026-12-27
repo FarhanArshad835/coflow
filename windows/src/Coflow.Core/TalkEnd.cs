@@ -19,6 +19,8 @@ public sealed class TalkEnd
     /// <summary>One piece of sound: how long it is, and its average strength (RMS, 0 to 1).</summary>
     public Verdict Hear(double seconds, double level)
     {
+        // The first piece is the room as it is. Starting from silence would make a fan sound like a voice.
+        if (time == 0) even = level;
         time += seconds;
         even += Math.Min(1, seconds / 0.06) * (level - even);
         recent.Enqueue((time, even)); while (time - recent.Peek().Time > Window) recent.Dequeue();
