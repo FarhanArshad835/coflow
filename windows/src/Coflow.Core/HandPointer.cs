@@ -85,42 +85,8 @@ public sealed class HandPointer
 
     /// <summary>The hand's speed, evened out.</summary>
     private double paced;
-
-    // ---- the hand on the desk ----
-
-    /// <summary>
-    /// The size of the picture when the camera looks down on the desk, else null. The hand then has a comfortable field around where
-    /// it lay down. Past its edge the pointer goes on by itself, the faster the further out, so no arm has to follow it to the top of
-    /// the screen or out of the picture; coming back moves nothing. After RubberEdge (Casiez, Vogel, Pan, Chaillou, UIST 2007).
-    /// </summary>
-    public (double Width, double Height)? Desk { get; set; }
-    /// <summary>The comfortable field in picture pixels, for the owner to see.</summary>
-    public RectD? Field { get; private set; }
-    /// <summary>The pointer goes on by itself right now.</summary>
-    public bool Coasting { get; private set; }
-    private PointD home, freely; private bool settled, wasIn; private int resting;
-    // In hand sizes (about 9.5 cm). Pushing the arm forward is harder than swinging it sideways.
-    private const double Aside = 1.2, Forward = 0.65, Back = 0.6, Rim = 0.05, Upward = 1.35;
-
-    /// <summary>How far out of the field the palm is, in hand sizes. Zero inside.</summary>
-    private PointD Outside(PointD palm, double dt)
-    {
-        if (Desk is not { } d) return default;
-        if (!settled) { home = palm; settled = true; wasIn = false; }
-        // Never so far that fingertips or wrist leave the picture.
-        double x0 = Math.Max(home.X - Aside * size, 0.8 * size), x1 = Math.Min(home.X + Aside * size, d.Width - 0.8 * size), y0 = Math.Max(home.Y - Forward * size, 1.25 * size), y1 = Math.Min(home.Y + Back * size, d.Height - 0.5 * size);
-        if (x1 < x0) x0 = x1 = (x0 + x1) / 2; if (y1 < y0) y0 = y1 = (y0 + y1) / 2;
-        Field = new(x0, y0, x1 - x0, y1 - y0);
-        double ox = palm.X < x0 ? palm.X - x0 : palm.X > x1 ? palm.X - x1 : 0, oy = palm.Y < y0 ? palm.Y - y0 : palm.Y > y1 ? palm.Y - y1 : 0;
-        if (ox == 0 && oy == 0)
-        {
-            // Settling somewhere else on the desk moves the field along, slowly.
-            wasIn = true; var follow = Math.Min(1, 0.25 * dt); home = new(home.X + (palm.X - home.X) * follow, home.Y + (palm.Y - home.Y) * follow); return default;
-        }
-        // A hand that lay down out there never asked to coast.
-        if (!wasIn) { home = palm; return default; }
-        return new(ox / size, oy / size);
-    }
+    /// <summary>The hand lies on the desk under a camera. It comes to point and for nothing else, and its fingers are half bent.</summary>
+    public bool OnDesk { get; set; }
 
     /// <summary>The hand has the pointer.</summary>
     public bool Armed { get; private set; }
@@ -141,7 +107,7 @@ public sealed class HandPointer
         var acts = new List<HandAct>();
         if (left && sent) acts.Add(new(HandActKind.LeftUp, at));
         reach.Clear(); fists.Clear(); sent = false;
-        left = right = drag = Armed = tracked = false; settled = false; Coasting = false; Field = null; freely = default;
+        left = right = drag = Armed = tracked = false;
         calm = double.NaN; mode = next = Pose.Rest; count = 0; wheel = 0;
         beforeLeft = 9;
         past.Clear(); gaps.Clear(); ways.Clear();
@@ -289,12 +255,11 @@ public sealed class HandPointer
 
         if (!Armed)
         {
-            // On the desk the fingers lie half bent, and the hand comes to point and for nothing else.
-            var open = Desk is null ? index && middle && ring && li > Relaxed && ri > Relaxed : pose == Pose.Move && Up(8, 6, 1.0) && Up(12, 10, 1.0) && li > Relaxed;
+            var open = OnDesk ? pose == Pose.Move && Up(8, 6, 1.0) && Up(12, 10, 1.0) && li > Relaxed : index && middle && ring && li > Relaxed && ri > Relaxed;
             var speed = Math.Sqrt(sx * sx + sy * sy) / dt;
             if (!open || speed > ArmSpeed) { calm = double.NaN; return []; }
             if (double.IsNaN(calm)) calm = now;
-            if (now - calm < (Desk is null ? ArmTime : 0.2)) return [];
+            if (now - calm < (OnDesk ? 0.2 : ArmTime)) return [];
             Armed = true; mode = Pose.Move; at = Clamp(cursor); slacked = smooth;
             past.Clear();
         }
@@ -306,18 +271,6 @@ public sealed class HandPointer
         double mx = 0, my = 0;
         if (off > Slack) { var k = (off - Slack) / off; mx = ox * k; my = oy * k; }
         slacked = new(slacked.X + mx, slacked.Y + my);
-        var outside = Outside(palm, dt); double cx = 0, cy = 0; Coasting = false;
-        if (Desk is not null)
-        {
-            // Coming back from outside is not steering, all the way until the hand rests: as if it had been lifted. Other ways stay free.
-            if (outside != default) freely = new(outside.X != 0 ? -Math.Sign(outside.X) : freely.X, outside.Y != 0 ? -Math.Sign(outside.Y) : freely.Y);
-            resting = Math.Sqrt(sx * sx + sy * sy) / dt < 0.2 ? resting + 1 : 0;
-            if (outside == default && resting >= 3) freely = default;
-            if (freely.X * mx > 0) mx = 0; if (freely.Y * my > 0) my = 0;
-            my *= Upward;
-            double Coast(double o, double v) { var far = Math.Abs(o) - Rim; return far <= 0 || o * v < -0.02 ? 0 : Math.Sign(o) * Math.Min(1900, 260 + 4200 * far) * dt * Math.Sqrt(Speed); }
-            (cx, cy) = (Coast(outside.X, sx), Coast(outside.Y, sy));
-        }
         // Thirty pictures a second make the hand's speed uneven, and a pointer that follows every bit of that feels jerky. It gathers
         // speed over a few pictures and loses it almost at once, so stopping stays exact.
         var pace = Math.Sqrt(mx * mx + my * my) / dt; paced += (pace > paced ? 0.45 : 0.8) * (pace - paced);
@@ -348,7 +301,7 @@ public sealed class HandPointer
             var moved = Math.Sqrt(held.X * held.X + held.Y * held.Y);
             // A quick click with a moving hand is still a click.
             if (!drag && moved > DragStart) { drag = sent = true; acts.Add(new(HandActKind.LeftDown, at)); }
-            else if (drag) { Coasting = cx != 0 || cy != 0; Go(new(at.X + mx * gain + cx, at.Y + my * gain + cy)); }
+            else if (drag) Go(new(at.X + mx * gain, at.Y + my * gain));
             // Held still, with the fingers really together all along.
             else if (now - pressedAt >= LongPress && deepest < LeftTouch + 0.13)
             {
@@ -382,9 +335,7 @@ public sealed class HandPointer
                 var near = 1.0;
                 // The fingers are snapping shut: this movement is the pinch pushing the hand, not the owner steering.
                 if (li < wasLeft - 0.1 && wasLeft < 8) near = 0.05;
-                if (near < 1) cx = cy = 0;
-                Coasting = cx != 0 || cy != 0;
-                Go(new(at.X + mx * gain * near + cx, at.Y + my * gain * near + cy));
+                Go(new(at.X + mx * gain * near, at.Y + my * gain * near));
                 reach.Add(new(near < 1 ? 0 : Math.Sqrt(mx * mx + my * my) / dt, at));
                 if (reach.Count > 150) reach.RemoveAt(0);
             }

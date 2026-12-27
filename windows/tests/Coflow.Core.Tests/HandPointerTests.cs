@@ -376,26 +376,16 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
-    /// <summary>From the owner: dots at the top of the screen made them lift the arm, and the hand left the picture.</summary>
+    /// <summary>On the desk the hand gets the pointer sooner, with half bent fingers. Lying still it moves nothing, and nothing runs on by itself.</summary>
     [Fact]
-    public void OnTheDeskThePointerGoesOnPastTheFieldAndTheHandStaysInThePicture()
+    public void OnTheDeskAHalfBentHandPointsAndStopsWhenItStops()
     {
-        RectD desk = new(-1920, 0, 3840, 1080); double most = 0, slowest = 0;
         for (var i = 0; i < 60; i++)
         {
-            var s = new Sim(i, desk) { Hand = new(640, 440), Cursor = new(1500, 1000) }; s.P.Desk = (1280, 720); s.Noise = 1; s.Shake = 0.4; s.Hold(0.8); Assert.True(s.P.Armed);
-            // Lying still inside: nothing moves by itself.
-            var c = s.Cursor; s.Hold(2); Assert.True(Math.Abs(s.Cursor.X - c.X) < 10 && Math.Abs(s.Cursor.Y - c.Y) < 10);
-            // To the top left, far away: push past the edge and wait there.
-            var h = s.Hand; s.Slide(-1.35, -0.85, 0.7); var t = s.T; while (s.Cursor.Y > 40 && s.T - t < 3) s.Tick(); slowest = Math.Max(slowest, s.T - t); Assert.True(s.Cursor.Y <= 40, $"top {s.Cursor.Y} {i}"); Assert.True(s.P.Coasting);
-            most = Math.Max(most, Math.Abs(s.Hand.Y - h.Y) / Sim.Size * 9.5);
-            // Coming back stops it at once and does not carry it back.
-            s.Slide(0.1, 0.12, 0.15); c = s.Cursor; s.Slide(1.0, 0.6, 0.6); Assert.True(!s.P.Coasting && s.Cursor.Y < 330, $"back {s.Cursor.Y} {i}");
-            s.Hold(0.4); s.Acts.Clear(); s.Pinch(); s.Hold(0.3); Assert.Equal(1, s.Count(HandActKind.LeftDown));
+            var s = new Sim(i) { Index = 0.6, Middle = 0.5, Ring = 0.45, Little = 0.5 }; s.P.OnDesk = true; s.Noise = 1; s.Shake = 0.4; s.Hold(0.5); Assert.True(s.P.Armed);
+            var c = s.Cursor; s.Hold(1.5); Assert.True(Math.Abs(s.Cursor.X - c.X) < 10 && Math.Abs(s.Cursor.Y - c.Y) < 10);
+            s.Slide(0, -0.8, 0.6); s.Hold(0.25); c = s.Cursor; s.Hold(1.5); Assert.True(Math.Abs(s.Cursor.Y - c.Y) < 10, $"runs on {s.Cursor.Y - c.Y}");
         }
-        log.WriteLine($"desk: from the bottom to the top with {most:0.0} cm forward, there after {slowest:0.0}s at most");
-        // Lying down near the rim is no wish to coast.
-        var e = new Sim(5, desk) { Hand = new(640, 120), Cursor = new(0, 500) }; e.P.Desk = (1280, 720); e.Hold(2.5); Assert.True(Math.Abs(e.Cursor.Y - 500) < 12 && !e.P.Coasting, $"{e.Cursor.Y}");
     }
 
     [Fact]

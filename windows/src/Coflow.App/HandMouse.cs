@@ -5,7 +5,7 @@ using static Coflow.App.Native;
 namespace Coflow.App;
 
 /// <summary>What the hand mouse sees right now, for the owner's eyes and for the practice numbers.</summary>
-internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World, bool Learning = false, RectD? Field = null, bool Coasting = false);
+internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World, bool Learning = false);
 
 /// <summary>
 /// The owner's hand as their mouse. Off until they turn it on. Its events carry their own mark, so the hooks count a hand's
@@ -70,7 +70,7 @@ internal sealed class HandMouse : IDisposable
     public HandMouse(Settings s) : this(s.HandSpeed, s.HandGains)
     {
         Sounds = s.HandSound; SoundStyle = s.HandSoundStyle;
-        deskCamera = s.DeskCamera; mirrored = s.DeskMirrored; if (deskCamera is not null) pointer.Speed = Math.Clamp(s.DeskReach, 0.4, 3);
+        deskCamera = s.DeskCamera; pointer.OnDesk = deskCamera is not null; mirrored = s.DeskMirrored; if (deskCamera is not null) pointer.Speed = Math.Clamp(s.DeskReach, 0.4, 3);
     }
 
     /// <summary>
@@ -278,7 +278,7 @@ internal sealed class HandMouse : IDisposable
             bool armed, holding;
             lock (door)
             {
-                var was = steering; pointer.Desk = deskCamera is null ? null : (p.Value.Width, p.Value.Height);
+                var was = steering;
                 // While the pointer still glides, where it is going is the truth, unless something else took it.
                 var real = Cursor;
                 var at = was && Math.Abs(real.X - sent.X) + Math.Abs(real.Y - sent.Y) <= 3 ? glide.At(double.MaxValue) : real;
@@ -291,7 +291,7 @@ internal sealed class HandMouse : IDisposable
                 else if (filling == 0 && Hold > 0) sound.HoldOff();
                 Hold = filling;
             }
-            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World, false, pointer.Field, pointer.Coasting));
+            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World));
         }
     }
 
