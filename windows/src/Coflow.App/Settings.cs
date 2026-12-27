@@ -39,8 +39,6 @@ internal sealed class Settings
     [JsonPropertyName("headAim")] public bool HeadAim { get; set; } = true;
     /// <summary>The head test: for each dot eight measurements of the face and where the dot was. Null: not done.</summary>
     [JsonPropertyName("headShown")] public double[][]? HeadShown { get; set; }
-    /// <summary>The same for the owner's latest clicks.</summary>
-    [JsonPropertyName("headClicked")] public double[][]? HeadClicked { get; set; }
     /// <summary>The desktop the head test was done on. On another one it would point to the wrong places.</summary>
     [JsonPropertyName("headDesk")] public string? HeadDesk { get; set; }
     /// <summary>Hand movement while the head aims. Separate, because then the hand only does the last bit.</summary>

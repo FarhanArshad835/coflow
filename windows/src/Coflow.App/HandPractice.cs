@@ -73,7 +73,7 @@ internal sealed class HandPractice : Window
     }
 
     private readonly Settings settings;
-    private void Keep() { if (mouse.HeadAims) { settings.HeadReach = mouse.Speed; settings.HeadClicked = mouse.HeadClicked ?? settings.HeadClicked; } else settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
+    private void Keep() { if (mouse.HeadAims) settings.HeadReach = mouse.Speed; else settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
 
     /// <summary>The dots are drawn, not buttons, so the practice says itself where the one to click is.</summary>
     private PointD? Beside(PointD at)
@@ -130,7 +130,7 @@ internal sealed class HandPractice : Window
     private void Welcome() => Say("Hand mouse practice",
         "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n" +
         "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: opens Coflow.\n\n" +
-        "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start." + (mouse.HeadAims ? "\n\nYour head aims: look at the dot and start with a small push of your hand. The pointer comes to you." : "") + "",
+        "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start." + (mouse.HeadAims ? "\n\nYour head aims: look at the dot and start with a small push of your hand. It starts after your first click, and only for places far away." : "") + "",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
 
     private HandLesson? lesson;
@@ -191,7 +191,7 @@ internal sealed class HandPractice : Window
     private void Look(HandView v)
     {
         // Points only while a round with the hand runs, to tune the steadiness.
-        if (way == "hand" && v.Points is { } q) lock (door) track.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.Time:0.0000},{v.LateMs:0.0},{(v.Armed ? 1 : 0)},{(v.Holding ? 1 : 0)},") + string.Join(",", q.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.X:0.00},{p.Y:0.00}"))) + string.Create(System.Globalization.CultureInfo.InvariantCulture, $",{v.Reach:0.00},{v.Pointer.X:0},{v.Pointer.Y:0},{goal.X:0},{goal.Y:0},{goalSize:0}"));
+        if (way == "hand" && v.Points is { } q) lock (door) track.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.Time:0.0000},{v.LateMs:0.0},{(v.Armed ? 1 : 0)},{(v.Holding ? 1 : 0)},") + string.Join(",", q.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.X:0.00},{p.Y:0.00}"))) + string.Create(System.Globalization.CultureInfo.InvariantCulture, $",{v.Reach:0.00},{v.Pointer.X:0},{v.Pointer.Y:0},{goal.X:0},{goal.Y:0},{goalSize:0},{v.Look?.X ?? -9999:0},{v.Look?.Y ?? -9999:0},{v.Jumps}"));
         byHand = v.Armed || v.Holding;
         Dispatcher.BeginInvoke(() =>
         {

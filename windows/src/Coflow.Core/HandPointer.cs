@@ -4,8 +4,9 @@ namespace Coflow.Core;
 public readonly record struct HandFrame(double Time, IReadOnlyList<PointD>? Points);
 
 /// <summary>Pressed: a pinch was seen. Nothing is clicked yet, but the owner should hear it at once.</summary>
+/// Jump: like Move, but far and at once, because the head pointed there.
 /// Call: the call sign, thumb and little finger out, held for a moment.
-public enum HandActKind { Move, Pressed, LeftDown, LeftUp, RightClick, Wheel, Call }
+public enum HandActKind { Move, Pressed, LeftDown, LeftUp, RightClick, Wheel, Call, Jump }
 
 /// <summary>What the mouse should do. At is where the pointer is for it. Wheel is in Windows wheel units.</summary>
 public readonly record struct HandAct(HandActKind Kind, PointD At, int Wheel = 0);
@@ -88,11 +89,13 @@ public sealed class HandPointer
     /// <summary>Where the owner's head points right now, set before each step. Null: not known, or not steady.</summary>
     public PointD? Look { get; set; }
     /// <summary>Jumps shorter than this are left to the hand: the head is not exact enough to help there.</summary>
-    public double LookFar { get; set; } = 380;
+    public double LookFar { get; set; } = 500;
     /// <summary>How often the head brought the pointer near.</summary>
     public int Jumps { get; private set; }
     private const double Onset = 0.05, OnsetTime = 0.35, LateTime = 0.9, Travelling = 0.5, Calm = 0.16;
     private PointD restedAt; private double restedTime = double.NegativeInfinity, jumped = double.NegativeInfinity, fastest; private bool asked; private int calmly;
+    /// <summary>Where the head pointed at the last click or jump. A head that has not turned since asks for nothing.</summary>
+    private PointD? lookFrom; private double pushX, pushY, paced;
 
     /// <summary>
     /// The hand starts off after a rest, toward the side where the head already points, and that is far away: then the pointer
@@ -107,11 +110,14 @@ public sealed class HandPointer
         fastest = Math.Max(fastest, speed); var since = now - restedTime;
         if (asked || since > LateTime || since > OnsetTime && (speed < Travelling || speed < 0.75 * fastest)) return null;
         double dx = smooth.X - restedAt.X, dy = smooth.Y - restedAt.Y, way = Math.Sqrt(dx * dx + dy * dy);
-        if (way < Onset || Look is not { } look || now - lastDownAt < DoubleClick || now - jumped < 0.5) return null;
+        if (way < Onset || Look is not { } look || lookFrom is not { } from || now - lastDownAt < DoubleClick || now - jumped < 0.5) return null;
         double lx = look.X - at.X, ly = look.Y - at.Y, far = Math.Sqrt(lx * lx + ly * ly);
         // Not decided yet: the head may still be on its way.
         if (far < LookFar || (dx * lx + dy * ly) / (way * far) < 0.35) return null;
-        asked = true; jumped = now; Jumps++;
+        // The turn itself has to go there, and most of the way. Otherwise the hand is close already and knows better.
+        double tx = look.X - from.X, ty = look.Y - from.Y, turn = Math.Sqrt(tx * tx + ty * ty);
+        if (turn < 0.55 * far || (tx * lx + ty * ly) / (turn * far) < 0.6) return null;
+        asked = true; jumped = now; Jumps++; lookFrom = look; (pushX, pushY) = (dx / way, dy / way);
         return Clamp(look);
     }
 
@@ -215,7 +221,7 @@ public sealed class HandPointer
     private void Click(List<HandAct> acts)
     {
         var to = Help?.Invoke(at) is { } better ? Clamp(better) : at;
-        Gains.Learn(reach, to); reach.Clear();
+        Gains.Learn(reach, to); reach.Clear(); lookFrom = Look ?? lookFrom;
         if (to != at) { at = to; acts.Add(new(HandActKind.Move, at)); }
         acts.Add(new(HandActKind.LeftDown, at)); acts.Add(new(HandActKind.LeftUp, at));
     }
@@ -298,7 +304,10 @@ public sealed class HandPointer
         double mx = 0, my = 0;
         if (off > Slack) { var k = (off - Slack) / off; mx = ox * k; my = oy * k; }
         slacked = new(slacked.X + mx, slacked.Y + my);
-        var gain = Gain(Math.Sqrt(mx * mx + my * my) / dt);
+        // Thirty pictures a second make the hand's speed uneven, and a pointer that follows every bit of that feels jerky. It gathers
+        // speed over a few pictures and loses it almost at once, so stopping stays exact.
+        var pace = Math.Sqrt(mx * mx + my * my) / dt; paced += (pace > paced ? 0.45 : 0.8) * (pace - paced);
+        var gain = Gain(paced);
 
         var acts = new List<HandAct>();
         void Go(PointD to) { to = Clamp(to); if (to != at) { at = to; acts.Add(new(HandActKind.Move, at)); } }
@@ -362,11 +371,12 @@ public sealed class HandPointer
                 if (Jump(now, smooth, Math.Sqrt(mx * mx + my * my) / dt) is { } there)
                 {
                     // What the hand did to get going was meant for the whole way, not for the last bit.
-                    at = there; acts.Add(new(HandActKind.Move, at)); past.Clear(); reach.Clear();
+                    at = there; acts.Add(new(HandActKind.Jump, at)); past.Clear(); reach.Clear();
                 }
-                // The push that called the jump runs out, and must not carry the pointer past its place.
-                if (now - jumped < 0.3) near *= 0.25;
-                Go(new(at.X + mx * gain * near, at.Y + my * gain * near));
+                double gx = mx, gy = my;
+                // The push that called the jump runs out, and must not carry the pointer past its place. Any other way the hand is free at once.
+                if (now - jumped < 0.3 && gx * pushX + gy * pushY is > 0 and var on) { gx -= 0.8 * on * pushX; gy -= 0.8 * on * pushY; }
+                Go(new(at.X + gx * gain * near, at.Y + gy * gain * near));
                 if (now - jumped >= 0.3) reach.Add(new(near < 1 ? 0 : Math.Sqrt(mx * mx + my * my) / dt, at));
                 if (reach.Count > 150) reach.RemoveAt(0);
             }
@@ -416,13 +426,15 @@ public sealed class HandPointer
 /// <summary>Fills in the pointer's way between two camera pictures, so 30 pictures a second do not look like 30 jumps.</summary>
 public sealed class HandGlide
 {
-    private PointD from, to; private double start;
+    private PointD from, to; private double start, length = Time;
     private const double Time = 0.028;
     public void Reset(PointD p) { from = to = p; start = double.NegativeInfinity; }
-    public void Aim(PointD p, double now) { from = At(now); to = p; start = now; }
+    /// <summary>A jump takes a moment, so the eye can follow it.</summary>
+    public const double JumpTime = 0.11;
+    public void Aim(PointD p, double now, double time = Time) { from = At(now); to = p; start = now; length = time; }
     public PointD At(double now)
     {
-        var t = Math.Clamp((now - start) / Time, 0, 1);
+        var t = Math.Clamp((now - start) / length, 0, 1); if (length > Time) t = t * t * (3 - 2 * t);
         return new(from.X + (to.X - from.X) * t, from.Y + (to.Y - from.Y) * t);
     }
 }

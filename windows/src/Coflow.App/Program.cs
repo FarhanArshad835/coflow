@@ -382,7 +382,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     private void StopHand()
     {
         practice?.Close();
-        if (hand is not null) { Settings.HandGains = hand.Learned; Settings.HeadClicked = hand.HeadClicked ?? Settings.HeadClicked; Settings.Save(); }
+        if (hand is not null) { Settings.HandGains = hand.Learned; Settings.Save(); }
         ring?.Close(); ring = null;
         hand?.Dispose(); hand = null;
         tray?.SetHand(false);

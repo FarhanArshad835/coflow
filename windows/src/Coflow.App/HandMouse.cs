@@ -5,7 +5,7 @@ using static Coflow.App.Native;
 namespace Coflow.App;
 
 /// <summary>What the hand mouse sees right now, for the owner's eyes and for the practice numbers.</summary>
-internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World);
+internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs, double Reach, PointD Pointer, double Sure, float[]? World, PointD? Look = null, int Jumps = 0);
 
 /// <summary>
 /// The owner's hand as their mouse. Off until they turn it on. Its events carry their own mark, so the hooks count a hand's
@@ -70,14 +70,13 @@ internal sealed class HandMouse : IDisposable
     public HandMouse(Settings s) : this(s.HandSpeed, s.HandGains)
     {
         Sounds = s.HandSound; SoundStyle = s.HandSoundStyle;
-        if (s.HeadAim && s.HeadShown is { Length: >= 8 } dots && s.HeadDesk == Desk) { headDots = dots; headClicks = s.HeadClicked; pointer.Speed = Math.Clamp(s.HeadReach, 0.4, 3); }
+        if (s.HeadAim && s.HeadShown is { Length: >= 8 } dots && s.HeadDesk == Desk) { headDots = dots; pointer.Speed = Math.Clamp(s.HeadReach, 0.4, 3); }
     }
 
     // Read by the camera's thread when it starts, so it is all there before the first picture.
-    private double[][]? headDots, headClicks; private volatile HeadAim? head;
+    private double[][]? headDots; private volatile HeadAim? head; private double jumpEnds;
     /// <summary>The head brings the pointer near.</summary>
     public bool HeadAims => headDots is not null;
-    public double[][]? HeadClicked => head?.Clicked;
     public int Jumps => pointer.Jumps;
     /// <summary>The monitors as they stand, as text.</summary>
     public static string Desk => $"{GetSystemMetrics(SM_XVIRTUALSCREEN)},{GetSystemMetrics(SM_YVIRTUALSCREEN)},{GetSystemMetrics(SM_CXVIRTUALSCREEN)},{GetSystemMetrics(SM_CYVIRTUALSCREEN)}";
@@ -134,7 +133,9 @@ internal sealed class HandMouse : IDisposable
     {
         foreach (var a in acts)
         {
-            if (a.Kind == HandActKind.Move) { glide.Aim(a.At, HandCamera.Now); continue; }
+            // While a jump is still on its way, small movements only change where it ends.
+            if (a.Kind == HandActKind.Jump) { jumpEnds = HandCamera.Now + HandGlide.JumpTime; glide.Aim(a.At, HandCamera.Now, HandGlide.JumpTime); continue; }
+            if (a.Kind == HandActKind.Move) { var left = jumpEnds - HandCamera.Now; glide.Aim(a.At, HandCamera.Now, Math.Max(0.028, left)); continue; }
             if (a.Kind == HandActKind.Call)
             {
                 Happened = (HandActKind.RightClick, HandCamera.Now); if (sounds) sound.Menu(Side(a.At));
@@ -190,7 +191,7 @@ internal sealed class HandMouse : IDisposable
             using var model = new HandModel();
             await using var camera = new HandCamera();
             await camera.Open();
-            if (headDots is { } dots) try { var h = new HeadAim(dots, headClicks); if (h.Ready) head = h; else h.Dispose(); } catch (Exception e) { Log("head aim", e); }
+            if (headDots is { } dots) try { var h = new HeadAim(dots); if (h.Ready) head = h; else h.Dispose(); } catch (Exception e) { Log("head aim", e); }
             AppLog.Info("hand", $"camera {camera.Name}");
             await Task.Factory.StartNew(() => Look(model, camera), stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
@@ -222,7 +223,7 @@ internal sealed class HandMouse : IDisposable
             if (now - hand > 10 && !model.Following && ++n % 5 != 0) continue;
             var points = model.Find(p.Value);
             if (points is not null) hand = now;
-            var look = points is not null ? head?.See(p.Value) : null;
+            var look = points is not null ? head?.See(p.Value, points) : null;
             bool armed, holding;
             lock (door)
             {
@@ -241,7 +242,7 @@ internal sealed class HandMouse : IDisposable
                 else if (filling == 0 && Hold > 0) sound.HoldOff();
                 Hold = filling;
             }
-            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World));
+            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World, look, pointer.Jumps));
         }
     }
 

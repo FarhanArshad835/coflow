@@ -155,7 +155,7 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         {
             var s = Ready(i, desk); s.Noise = 1.3; s.Shake = 0.5; s.Cursor = new(s.R.Next(-1800, 1800), s.R.Next(80, 1000)); s.Tick(); s.Hold(0.4);
             PointD t; do t = new(s.R.Next(-1800, 1800), s.R.Next(80, 1000)); while (Math.Abs(t.X - s.Cursor.X) < 700);
-            s.Gentle = way.EndsWith("small push"); if (way != "without the head") s.P.Look = new(t.X + 130 * s.Gauss(), t.Y + 110 * s.Gauss()); s.Travel = 0;
+            s.Gentle = way.EndsWith("small push"); if (way != "without the head") s.P.Look = s.Cursor; s.Pinch(); s.Hold(0.8); if (way != "without the head") s.P.Look = new(t.X + 130 * s.Gauss(), t.Y + 110 * s.Gauss()); s.Travel = 0;
             s.Reach(t, 9); travel.Add(s.Travel * 9.5); jumped += Math.Min(1, s.P.Jumps); s.Acts.Clear(); s.Pinch(); s.Hold(0.3);
             var d = s.Acts.Where(a => a.A.Kind == HandActKind.LeftDown).ToList(); if (d.Count == 1 && Math.Abs(d[0].A.At.X - t.X) <= 15 && Math.Abs(d[0].A.At.Y - t.Y) <= 15) hit++;
         }
@@ -173,7 +173,10 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         for (var i = 0; i < 60; i++)
         {
             // Reading: the head goes everywhere, the hand rests.
-            var s = Ready(i, desk); s.Noise = 1.3; s.Shake = 0.5; var c = s.Cursor;
+            var s = Ready(i, desk); s.Noise = 1.3; s.Shake = 0.5;
+            // Before the first click it is not known how the owner sits, so nothing jumps.
+            s.P.Look = new(1800, 540); s.Hold(0.4); s.Slide(0.4, 0, 0.4); Assert.True(s.P.Jumps == 0, $"no click yet {i}");
+            s.P.Look = s.Cursor; s.Hold(0.4); s.Pinch(); s.Hold(0.8); var c = s.Cursor;
             for (var k = 0; k < 300; k++) { if (k % 12 == 0) s.P.Look = new(s.R.Next(-1900, 1900), s.R.Next(0, 1080)); s.Tick(); }
             Assert.True(s.P.Jumps == 0, $"reading {i}"); Assert.True(Math.Abs(s.Cursor.X - c.X) < 15);
             // Close work: the head is near the pointer. The other way: the hand goes left while the head looks right.
@@ -182,6 +185,8 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
             // The head arrives late, half a second after the hand set off: it still helps. But not when the hand is about to arrive.
             s.P.Look = null; s.Hold(0.5); s.Slide(-0.35, 0, 0.5); s.P.Look = new(-1850, s.Cursor.Y); var before = s.P.Jumps; s.Slide(-0.2, 0, 0.27); Assert.True(s.P.Jumps == before + 1, $"late {i}");
             s.P.Look = null; s.Hold(0.6); s.Slide(0.35, 0, 0.5); s.Slide(0.03, 0, 0.12); s.P.Look = new(1800, 540); s.Slide(0.05, 0, 0.25); Assert.True(s.P.Jumps == before + 1, $"arriving {i}"); var had = s.P.Jumps;
+            // From a real round: nearly there, the head has not turned, but its point is 900 px off. The hand is left alone.
+            s.P.Look = new(s.Cursor.X + 900, s.Cursor.Y); s.Hold(0.4); s.Pinch(); s.Hold(0.8); s.Slide(0.25, 0, 0.4); Assert.True(s.P.Jumps == had, $"nearly there {i}");
             // Dragging never jumps, or a file would land where the owner only glanced.
             s.Hold(0.5); s.Left = 0.6; s.Tick(); s.Left = 1; s.Hold(0.1); s.P.Look = new(-1800, 540); s.Slide(-0.6, 0, 0.6); Assert.True(s.Down); Assert.True(s.P.Jumps == had, $"drag {i}");
             s.Left = 0.3; s.Tick(); s.Left = 0; s.Hold(0.3);
@@ -392,6 +397,20 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
             // A fist, an open hand, scrolling and pinching never call.
             s.Acts.Clear(); s.Little = 0; s.Hold(0.8); s.Index = s.Middle = 1; s.Slide(0, 0.3, 0.8); s.Ring = s.Little = 1; s.Hold(1); s.Pinch(); s.Hold(0.4); Assert.Equal(0, s.Count(HandActKind.Call));
         }
+    }
+
+    /// <summary>An even movement of the hand is an even movement of the pointer, also with an uneven camera.</summary>
+    [Fact]
+    public void ThePointerDoesNotJerk()
+    {
+        var uneven = new List<double>();
+        for (var i = 0; i < 60; i++)
+        {
+            var s = Ready(i); s.Noise = 1.3; s.Shake = 0.5; s.Cursor = new(300, 540); s.Tick(); var steps = new List<double>(); var was = s.Cursor.X;
+            for (var k = 0; k < 24; k++) { s.Hand = new(s.Hand.X + 0.025 * Sim.Size, s.Hand.Y); s.Tick(); if (k >= 9) steps.Add(s.Cursor.X - was); was = s.Cursor.X; }
+            var mean = steps.Average(); uneven.Add(Math.Sqrt(steps.Average(x => (x - mean) * (x - mean))) / mean);
+        }
+        log.WriteLine($"steps differ by {uneven.Average() * 100:0}% in an even movement"); Assert.True(uneven.Average() < 0.35, $"{uneven.Average()}");
     }
 
     [Fact]

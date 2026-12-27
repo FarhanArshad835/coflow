@@ -53,7 +53,7 @@ internal static class HandCheck
     /// <summary>The head test alone.</summary>
     public static int Head()
     {
-        var ui = new Thread(() => { var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; app.Startup += (_, _) => { var t = new HeadTest(); t.Closed += () => app.Shutdown(); t.Learned += dots => { var s = Settings.Load(); s.HeadShown = dots; s.HeadClicked = null; s.HeadDesk = HandMouse.Desk; s.Save(); }; }; app.Run(); });
+        var ui = new Thread(() => { var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; app.Startup += (_, _) => { var t = new HeadTest(); t.Closed += () => app.Shutdown(); t.Learned += dots => { var s = Settings.Load(); s.HeadShown = dots; s.HeadDesk = HandMouse.Desk; s.Save(); }; }; app.Run(); });
         ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join(); return 0;
     }
 
@@ -69,7 +69,7 @@ internal static class HandCheck
         var seen = dots.Select(d => HeadAim.Back(d)!.Value).ToList(); var miss = HeadFit.Misses(seen).Select(m => Math.Sqrt(m.X * m.X + m.Y * m.Y)).Order().ToList();
         Console.WriteLine($"{dots.Count} dots, typical miss {miss[miss.Count / 2]:0} px, most {miss[(int)(miss.Count * 0.85)]:0} px, desktop {HandMouse.Desk}");
         if (dots.Count < 24 || miss[miss.Count / 2] > 400) return 1;
-        var s = Settings.Load(); s.HeadShown = dots.ToArray(); s.HeadClicked = null; s.HeadDesk = HandMouse.Desk; s.Save(); return 0;
+        var s = Settings.Load(); s.HeadShown = dots.ToArray(); s.HeadDesk = HandMouse.Desk; s.Save(); return 0;
     }
 
     /// <summary>Only numbers: how fast a face is found and how steady its points are.</summary>
