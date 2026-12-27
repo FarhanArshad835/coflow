@@ -46,7 +46,7 @@ internal sealed class HandPractice : Window
         mouse.Seen += Look;
         mouse.Failed += Gone;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
-        Closed += (_, _) => { mouse.Seen -= Look; mouse.Failed -= Gone; mine?.Dispose(); Save(); };
+        Closed += (_, _) => { closing = true; lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; mine?.Dispose(); Save(); };
         Welcome();
     }
 
@@ -85,7 +85,24 @@ internal sealed class HandPractice : Window
         "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n" +
         "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click. Keep them together to drag.\nTouch thumb and middle finger: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\n\n" +
         "Typing or touching the real mouse always takes over. Escape closes this window. Try it freely, then start.",
-        ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
+        ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
+
+    private HandLesson? lesson;
+
+    private void Teach()
+    {
+        way = null; card.Visibility = Visibility.Collapsed; dot.Visibility = Visibility.Collapsed;
+        lesson = new HandLesson(field, mouse, (whole, n) =>
+        {
+            lesson = null;
+            if (closing) return;
+            Say(whole && n > 1500 ? "Thank you" : "Not enough yet", whole && n > 1500 ? $"{n} moments of your hand are saved on this PC, as points and not as pictures." : "The camera lost your hand too often. Try once more with more light on your hand.",
+                ("Teach it again", Teach), ("Start with my hand", () => Begin("hand")), ("Close", Close));
+        });
+        lesson.Start();
+    }
+
+    private bool closing;
 
     private void Begin(string with)
     {
