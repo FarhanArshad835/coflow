@@ -195,7 +195,18 @@ internal sealed class HandModel : IDisposable
         to[2] = Math.Clamp((l + 2.017f * u) / 255, 0, 1);
     }
 
-    private Look? Palm(CameraPicture p)
+    private Look? other;
+    /// <summary>Is there a second hand? Where its palm is, or null. As slow as searching, so not for every picture.</summary>
+    public PointD? Other(CameraPicture p, PointD[] current)
+    {
+        PointD middle = new((current[0].X + current[9].X) / 2, (current[0].Y + current[9].Y) / 2);
+        var size = Math.Sqrt(Math.Pow(current[9].X - current[0].X, 2) + Math.Pow(current[9].Y - current[0].Y, 2));
+        other = Palm(p, middle, size * 1.1); return other is { } o ? new(o.X, o.Y) : null;
+    }
+    /// <summary>Follow the second hand from now on.</summary>
+    public void Take() { if (other is { } o) look = o; other = null; }
+
+    private Look? Palm(CameraPicture p, PointD not = default, double around = 0)
     {
         const int S = 192;
         double k = (double)Math.Max(p.Width, p.Height) / S, px = (S - p.Width / k) / 2, py = (S - p.Height / k) / 2;
@@ -210,6 +221,12 @@ internal sealed class HandModel : IDisposable
             }
         var found = palm.Run();
         var boxes = found.First(f => f.Length == anchors.Length * 18); var scores = found.First(f => f.Length == anchors.Length);
+        if (around > 0)
+            for (var i = 0; i < scores.Length; i++)
+            {
+                double x = ((boxes[i * 18] / S + anchors[i].X) * S - px) * k, y = ((boxes[i * 18 + 1] / S + anchors[i].Y) * S - py) * k;
+                if ((x - not.X) * (x - not.X) + (y - not.Y) * (y - not.Y) < around * around) scores[i] = -60;
+            }
         var best = 0; for (var i = 1; i < scores.Length; i++) if (scores[i] > scores[best]) best = i;
         static double Chance(float s) => 1 / (1 + Math.Exp(-Math.Clamp(s, -60, 60)));
         if (Chance(scores[best]) < 0.6) return null;

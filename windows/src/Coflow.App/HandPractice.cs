@@ -75,7 +75,8 @@ internal sealed class HandPractice : Window
     }
 
     private readonly Settings settings;
-    private void Keep() { if (mouse.OnDesk) settings.DeskReach = mouse.Speed; else settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
+    private CheckBox? mirror;
+    private void Keep() { if (mouse.OnDesk) { settings.DeskReach = mouse.Speed; settings.DeskMirrored = mouse.Mirrored; } else settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
 
     /// <summary>The dots are drawn, not buttons, so the practice says itself where the one to click is.</summary>
     private PointD? Beside(PointD at)
@@ -118,8 +119,9 @@ internal sealed class HandPractice : Window
         row.Children.Add(desk);
         if (mouse.OnDesk)
         {
-            var swap = new CheckBox { Content = "Swap left and right", IsChecked = mouse.Swap, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0) };
-            swap.Click += (_, _) => { mouse.Swap = settings.DeskSwap = swap.IsChecked == true; settings.Save(); };
+            var swap = new CheckBox { Content = "Mirrored picture (swaps left and right)", IsChecked = mouse.Mirrored == true, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0) };
+            swap.Click += (_, _) => { mouse.Mirrored = settings.DeskMirrored = swap.IsChecked == true; settings.Save(); };
+            mirror = swap;
             row.Children.Add(swap);
         }
         _ = Offer();
@@ -146,7 +148,7 @@ internal sealed class HandPractice : Window
     private bool leaving;
 
     private void Welcome() => Say("Hand mouse practice",
-        (mouse.OnDesk ? "Lay your hand on the desk under the phone, as on a mouse, fingers away from you.\n\n" : "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n") +
+        (mouse.OnDesk ? "Lay your hand on the desk under the phone, as on a mouse, fingers away from you. Either hand works: rest one and move the other to change.\n\n" : "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n") +
         "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: opens Coflow.\n\n" +
         "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start.",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
@@ -213,7 +215,8 @@ internal sealed class HandPractice : Window
         byHand = v.Armed || v.Holding;
         Dispatcher.BeginInvoke(() =>
         {
-            state.Text = v.Points is null ? "No hand in view" : v.Holding ? "Holding" : v.Armed ? "Your hand has the pointer" : "Hand seen: hold it open and still";
+            state.Text = v.Points is null ? "No hand in view" : v.Holding ? "Holding" : v.Armed ? mouse.RightHand switch { true => "Your right hand has the pointer", false => "Your left hand has the pointer", _ => "Your hand has the pointer" } : "Hand seen: hold it open and still";
+            if (mirror is not null && mouse.Mirrored is { } m && mirror.IsChecked != m) mirror.IsChecked = m;
             ghost.Children.Clear();
             if (v.Points is not { } p) return;
             var brush = v.Holding ? Brushes.Orange : v.Armed ? Brushes.LightGreen : Brushes.Gray;

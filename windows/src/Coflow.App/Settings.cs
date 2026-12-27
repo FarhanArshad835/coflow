@@ -37,8 +37,8 @@ internal sealed class Settings
     [JsonPropertyName("handSoundStyle")] public string HandSoundStyle { get; set; } = HandSynth.Names[0];
     /// <summary>Part of the name of a camera that looks down on the desk, for the hand. Null: the hand is shown to the laptop's own camera.</summary>
     [JsonPropertyName("deskCamera")] public string? DeskCamera { get; set; }
-    /// <summary>Left and right are swapped by hand, for a left hand or when the thumb was read wrong.</summary>
-    [JsonPropertyName("deskSwap")] public bool DeskSwap { get; set; }
+    /// <summary>The desk camera's app sends a mirrored picture. It belongs to the camera and not to the hand: a left hand looks just like a mirrored right one. Null: not known yet.</summary>
+    [JsonPropertyName("deskMirrored")] public bool? DeskMirrored { get; set; }
     /// <summary>Hand movement on the desk. Separate, because a resting hand moves less than one in the air.</summary>
     [JsonPropertyName("deskReach")] public double DeskReach { get; set; } = 1.5;
     /// <summary>What the hand mouse learned about its owner's speed (HandGain). Null: nothing yet.</summary>

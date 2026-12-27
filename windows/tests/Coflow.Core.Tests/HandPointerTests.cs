@@ -13,7 +13,7 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         public PointD Cursor = new(960, 540), Hand = new(640, 360);
         public double T, Index = 1, Middle = 1, Ring = 1, Little = 1, Left, Right, Noise = 0.8, Shake, Lose; private double wx, wy;
         public readonly List<(double T, HandAct A)> Acts = new();
-        public bool Down;
+        public bool Down, LeftHand;
         public Sim(int seed, RectD? desk = null) { R = new Random(seed); P = new(desk ?? Screen); }
         public double Travel;
         /// <summary>The hand speed that moves the pointer this many pixels a second: what a person learns in a minute.</summary>
@@ -25,7 +25,7 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
             var p = new PointD[21];
             // The whole hand wobbles too: muscles, and a model that errs the same way for a while.
             wx = 0.8 * wx + 0.6 * Shake * Gauss(); wy = 0.8 * wy + 0.6 * Shake * Gauss();
-            void Set(int i, double x, double y) => p[i] = new(Hand.X + wx + x * Size + Gauss() * Noise, Hand.Y + wy + y * Size + Gauss() * Noise);
+            void Set(int i, double x, double y) => p[i] = new(Hand.X + wx + (LeftHand ? -x : x) * Size + Gauss() * Noise, Hand.Y + wy + y * Size + Gauss() * Noise);
             // Folded all the way for the call sign: the tips come back to the palm.
             void Finger(int k, double x, double open)
             {
@@ -357,6 +357,23 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
             var mean = steps.Average(); uneven.Add(Math.Sqrt(steps.Average(x => (x - mean) * (x - mean))) / mean);
         }
         log.WriteLine($"steps differ by {uneven.Average() * 100:0}% in an even movement"); Assert.True(uneven.Average() < 0.35, $"{uneven.Average()}");
+    }
+
+    /// <summary>The owner uses one hand or the other. Every rule has to hold for the mirror image, and changing hands moves and clicks nothing.</summary>
+    [Fact]
+    public void EitherHandWorksAndChangingHandsDoesNothing()
+    {
+        for (var i = 0; i < 60; i++)
+        {
+            var s = new Sim(i) { LeftHand = true }; s.Hold(0.7); Assert.True(s.P.Armed); s.Noise = 1.2;
+            var c = s.Cursor; s.Slide(0.5, 0, 0.5); s.Hold(0.3); Assert.True(s.Cursor.X - c.X > 100); s.Acts.Clear();
+            s.Pinch(); s.Hold(0.3); Assert.Equal(1, s.Count(HandActKind.LeftDown));
+            foreach (var q in new[] { 0.3, 0.6, 0.85 }) { s.Left = q; s.Tick(); } s.Hold(1); s.Left = 0; s.Hold(0.4); Assert.Equal(1, s.Count(HandActKind.RightClick));
+            // The other hand, somewhere else, takes over, as the app tells it.
+            c = s.Cursor; s.Acts.Clear(); s.P.Yield(s.T, 0); s.LeftHand = false; s.Hand = new(s.Hand.X - 400, s.Hand.Y + 60); s.Hold(0.8);
+            Assert.True(s.P.Armed); Assert.True(Math.Abs(s.Cursor.X - c.X) < 5, $"{s.Cursor.X - c.X}"); Assert.DoesNotContain(s.Acts, a => a.A.Kind != HandActKind.Move);
+            s.Pinch(); s.Hold(0.3); Assert.Equal(1, s.Count(HandActKind.LeftDown));
+        }
     }
 
     [Fact]

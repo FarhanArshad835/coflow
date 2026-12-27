@@ -70,12 +70,17 @@ internal sealed class HandMouse : IDisposable
     public HandMouse(Settings s) : this(s.HandSpeed, s.HandGains)
     {
         Sounds = s.HandSound; SoundStyle = s.HandSoundStyle;
-        deskCamera = s.DeskCamera; Swap = s.DeskSwap; if (deskCamera is not null) pointer.Speed = Math.Clamp(s.DeskReach, 0.4, 3);
+        deskCamera = s.DeskCamera; mirrored = s.DeskMirrored; if (deskCamera is not null) pointer.Speed = Math.Clamp(s.DeskReach, 0.4, 3);
     }
 
-    /// <summary>Left and right the other way round than the thumb says.</summary>
-    public bool Swap { get => swap; set => swap = value; }
-    private volatile bool swap;
+    /// <summary>
+    /// Whether the desk camera's picture is a mirror. Learned once, from the first hand that lies still, taken for a right one;
+    /// after that it never changes by itself, so either hand can be used.
+    /// </summary>
+    public bool? Mirrored { get { lock (door) return mirrored; } set { lock (door) mirrored = value; } }
+    private bool? mirrored;
+    /// <summary>The hand that has the pointer is the right one. Null: not sure.</summary>
+    public bool? RightHand { get; private set; }
     private string? deskCamera;
     /// <summary>The hand lies on the desk under a camera of its own.</summary>
     public bool OnDesk => deskCamera is not null;
@@ -202,7 +207,7 @@ internal sealed class HandMouse : IDisposable
     private void Look(HandModel model, HandCamera camera)
     {
         Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
-        double hand = HandCamera.Now, picture = HandCamera.Now; var n = 0; var turn = -1; var mirrored = false; var ways = new List<double>(); var thumbs = new List<double>(); PointD wrist = default;
+        double hand = HandCamera.Now, picture = HandCamera.Now; var n = 0; var turn = -1; var ways = new List<double>(); var thumbs = new List<double>(); PointD wrist = default; double moved = 0, asked = 0; PointD? second = null; var sides = new List<double>();
         while (!stop.IsCancellationRequested)
         {
             var p = camera.Next(200); var now = HandCamera.Now;
@@ -216,27 +221,54 @@ internal sealed class HandMouse : IDisposable
             picture = now;
             // Nobody there for a while: look a few times a second, which costs next to nothing.
             if (now - hand > 10 && !model.Following && ++n % 5 != 0) continue;
-            if (deskCamera is not null) p = p.Value with { Above = true, Turn = Math.Max(0, turn), Flip = turn >= 0 && mirrored != swap };
+            if (deskCamera is not null) p = p.Value with { Above = true, Turn = Math.Max(0, turn), Flip = turn >= 0 && Mirrored == true };
             var points = model.Find(p.Value);
             if (deskCamera is not null && points is { } lies)
             {
                 // However the phone lies: the fingers of a hand at rest point away from its owner. A hand that is still coming in says nothing.
                 double size = Math.Max(1, Math.Sqrt(Math.Pow(lies[9].X - lies[0].X, 2) + Math.Pow(lies[9].Y - lies[0].Y, 2))), far = Math.Sqrt(Math.Pow(lies[0].X - wrist.X, 2) + Math.Pow(lies[0].Y - wrist.Y, 2)) / size;
-                wrist = lies[0]; if (far > 0.06) { ways.Clear(); thumbs.Clear(); }
+                if (far > 0.06) { ways.Clear(); thumbs.Clear(); }
                 ways.Add(Math.Atan2(lies[9].X - lies[0].X, lies[0].Y - lies[9].Y) * 180 / Math.PI); thumbs.Add(CameraPicture.ThumbSide(lies));
                 // Averaged as directions, since 179 and -179 are neighbours.
                 double Way() => Math.Atan2(ways.Average(a => Math.Sin(a * Math.PI / 180)), ways.Average(a => Math.Cos(a * Math.PI / 180))) * 180 / Math.PI;
                 if (turn < 0 && ways.Count >= 20)
                 {
-                    var thumb = thumbs.Order().ElementAt(thumbs.Count / 2); mirrored = thumb > 0;
-                    // A right arm comes from the right, so its resting hand points a little to the left.
-                    turn = CameraPicture.TurnFor(Way() + (mirrored ? -20 : 20));
-                    AppLog.Info("hand", $"desk camera turned by {turn * 90} degrees, {(mirrored ? "mirrored" : "not mirrored")} (fingers {Way():0}, thumb {thumb:0.00})"); model.Forget(); ways.Clear(); thumbs.Clear(); continue;
+                    var thumb = thumbs.Order().ElementAt(thumbs.Count / 2); Mirrored ??= thumb > 0;
+                    // A right arm comes from the right, so its resting hand points a little to the left. A left one the other way.
+                    var right = thumb > 0 == Mirrored; turn = CameraPicture.TurnFor(Way() + (right != Mirrored ? 20 : -20));
+                    AppLog.Info("hand", $"desk camera turned by {turn * 90} degrees, {(Mirrored == true ? "mirrored" : "not mirrored")}, {(right ? "right" : "left")} hand (fingers {Way():0}, thumb {thumb:0.00})"); model.Forget(); ways.Clear(); thumbs.Clear(); continue;
                 }
                 // The phone was moved, or the first look was wrong: a hand that lies sideways for two seconds is asked again.
                 if (turn >= 0 && ways.Count >= 60) { if (Math.Abs(Way()) > 70 && !down) { turn = -1; model.Forget(); } ways.Clear(); thumbs.Clear(); }
             }
             if (deskCamera is not null && turn < 0) continue;
+            if (points is { } mine)
+            {
+                double size = Math.Max(1, Math.Sqrt(Math.Pow(mine[9].X - mine[0].X, 2) + Math.Pow(mine[9].Y - mine[0].Y, 2))), far = Math.Sqrt(Math.Pow(mine[0].X - wrist.X, 2) + Math.Pow(mine[0].Y - wrist.Y, 2)) / size;
+                wrist = mine[0]; if (far > 0.03) moved = now;
+                // Which hand it is, and whether it became the other one. In a picture that is right way round, a right hand under a
+                // camera has its thumb on the left; the laptop's camera shows the palm, like a mirror, and there it is the same.
+                sides.Add(CameraPicture.ThumbSide(mine)); if (sides.Count > 9) sides.RemoveAt(0);
+                if (sides.Count == 9)
+                {
+                    var right = sides.Order().ElementAt(4) < 0;
+                    if (RightHand is { } had && had != right) { lock (door) { Do(pointer.Yield(now, 0)); steering = false; } AppLog.Info("hand", right ? "now the right hand" : "now the left hand"); }
+                    RightHand = right;
+                }
+                // The hand that has the pointer rests and the other one moves: that is the one they use now.
+                if (!down && now - moved > 0.7 && now - asked > 0.3)
+                {
+                    asked = now; var there = model.Other(p.Value, mine);
+                    if (there is { } h && second is { } b && Math.Sqrt((h.X - b.X) * (h.X - b.X) + (h.Y - b.Y) * (h.Y - b.Y)) > 0.25 * size)
+                    {
+                        model.Take(); second = null; sides.Clear(); moved = now; lock (door) { Do(pointer.Yield(now, 0)); steering = false; }
+                        AppLog.Info("hand", "the other hand takes over"); continue;
+                    }
+                    second = there;
+                }
+                else if (now - moved < 0.3) second = null;
+            }
+            else sides.Clear();
             if (points is not null) hand = now;
             bool armed, holding;
             lock (door)
