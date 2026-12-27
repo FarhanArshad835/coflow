@@ -118,7 +118,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         speech ??= new Speech();
         Screen.EnableAppAccessibility();
         // The tray comes first: whatever fails after it, the owner can still open settings, read the log or quit.
-        Try("tray", () => tray = new Tray(() => ui.BeginInvoke(OpenAsk, DispatcherPriority.ApplicationIdle), OpenSettings, OpenLogs, () => Application.Current.Shutdown()));
+        Try("tray", () => tray = new Tray(() => ui.BeginInvoke(OpenAsk, DispatcherPriority.ApplicationIdle), OpenSettings, OpenLogs, () => Application.Current.Shutdown(), ToggleHand, PracticeHand));
         Try("engine", () =>
         {
             Engine = new Engine(Settings);
@@ -218,6 +218,8 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             case WM_WTSSESSION_CHANGE when (int)wParam is WTS_SESSION_LOCK or WTS_CONSOLE_DISCONNECT or WTS_REMOTE_DISCONNECT:
             case WM_POWERBROADCAST when (int)wParam == PBT_APMSUSPEND:
                 Engine?.Stop();
+                // The camera never stays on behind a locked screen.
+                StopHand();
                 break;
         }
         return 0;
@@ -361,6 +363,34 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         }
     }
 
+    // ---- the hand mouse ----
+
+    private HandMouse? hand; private HandPractice? practice;
+
+    /// <summary>On or off. It never starts by itself, so the camera is only on when the owner turned it on.</summary>
+    private void ToggleHand()
+    {
+        if (hand is not null) { StopHand(); return; }
+        hand = new HandMouse();
+        hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
+        tray?.SetHand(true);
+    }
+
+    private void StopHand()
+    {
+        practice?.Close();
+        hand?.Dispose(); hand = null;
+        tray?.SetHand(false);
+    }
+
+    private void PracticeHand()
+    {
+        if (practice is not null) { practice.Activate(); return; }
+        practice = new HandPractice(hand);
+        practice.Closed += (_, _) => practice = null;
+        practice.Show(); practice.Activate();
+    }
+
     public void RemoveTray()
     {
         try { tray?.Dispose(); tray = null; } catch (Exception) { }
@@ -368,6 +398,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     public void Dispose()
     {
+        try { StopHand(); } catch (Exception e) { Log("hand mouse", e); }
         SpeechSetup.Cancel();
         Updater?.Dispose();
         Screen.RestoreAppAccessibility();

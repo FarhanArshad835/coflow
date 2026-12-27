@@ -1,0 +1,133 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using Coflow.Core;
+
+namespace Coflow.App;
+
+/// <summary>
+/// Practice, and an honest score: the same dots with the hand and with the touchpad. Shows the hand as lines, never as a
+/// picture. Saves only numbers (times, misses, the 21 points) in Coflow's own folder on this PC.
+/// </summary>
+internal sealed class HandPractice : Window
+{
+    private const int Dots = 16;
+    private readonly Canvas field = new() { Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Arrow }, ghost = new() { Width = 320, Height = 180, IsHitTestVisible = false };
+    private readonly TextBlock title = new() { FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, MaxWidth = 760 },
+        help = new() { FontSize = 17, Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap, MaxWidth = 760, Margin = new(0, 10, 0, 14), LineHeight = 27 },
+        state = new() { FontSize = 16, Foreground = Brushes.LightGray, Margin = new(0, 6, 0, 0) };
+    private readonly StackPanel card, buttons = new() { Orientation = Orientation.Horizontal };
+    private readonly Ellipse dot = new() { Fill = Brushes.Orange, Visibility = Visibility.Collapsed };
+    private readonly Random random = new(7);
+    private readonly HandMouse? mine; private readonly HandMouse mouse;
+    private readonly object door = new();
+    private readonly List<string> track = new();
+    private readonly List<object> results = new();
+    private string? way; private int n, missed; private double shown; private PointD middle; private readonly List<(double Size, double Seconds, int Misses)> hits = new();
+    private bool byHand;
+
+    private static string Folder => System.IO.Path.Combine(Settings.LocalFolder, "hand");
+
+    public HandPractice(HandMouse? running)
+    {
+        mouse = running ?? (mine = new HandMouse());
+        Title = "Hand mouse practice"; WindowState = WindowState.Maximized; Background = new SolidColorBrush(Color.FromRgb(24, 24, 27));
+        card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons } };
+        var corner = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(20), IsHitTestVisible = false, Children = { new Border { BorderBrush = Brushes.DimGray, BorderThickness = new(1), Child = ghost }, state } };
+        field.Children.Add(dot);
+        Content = new Grid { Children = { field, card, corner } };
+        field.MouseLeftButtonDown += Down;
+        mouse.Seen += Look;
+        mouse.Failed += Gone;
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+        Closed += (_, _) => { mouse.Seen -= Look; mouse.Failed -= Gone; mine?.Dispose(); Save(); };
+        Welcome();
+    }
+
+    private void Gone(string why) => Dispatcher.BeginInvoke(() => { title.Text = "The hand mouse stopped"; help.Text = why; card.Visibility = Visibility.Visible; });
+
+    private void Say(string head, string text, params (string Name, Action Go)[] choices)
+    {
+        title.Text = head; help.Text = text; buttons.Children.Clear();
+        foreach (var (name, go) in choices)
+        {
+            var b = new Button { Content = name, FontSize = 18, Padding = new(22, 12, 22, 12), Margin = new(0, 0, 14, 0) };
+            b.Click += (_, _) => go();
+            buttons.Children.Add(b);
+        }
+        card.Visibility = Visibility.Visible; dot.Visibility = Visibility.Collapsed;
+    }
+
+    private void Welcome() => Say("Hand mouse practice",
+        "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n" +
+        "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click. Keep them together to drag.\nTouch thumb and middle finger: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\n\n" +
+        "Typing or touching the real mouse always takes over. Escape closes this window. Try it freely, then start.",
+        ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
+
+    private void Begin(string with)
+    {
+        way = with; n = missed = 0; hits.Clear(); card.Visibility = Visibility.Collapsed; Place();
+    }
+
+    private void Place()
+    {
+        double size = n % 2 == 0 ? 40 : 24, scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        size /= scale;
+        double w = Math.Max(300, field.ActualWidth - 380), h = Math.Max(300, field.ActualHeight - 80); PointD was = middle;
+        for (var tries = 0; tries < 50; tries++)
+        {
+            middle = new(40 + random.NextDouble() * w, 40 + random.NextDouble() * (h - 40));
+            if (Math.Abs(middle.X - was.X) + Math.Abs(middle.Y - was.Y) > 250) break;
+        }
+        dot.Width = dot.Height = size; Canvas.SetLeft(dot, middle.X - size / 2); Canvas.SetTop(dot, middle.Y - size / 2);
+        dot.Visibility = Visibility.Visible; shown = HandCamera.Now; missed = 0;
+    }
+
+    private void Down(object sender, MouseButtonEventArgs e)
+    {
+        if (way is null || dot.Visibility != Visibility.Visible) return;
+        // Only clicks made the way that is being scored.
+        if (way == "hand" != byHand) return;
+        var p = e.GetPosition(field);
+        if (Math.Sqrt(Math.Pow(p.X - middle.X, 2) + Math.Pow(p.Y - middle.Y, 2)) > dot.Width / 2) { missed++; return; }
+        hits.Add((dot.Width, HandCamera.Now - shown, missed));
+        if (++n < Dots) { Place(); return; }
+        var times = hits.Select(x => x.Seconds).Order().ToList(); int first = hits.Count(x => x.Misses == 0), wrong = hits.Sum(x => x.Misses);
+        results.Add(new { way, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
+        way = null; Save();
+        Say("Done", $"{first} of {Dots} dots hit on the first click, {wrong} misses, {times[times.Count / 2]:0.0} seconds for a typical dot.",
+            ("Again with my hand", () => Begin("hand")), ("Again with my touchpad", () => Begin("touchpad")), ("Close", Close));
+    }
+
+    private void Look(HandView v)
+    {
+        // Points only while a round with the hand runs, to tune the steadiness.
+        if (way == "hand" && v.Points is { } q) lock (door) track.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.Time:0.0000},{v.LateMs:0.0},{(v.Armed ? 1 : 0)},{(v.Holding ? 1 : 0)},") + string.Join(",", q.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.X:0.00},{p.Y:0.00}"))));
+        byHand = v.Armed || v.Holding;
+        Dispatcher.BeginInvoke(() =>
+        {
+            state.Text = v.Points is null ? "No hand in view" : v.Holding ? "Holding" : v.Armed ? "Your hand has the pointer" : "Hand seen: hold it open and still";
+            ghost.Children.Clear();
+            if (v.Points is not { } p) return;
+            var brush = v.Holding ? Brushes.Orange : v.Armed ? Brushes.LightGreen : Brushes.Gray;
+            double k = Math.Min(320 / v.Width, 180 / v.Height);
+            foreach (var f in new[] { new[] { 0, 1, 2, 3, 4 }, [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17] })
+                ghost.Children.Add(new Polyline { Stroke = brush, StrokeThickness = 3, Points = new PointCollection(f.Select(i => new Point(p[i].X * k, p[i].Y * k))) });
+        });
+    }
+
+    private void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            File.WriteAllText(System.IO.Path.Combine(Folder, "practice.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
+            lock (door) File.WriteAllLines(System.IO.Path.Combine(Folder, "points.csv"), track);
+        }
+        catch (Exception e) { Native.Log("hand practice", e); }
+    }
+}

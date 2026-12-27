@@ -1,0 +1,189 @@
+using System.Runtime.InteropServices;
+using Coflow.Core;
+using static Coflow.App.Native;
+
+namespace Coflow.App;
+
+/// <summary>What the hand mouse sees right now, for the owner's eyes and for the practice numbers.</summary>
+internal readonly record struct HandView(PointD[]? Points, double Width, double Height, bool Armed, bool Holding, double Time, double LateMs);
+
+/// <summary>
+/// The owner's hand as their mouse. Off until they turn it on. Its events carry their own mark, so the hooks count a hand's
+/// click as the owner's: it stops a running request like a real click. The button always comes up again.
+/// </summary>
+internal sealed class HandMouse : IDisposable
+{
+    public static readonly nint Tag = (nint)0x05D1_7E01;
+    private static volatile HandMouse? live;
+
+    private readonly CancellationTokenSource stop = new();
+    private readonly object door = new();
+    private readonly HandGlide glide = new();
+    private readonly HandPointer pointer;
+    private readonly RectD desk;
+    private PointD sent; private bool down, steering;
+    private long movedX = long.MinValue, movedY;
+
+    /// <summary>On a worker thread, for every camera picture.</summary>
+    public event Action<HandView>? Seen;
+    /// <summary>It stopped by itself, and why.</summary>
+    public event Action<string>? Failed;
+
+    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
+
+    public HandMouse()
+    {
+        desk = new(GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        pointer = new HandPointer(desk);
+        live = this;
+        new Thread(Watch) { IsBackground = true, Name = "Hand camera", Priority = ThreadPriority.AboveNormal }.Start();
+        new Thread(Glide) { IsBackground = true, Name = "Hand pointer", Priority = ThreadPriority.AboveNormal }.Start();
+    }
+
+    // ---- the owner's real mouse and keys, from the hook thread ----
+
+    /// <summary>A real key, click or wheel turn: the hand gives way.</summary>
+    public static void Owner() => live?.Yield(0.8);
+
+    /// <summary>The real mouse moved. A nudge of the desk is not a hand on the mouse.</summary>
+    public static void OwnerMoved(int x, int y)
+    {
+        if (live is not { } h) return;
+        if (h.movedX != long.MinValue && Math.Abs(x - h.movedX) + Math.Abs(y - h.movedY) > 3) h.Yield(0.8);
+        (h.movedX, h.movedY) = (x, y);
+    }
+
+    private void Yield(double seconds)
+    {
+        // Never on the hook thread itself: input sent there comes back into the hook.
+        ThreadPool.UnsafeQueueUserWorkItem(_ => { lock (door) { Do(pointer.Yield(HandCamera.Now, seconds)); steering = false; } }, null);
+    }
+
+    // ---- the pointer ----
+
+    private static PointD Cursor => GetCursorPos(out var p) ? new(p.X, p.Y) : new(0, 0);
+
+    private void Send(uint flags, PointD at, int data = 0)
+    {
+        double w = Math.Max(1, desk.Width - 1), h = Math.Max(1, desk.Height - 1);
+        var one = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT
+        {
+            dx = (int)Math.Round((at.X - desk.X) * 65535 / w), dy = (int)Math.Round((at.Y - desk.Y) * 65535 / h), mouseData = data, dwExtraInfo = Tag,
+            dwFlags = flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+        } } };
+        SendInput(1, [one], Marshal.SizeOf<INPUT>());
+        sent = at;
+    }
+
+    /// <summary>Under the door. A click first puts the pointer exactly where it belongs.</summary>
+    private void Do(IReadOnlyList<HandAct> acts)
+    {
+        foreach (var a in acts)
+        {
+            if (a.Kind == HandActKind.Move) { glide.Aim(a.At, HandCamera.Now); continue; }
+            glide.Reset(a.At);
+            switch (a.Kind)
+            {
+                case HandActKind.LeftDown: Send(MOUSEEVENTF_LEFTDOWN, a.At); down = true; break;
+                case HandActKind.LeftUp: Send(MOUSEEVENTF_LEFTUP, a.At); down = false; break;
+                case HandActKind.RightClick: Send(MOUSEEVENTF_RIGHTDOWN, a.At); Send(MOUSEEVENTF_RIGHTUP, a.At); break;
+                case HandActKind.Wheel: Send(MOUSEEVENTF_WHEEL, a.At, a.Wheel); break;
+            }
+        }
+    }
+
+    private void Glide()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            if (!steering) { stop.Token.WaitHandle.WaitOne(30); continue; }
+            timeBeginPeriod(1);
+            try
+            {
+                while (steering && !stop.IsCancellationRequested)
+                {
+                    lock (door)
+                    {
+                        var to = glide.At(HandCamera.Now);
+                        if (steering && (Math.Abs(to.X - sent.X) >= 0.5 || Math.Abs(to.Y - sent.Y) >= 0.5)) Send(0, to);
+                    }
+                    Thread.Sleep(4);
+                }
+            }
+            finally { timeEndPeriod(1); }
+        }
+    }
+
+    // ---- the camera ----
+
+    private async void Watch()
+    {
+        try
+        {
+            using var model = new HandModel();
+            await using var camera = new HandCamera();
+            await camera.Open();
+            AppLog.Info("hand", $"camera {camera.Name}");
+            await Task.Factory.StartNew(() => Look(model, camera), stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            Log("hand mouse", e);
+            if (!stop.IsCancellationRequested) Failed?.Invoke(e is DiveError ? e.Message : "The hand mouse stopped. Turn it on again.");
+        }
+        finally { Release(); }
+    }
+
+    private void Look(HandModel model, HandCamera camera)
+    {
+        Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+        double hand = HandCamera.Now, picture = HandCamera.Now; var n = 0;
+        while (!stop.IsCancellationRequested)
+        {
+            var p = camera.Next(200); var now = HandCamera.Now;
+            if (camera.Broke is { } why) throw new DiveError("The camera stopped: " + why);
+            if (p is null)
+            {
+                lock (door) { Do(pointer.Step(new HandFrame(now, null), Cursor)); steering = pointer.Armed; }
+                if (now - picture > 5) throw new DiveError("The camera sends no pictures. Another app may be using it.");
+                continue;
+            }
+            picture = now;
+            // Nobody there for a while: look a few times a second, which costs next to nothing.
+            if (now - hand > 10 && !model.Following && ++n % 5 != 0) continue;
+            var points = model.Find(p.Value);
+            if (points is not null) hand = now;
+            bool armed, holding;
+            lock (door)
+            {
+                var was = steering;
+                // While the pointer still glides, where it is going is the truth, unless something else took it.
+                var real = Cursor;
+                var at = was && Math.Abs(real.X - sent.X) + Math.Abs(real.Y - sent.Y) <= 3 ? glide.At(double.MaxValue) : real;
+                var acts = pointer.Step(new HandFrame(p.Value.Time, points), at);
+                if (pointer.Armed && !was || at == real) { glide.Reset(real); sent = real; }
+                Do(acts);
+                steering = armed = pointer.Armed; holding = pointer.Holding;
+            }
+            Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000));
+        }
+    }
+
+    private void Release()
+    {
+        lock (door)
+        {
+            steering = false;
+            if (down) { Send(MOUSEEVENTF_LEFTUP, sent); down = false; }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (live == this) live = null;
+        stop.Cancel();
+        Release();
+    }
+}

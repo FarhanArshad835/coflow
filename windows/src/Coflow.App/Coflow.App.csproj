@@ -19,6 +19,7 @@
     <StartupObject>Coflow.App.Program</StartupObject>
     <ApplicationIcon>Coflow.ico</ApplicationIcon>
     <!-- WFO0003 is for WinForms apps. This is a WPF app, and WPF takes Per-Monitor V2 from app.manifest. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
 
@@ -45,6 +46,7 @@
 
   <ItemGroup>
     <!-- The swap step of an update. It runs from %LOCALAPPDATA%\Coflow\update after Coflow quits. -->
+    <None Include="hand\*.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="Update.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- The Coflow extension for Chromium browsers, loaded once by the owner from this folder. -->
     <None Include="..\..\extension\**" LinkBase="extension" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
