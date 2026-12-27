@@ -51,6 +51,8 @@ internal sealed class HandMouse : IDisposable
 
     /// <summary>False: the pointer moves, but nothing gets clicked or scrolled.</summary>
     public volatile bool Clicks = true;
+    /// <summary>The practice window holds the talk key: a click now would be a click with that key. The sign still counts.</summary>
+    public volatile bool Talking;
 
     /// <summary>How far the pointer goes for a movement: 1 is normal.</summary>
     public double Speed { get => pointer.Speed; set { lock (door) pointer.Speed = Math.Clamp(value, 0.4, 3); } }
@@ -151,7 +153,7 @@ internal sealed class HandMouse : IDisposable
             // A button that is down still comes up.
             if (a.Kind != HandActKind.Wheel) Happened = (a.Kind, HandCamera.Now);
             if (a.Kind == HandActKind.RightClick && sounds) sound.Menu(Side(a.At));
-            if (!Clicks && !(a.Kind == HandActKind.LeftUp && down)) { glide.Aim(a.At, HandCamera.Now); continue; }
+            if ((!Clicks || Talking) && !(a.Kind == HandActKind.LeftUp && down)) { glide.Aim(a.At, HandCamera.Now); continue; }
             glide.Reset(a.At);
             switch (a.Kind)
             {

@@ -46,6 +46,8 @@ internal sealed class Speech : IDisposable
     private volatile bool disposed;
 
     public bool Recording => mic.Taking;
+    /// <summary>How loud it is while it records. On the capture thread.</summary>
+    public event Action<double, double>? Level { add => mic.Level += value; remove => mic.Level -= value; }
 
     /// <summary>App names for Whisper's prompt. Parakeet has no prompt.</summary>
     public IReadOnlyList<string> Vocabulary { get; set; } = Array.Empty<string>();

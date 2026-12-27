@@ -33,6 +33,7 @@ internal static class Program
         if (Bridge.Started(Environment.GetCommandLineArgs())) return Bridge.Relay();
         if (Arg(args, "--desk-look") is { } above) return await HandCheck.DeskLook(above, 10);
         if (args.Contains("--turns")) return HandCheck.Turns();
+        if (args.Contains("--hand-talk")) return await HandCheck.Talk();
         if (Arg(args, "--delay") is { } delay) return await HandCheck.Delay(delay, 14);
         if (Arg(args, "--camera") is { } cam) return await HandCheck.Cameras(cam, int.Parse(Arg(args, "--seconds") ?? "8"));
         if (Arg(args, "--hand-ring") is { } picture) return HandCheck.Ring(picture);

@@ -94,6 +94,23 @@ internal static class HandCheck
         Console.WriteLine(seen.Count < 4 ? $"{camera.Name}: the picture hardly changed ({seen.Count} of {times}). Is the camera pointing at the window?" : $"{camera.Name}: whole delay {seen[seen.Count / 2]:0} ms (from {seen[0]:0} to {seen[^1]:0}), seen {seen.Count} of {times} times"); return 0;
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
+
+    /// <summary>The call sign holds the talk key until the owner is done. With F24, which nothing listens to, and the real microphone.</summary>
+    public static async Task<int> Talk()
+    {
+        var bad = 0; void Say(bool ok, string what) { Console.WriteLine((ok ? "ok   " : "BAD  ") + what); if (!ok) bad++; }
+        var key = Desktop.TalkKeys.First(k => k.Vk == 0x87); bool Down() => (GetAsyncKeyState((int)key.Vk) & 0x8000) != 0; var talking = false;
+        using var talk = new HandTalk(on => talking = on, new Settings { Hotkey = key.Id });
+        Say(!Down(), "the key is up at first");
+        talk.Sign(); await Task.Delay(150); Say(Down() && talking, "one sign holds the key"); await Task.Delay(500);
+        talk.Sign(); await Task.Delay(100); Say(!Down() && !talking, "a second sign lets go"); await Task.Delay(500);
+        var clock = System.Diagnostics.Stopwatch.StartNew(); talk.Sign(); await Task.Delay(150); Say(Down(), "it can start again");
+        while (Down() && clock.Elapsed.TotalSeconds < 20) await Task.Delay(50);
+        Say(!Down(), $"it let go by itself after {clock.Elapsed.TotalSeconds:0.0} s"); await Task.Delay(400);
+        talk.Sign(); await Task.Delay(150); talk.Dispose(); await Task.Delay(100); Say(!Down(), "closing the window lets go"); return bad;
+    }
+
     /// <summary>Why a desk camera sees no hand: is the picture alive and bright, and in which turn is a hand found. Only numbers.</summary>
     public static async Task<int> DeskLook(string name, int seconds)
     {

@@ -276,6 +276,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     private void TalkDown()
     {
+        if (signed is not null) { signed = null; talkShown = false; }
         CancelTalk();
         // Recording starts now so no word is lost. Nothing shows yet: this may be right Ctrl+C.
         micOn = SpeechSetup.Status.Ready && speech.Start();
@@ -327,6 +328,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     private async Task TalkUp(bool alone)
     {
+        signed = null;
         talkTimer?.Stop(); talkTimer = null;
         if (!talkShown)
         {
@@ -363,6 +365,30 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         }
     }
 
+    /// <summary>Set while the owner talks after the call sign. No key is held then, so the words themselves say when it is over.</summary>
+    private volatile TalkEnd? signed; private bool listens;
+
+    /// <summary>The call sign: like taking a call. Once to talk, and once more to finish at once, but silence does that too.</summary>
+    private void TalkBySign()
+    {
+        if (signed is not null && speech.Recording) { _ = TalkUp(true); return; }
+        // The owner already holds the talk key.
+        if (talkShown && speech.Recording) return;
+        if (!listens) { listens = true; speech.Level += Hear; }
+        talkShown = false;
+        TalkDown(); ShowTalk();
+        if (talkShown) signed = new TalkEnd();
+    }
+
+    /// <summary>On the capture thread.</summary>
+    private void Hear(double seconds, double level)
+    {
+        if (signed is not { } s || s.Hear(seconds, level) is var v && v == TalkEnd.Verdict.Listen) return;
+        // One end is enough: the sound goes on until the microphone is closed.
+        if (Interlocked.CompareExchange(ref signed, null, s) != s) return;
+        ui.BeginInvoke(() => _ = TalkUp(v == TalkEnd.Verdict.Done), DispatcherPriority.Input);
+    }
+
     // ---- the hand mouse ----
 
     private HandRing? ring; private HandMouse? hand; private HandPractice? practice;
@@ -372,8 +398,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     {
         if (hand is not null) { StopHand(); return; }
         hand = new HandMouse(Settings);
-        // The call sign opens the same box as the hotkey.
-        hand.Called += () => ui.BeginInvoke(OpenAsk, DispatcherPriority.ApplicationIdle);
+        hand.Called += () => ui.BeginInvoke(TalkBySign, DispatcherPriority.Input);
         ring = new HandRing(hand);
         hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
         tray?.SetHand(true);

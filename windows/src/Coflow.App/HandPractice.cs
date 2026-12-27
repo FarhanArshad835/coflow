@@ -42,8 +42,9 @@ internal sealed class HandPractice : Window
         if (mine is not null)
         {
             ring = new HandRing(mouse);
-            // Practising alone, Coflow itself may run beside: its own hotkey reaches it. A round is no time for that.
-            mine.Called += () => { if (way is null) Input.Keys(["ctrl", "alt", "space"]); };
+            // Practising alone, Coflow itself may run beside: its talk key reaches it. A round is no time for that.
+            talk = new HandTalk(on => mine.Talking = on, settings);
+            mine.Called += () => { if (way is null && lesson is null) talk.Sign(); };
         }
         Title = "Hand mouse practice"; WindowState = WindowState.Maximized; Background = new SolidColorBrush(Color.FromRgb(24, 24, 27));
         card = new StackPanel { Margin = new(40), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, help, buttons, Speeds() } };
@@ -56,7 +57,7 @@ internal sealed class HandPractice : Window
         mouse.Seen += Look;
         mouse.Failed += Gone;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Back(); } };
-        Closed += (_, _) => { closing = true; mouse.Near = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; ring?.Close(); mine?.Dispose(); Save(); };
+        Closed += (_, _) => { closing = true; mouse.Near = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; ring?.Close(); talk?.Dispose(); mine?.Dispose(); Save(); };
         Welcome();
     }
 
@@ -74,7 +75,7 @@ internal sealed class HandPractice : Window
         card.Visibility = Visibility.Visible; dot.Visibility = Visibility.Collapsed; back.Visibility = Visibility.Collapsed;
     }
 
-    private readonly Settings settings;
+    private readonly Settings settings; private readonly HandTalk? talk;
     private CheckBox? mirror;
     private void Keep() { if (mouse.OnDesk) { settings.DeskSpeed = mouse.Speed; settings.DeskMirrored = mouse.Mirrored; settings.DeskFingers = mouse.Fingers; settings.DeskGains = mouse.Learned; } else { settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; } settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
 
@@ -152,7 +153,7 @@ internal sealed class HandPractice : Window
 
     private void Welcome() => Say("Hand mouse practice",
         (mouse.OnDesk ? "Lay your hand on the desk under the phone, as on a mouse, fingers away from you. " + (mouse.Fingers ? "Keep your elbow resting. Stretch your fingers to go up, curl them a little to go down, swing your hand to go sideways.\n" : "") + "Either hand works: rest one and move the other to change. A fist lets go, so you can pull your hand back.\n\n" : "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n") +
-        "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: opens Coflow.\n\n" +
+        "Open hand: moves the pointer. Hold it still for a moment first.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: Coflow listens. Then just talk. It stops when you are done, or when you make the sign again.\n\n" +
         "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start.",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
 
