@@ -284,6 +284,16 @@ internal static class BridgeCheck
             await link.Call(Op("click").With("ref", Ref("Notify customer")), token);
             await link.Call(Op("click").With("ref", Ref("Save settings")), token);
             Check("fill, choose, click inside the frame", await Soon(st => (string?)st?["reason"] == "Size issue" && (string?)st?["status"] == "Live" && st?["notify"]?.GetValue<bool>() == true && st?["saved"]?.GetValue<int>() == 1), State()?.ToJsonString() ?? "");
+            // Polaris Select: the real select lies transparent (opacity 0) over a box the page draws. The read dropped
+            // it as hidden, so the AI never got a ref and opened the browser's own list with the mouse, which does not
+            // open behind the owner's window (28 Dec 2026, the Reason and Size lists in an app's dialog).
+            var sizeList = controls.FirstOrDefault(c => c.Contains("\"Size to send\""));
+            Check("a transparent select over its own box is read as a list", sizeList?.Contains(" list ") == true && sizeList.Contains("Black / 41"), sizeList ?? "not read");
+            if (sizeList is not null)
+            {
+                await link.Call(Op("choose").With("ref", Ref("Size to send")).With("value", "Black / 41"), token);
+                Check("choose sets it, and the page hears the change", await Soon(st => (string?)st?["size"] == "Black / 41"), State()?.ToJsonString() ?? "");
+            }
             var waited = (string?)await link.Call(Op("wait").With("text", "Settings saved").With("ms", 3000), token);
             Check("wait finds text in the frame", waited?.Contains("in frame f") == true, waited ?? "");
             await link.Call(Op("click").With("ref", Ref("Archive old returns")), token);
