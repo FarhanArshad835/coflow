@@ -167,6 +167,15 @@ public class WindowsQualityTests
         Assert.Equal(new Step.Page("choose", "e4", "Pune"), Step.Parse("page choose e4 \"Pune\""));
         Assert.Equal(new Step.Page("key", Text: "ctrl+shift+k"), Step.Parse("page key ctrl+shift+K"));
         Assert.Equal(new Step.Page("drag", "e3", To: "e9"), Step.Parse("page drag e3 to e9"));
+        // A control inside a frame (an app in the Shopify admin) has its frame in the ref.
+        Assert.Equal(new Step.Page("click", "f7e12"), Step.Parse("page click f7e12 \"Save\""));
+        Assert.Equal(new Step.Page("fill", "f7e3", "Size issue"), Step.Parse("page fill F7E3 \"Size issue\""));
+        Assert.Equal(new Step.Page("upload", "f2e4", @"C:\a.pdf"), Step.Parse("page upload f2e4 \"C:\\a.pdf\""));
+        Assert.Equal(new Step.Page("drag", "f2e6", To: "f2e7"), Step.Parse("page drag f2e6 f2e7"));
+        Assert.Equal(new Step.Page("js", "f7", "document.title"), Step.Parse("page js f7 \"document.title\""));
+        Assert.Equal(new Step.Page("js", Text: "document.title"), Step.Parse("page js \"document.title\""));
+        Assert.Null(Step.Parse("page click f7"));
+        Assert.Null(Step.Parse("page click 7e12"));
         Assert.Equal(new Step.Page("drag", "e3", To: "Bin"), Step.Parse("page drag e3 \"Bin\""));
         Assert.Equal(new Step.Page("upload", "e7", @"C:\files\a.pdf"), Step.Parse(@"page upload e7 ""C:\\files\\a.pdf"""));
         Assert.Equal(new Step.Page("js", Text: "document.title"), Step.Parse("page js \"document.title\""));

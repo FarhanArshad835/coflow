@@ -12,7 +12,8 @@ namespace Coflow.App;
 internal sealed partial class Engine
 {
     /// <summary>What a page step left for the next turn: the page's controls and text, a script's result, the console.</summary>
-    private static readonly Regex ControlLine = new(@"^(e\d+) (\S+) ""(.*?)""", RegexOptions.Compiled);
+    private static readonly Regex ControlLine = new($@"^({Step.RefPattern}) (\S+) ""(.*?)""", RegexOptions.Compiled);
+    private static bool IsRef(string? s) => s is not null && Regex.IsMatch(s, $"^{Step.RefPattern}$");
 
     private async Task<string> PageStep(Job j, Step.Page p, Shot shot)
     {
@@ -27,7 +28,7 @@ internal sealed partial class Engine
             id is not null && j.PageControls.TryGetValue(id, out var c) ? c : throw new Miss($"{id} is not among the page's controls: write page to read the page first");
         // A ref from before (an earlier request, or before the page was read in this one) may still be on the page: its
         // name comes from a quick read first, which the questions need.
-        if (p.Verb is "click" or "fill" or "choose" or "upload" or "drag" && new[] { p.Ref, p.To }.Any(r => r is not null && Regex.IsMatch(r, @"^e\d+$") && !j.PageControls.ContainsKey(r)))
+        if (p.Verb is "click" or "fill" or "choose" or "upload" or "drag" && new[] { p.Ref, p.To }.Any(r => IsRef(r) && !j.PageControls.ContainsKey(r!)))
             if (await link.Call(Ask("read"), j.Token) is JsonObject quick)
                 foreach (var line in (quick["controls"] as JsonArray ?? new()).Select(c => (string?)c ?? ""))
                     if (ControlLine.Match(line) is { Success: true } m) j.PageControls[m.Groups[1].Value] = (m.Groups[2].Value, m.Groups[3].Value);
@@ -81,7 +82,7 @@ internal sealed partial class Engine
             }
             case "drag":
             {
-                string Named(string? end) => end is not null && Regex.IsMatch(end, @"^e\d+$") ? Control(end).Name : end ?? "";
+                string Named(string? end) => IsRef(end) ? Control(end).Name : end ?? "";
                 var (from, to) = (Named(p.Ref), Named(p.To));
                 await Settle(j, new Verdict.Confirm($"Drag “{Native.Prefix(from, 40)}” onto “{Native.Prefix(to, 40)}” in {Host()}?"), once: true);
                 j.PageDebugger = true;
@@ -104,7 +105,7 @@ internal sealed partial class Engine
                 // A script can do anything a click can, and more: the owner says yes once for this request.
                 await Settle(j, new Verdict.Confirm($"Run a script in {Host()}? It can read and change this page."), once: true);
                 j.PageDebugger = true;
-                var result = (string?)await link.Call(Ask("js").With("code", p.Text), j.Token, 30) ?? "";
+                var result = (string?)await link.Call(Ask("js").With("code", p.Text).With("frame", p.Ref), j.Token, 30) ?? "";
                 j.PageText.RemoveAll(l => l.StartsWith("script result", StringComparison.Ordinal));
                 j.PageText.Add("script result: " + result);
                 j.Acted();

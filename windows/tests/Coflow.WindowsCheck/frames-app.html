@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Returns app</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; }
+  label { display: block; margin: 10px 0 4px; }
+  #box, #bin { width: 90px; height: 50px; display: inline-flex; align-items: center; justify-content: center; margin: 20px 30px 0 0; user-select: none; }
+  #box { background: #ffd27a; cursor: grab; }
+  #bin { background: #cfe3ff; }
+  .far { margin-top: 1400px; }
+</style>
+</head>
+<body>
+<h1>Returns settings</h1>
+<p>Return window and reasons for this store.</p>
+<label for="reason">Return reason</label>
+<input id="reason" name="reason">
+<label for="status">Status</label>
+<select id="status"><option>Draft</option><option>Live</option><option>Paused</option></select>
+<label><input type="checkbox" id="notify"> Notify customer</label>
+<label for="label">Return label</label>
+<input type="file" id="label">
+<div><button id="save" type="button">Save settings</button></div>
+<div><div id="box" tabindex="0">Box</div><div id="bin" tabindex="0">Bin</div></div>
+<p id="said"></p>
+<div class="far"><button id="later" type="button">Archive old returns</button></div>
+<script>
+  const tell = (o) => parent.postMessage({ coflowState: o }, '*');
+  const q = (s) => document.querySelector(s);
+  q('#save').addEventListener('click', () => { tell({ reason: q('#reason').value, status: q('#status').value, notify: q('#notify').checked, saved: 1 }); q('#said').textContent = 'Settings saved'; });
+  q('#later').addEventListener('click', () => tell({ archived: 1 }));
+  q('#label').addEventListener('change', (e) => tell({ file: e.target.files[0] ? e.target.files[0].name : '' }));
+  addEventListener('keydown', (e) => { if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'k') tell({ k: 1 }); });
+  // A drag with the real mouse: down on the box, up over the bin.
+  let held = false;
+  q('#box').addEventListener('mousedown', () => { held = true; });
+  let drops = 0;
+  addEventListener('mouseup', (e) => { if (held && document.elementFromPoint(e.clientX, e.clientY) === q('#bin')) tell({ dropped: ++drops }); held = false; });
+  // A frame inside this frame, from another site again (not in the 1-pixel tracker copy).
+  if (!location.search.includes('tracker')) { const f = document.createElement('iframe'); f.title = 'Nested'; f.src = '__NESTED__'; f.style.cssText = 'width:320px;height:90px;border:1px solid #ccc'; document.body.insertBefore(f, q('#said')); }
+  tell({ app: location.host });
+</script>
+</body>
+</html>
