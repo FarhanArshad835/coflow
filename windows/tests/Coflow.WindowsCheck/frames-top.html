@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>F {}</title>
+<style>
+  body { margin: 0; font: 14px system-ui, sans-serif; display: flex; height: 100vh; }
+  nav { width: 180px; background: #eef0f2; padding: 12px; box-sizing: border-box; }
+  nav a { display: block; padding: 6px 0; color: #1a1a1a; }
+  main { flex: 1; display: flex; flex-direction: column; }
+  header { padding: 10px 16px; border-bottom: 1px solid #ddd; }
+  iframe { flex: 1; border: 0; width: 100%; }
+  #tiny { width: 1px; height: 1px; position: absolute; left: -10px; }
+</style>
+</head>
+<body>
+<!-- The shape of the Shopify admin: the host's own navigation, and the app in a frame from another site. -->
+<nav>
+  <a href="#orders">Orders</a>
+  <a href="#products">Products</a>
+  <a href="#apps">Apps</a>
+</nav>
+<main>
+  <header>Store admin <iframe sandbox title="Locked" src="__NOTE__" style="width:300px;height:40px;flex:none;border:1px solid #ccc"></iframe></header>
+  <iframe id="app" title="App" src="__APP__"></iframe>
+</main>
+<iframe id="tiny" src="__APP__?tracker=1"></iframe>
+<script>
+  // The app tells the host what happened (as Shopify's App Bridge does); the window's title shows it for the check.
+  const state = {};
+  addEventListener('message', (e) => { if (e.data && e.data.coflowState) { Object.assign(state, e.data.coflowState); document.title = 'F ' + JSON.stringify(state); } });
+</script>
+</body>
+</html>

@@ -1,5 +1,9 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using System.Windows.Threading;
 using Coflow.App;
@@ -44,15 +48,19 @@ internal static class BridgeCheck
         var before = Keys.ToDictionary(k => k, k => Registry.CurrentUser.OpenSubKey($@"{k}\NativeMessagingHosts\{Bridge.Host}")?.GetValue(null) as string);
         var bad = 0;
         Process? brave = null;
+        // The shape of the Shopify admin: a page on 127.0.0.1 holding an app from localhost, which is another site, so
+        // the browser runs the app's frame in a process of its own.
+        using var sites = FrameSite.Start(AppContext.BaseDirectory);
+        var onlyFrames = which.StartsWith("frames");
         try
         {
             Bridge.Register(Environment.ProcessPath!, Path.Combine(outDir, "host"));
             var exe = Path.GetFileName(browser);
             var had = Apps.WindowsOf(exe).Select(w => w.Window).ToHashSet();
-            var url = new Uri(Path.Combine(site, "page.html")).AbsoluteUri;
+            var url = onlyFrames ? sites.Top : new Uri(Path.Combine(site, "page.html")).AbsoluteUri;
             brave = Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --no-first-run --no-default-browser-check --load-extension=\"{Path.Combine(AppContext.BaseDirectory, "extension")}\" --new-window --window-size=1000,900 \"{url}\"") { UseShellExecute = false });
             nint page = 0;
-            for (int n = 0; n < 150 && page == 0; n++) { await Task.Delay(100); page = Apps.WindowsOf(exe).FirstOrDefault(w => !had.Contains(w.Window) && w.Title.StartsWith("P {")).Window; }
+            for (int n = 0; n < 150 && page == 0; n++) { await Task.Delay(100); page = Apps.WindowsOf(exe).FirstOrDefault(w => !had.Contains(w.Window) && w.Title.StartsWith(onlyFrames ? "F {" : "P {")).Window; }
             if (page == 0) { Console.WriteLine("FAIL bridge: the page did not open"); return 1; }
             var pid = Native.Pid(page);
             Link? link = null;
@@ -115,7 +123,7 @@ internal static class BridgeCheck
                 await Task.Delay(1500);
             }
 
-            if (which is not "direct")
+            if (which is not "direct" && !onlyFrames)
             {
                 using var engine = new EngineHost();
                 var asks = new List<(string Id, string Ask, Func<string, JsonNode?, bool> Right)>
@@ -142,6 +150,18 @@ internal static class BridgeCheck
                     Console.WriteLine($"{(ok ? "PASS" : "FAIL")} ai {id} {clock.Elapsed.TotalSeconds:0.0} s | said: {said}\n       {s?.ToJsonString()}");
                 }
             }
+
+            if (which is "all" or "frames" or "frames-direct" or "frames-ai")
+            {
+                if (!onlyFrames)
+                {
+                    var wins = await link.Call(new JsonObject { ["op"] = "windows" }, CancellationToken.None) as JsonArray;
+                    var win = wins!.OfType<JsonObject>().First(w => w["tabs"]!.AsArray().OfType<JsonObject>().Any(t => ((string?)t["url"] ?? "").EndsWith("page.html")))["id"]!.GetValue<int>();
+                    await link.Call(new JsonObject { ["op"] = "newtab", ["window"] = win, ["url"] = sites.Top }, CancellationToken.None);
+                }
+                if (!await Soon(st => st?["app"] is not null)) Check("frames: the app in its frame loaded", false, Native.Title(page));
+                else bad += await Frames(link, page, which, State, Soon, invoice, outDir);
+            }
         }
         finally
         {
@@ -154,6 +174,130 @@ internal static class BridgeCheck
         }
         Console.WriteLine($"BRIDGE {(bad == 0 ? "PASS" : "FAIL")}");
         return bad == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Every page operation inside a frame from another site, as on a Shopify app page, then one request with the AI.
+    /// Returns the number of failures.
+    /// </summary>
+    private static async Task<int> Frames(Link link, nint page, string which, Func<JsonNode?> State, Func<Func<JsonNode?, bool>, Task<bool>> Soon, string invoice, string outDir)
+    {
+        var bad = 0;
+        void Check(string what, bool ok, string detail = "") { if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} frames: {what}{(detail.Length > 0 ? ": " + detail : "")}"); }
+        var token = CancellationToken.None;
+        if (which is not "frames-ai")
+        {
+            var windows = await link.Call(new JsonObject { ["op"] = "windows" }, token) as JsonArray;
+            var tab = windows!.OfType<JsonObject>().SelectMany(w => w["tabs"]!.AsArray().OfType<JsonObject>()).First(t => ((string?)t["url"] ?? "").Contains("/top.html"))["id"]!.GetValue<int>();
+            JsonObject Op(string op) => new() { ["op"] = op, ["tab"] = tab };
+            var clock = Stopwatch.StartNew();
+            var read = await link.Call(Op("read"), token) as JsonObject;
+            var controls = read!["controls"]!.AsArray().Select(c => (string)c!).ToList();
+            var text = (string?)read["text"] ?? "";
+            foreach (var c in controls) Console.WriteLine("       " + c);
+            string Ref(string name) => controls.First(c => c.Contains($"\"{name}\"")).Split(' ')[0];
+            var inFrame = controls.Where(c => Regex.IsMatch(c, @"^f\d+e\d+ ")).ToList();
+            Check("read reaches the app in a frame from another site", inFrame.Any(c => c.Contains("\"Return reason\"")) && controls.Any(c => c.StartsWith("e") && c.Contains("\"Orders\"")) && text.Contains("Returns settings") && text.Contains("--- frame f"),
+                $"{inFrame.Count} controls in the frame, {clock.ElapsedMilliseconds} ms");
+            var framesRead = read["frames"]?.AsArray().Select(f => (string?)f!["url"] ?? "").ToList() ?? new();
+            Check("a 1-pixel frame is left out, the nested one is read", framesRead.Count(u => u.Contains("/app.html")) == 1 && framesRead.Any(u => u.Contains("/nested.html")), string.Join(", ", framesRead));
+            Check("a frame without scripts is read or named, never dropped", text.Contains("Locked note") || text.Contains("does not let the extension into: localhost"), framesRead.Any(u => u.Contains("note.html")) ? "read" : "named");
+            var frame = Regex.Match(Ref("Return reason"), @"^(f\d+)").Groups[1].Value;
+            await link.Call(Op("fill").With("ref", Ref("Return reason")).With("value", "Size issue"), token);
+            await link.Call(Op("choose").With("ref", Ref("Status")).With("value", "live"), token);
+            await link.Call(Op("click").With("ref", Ref("Notify customer")), token);
+            await link.Call(Op("click").With("ref", Ref("Save settings")), token);
+            Check("fill, choose, click inside the frame", await Soon(st => (string?)st?["reason"] == "Size issue" && (string?)st?["status"] == "Live" && st?["notify"]?.GetValue<bool>() == true && st?["saved"]?.GetValue<int>() == 1), State()?.ToJsonString() ?? "");
+            var waited = (string?)await link.Call(Op("wait").With("text", "Settings saved").With("ms", 3000), token);
+            Check("wait finds text in the frame", waited?.Contains("in frame f") == true, waited ?? "");
+            await link.Call(Op("click").With("ref", Ref("Archive old returns")), token);
+            Check("click far down inside the frame", await Soon(st => st?["archived"]?.GetValue<int>() == 1));
+            await link.Call(Op("fill").With("ref", Ref("Return reason")).With("value", "Size issue"), token);
+            await link.Call(Op("key").With("keys", "ctrl+shift+k"), token);
+            Check("keys reach the field in the frame", await Soon(st => st?["k"]?.GetValue<int>() == 1));
+            var js = (string?)await link.Call(Op("js").With("code", "document.querySelectorAll('input').length + ' inputs in ' + location.host").With("frame", frame), token);
+            Check("js in the frame", js?.StartsWith("3 inputs in localhost") == true, js ?? "");
+            await link.Call(Op("upload").With("ref", Ref("Return label")).With("files", new JsonArray(invoice)), token);
+            Check("upload into the frame", await Soon(st => (string?)st?["file"] == "invoice.txt"), (string?)State()?["file"] ?? "");
+            var dragged = (string?)await link.Call(Op("drag").With("ref", Ref("Box")).With("to", Ref("Bin")), token);
+            Check("drag with the mouse inside the frame", await Soon(st => st?["dropped"]?.GetValue<int>() == 1), dragged ?? "");
+            var events = (string?)await link.Call(Op("drag").With("ref", Ref("Box")).With("to", Ref("Bin")).With("synthetic", true), token);
+            Check("the drag's fallback with events inside the frame", await Soon(st => st?["dropped"]?.GetValue<int>() == 2), events ?? "");
+            await link.Call(Op("click").With("ref", Ref("Confirm nested")), token);
+            Check("click in a frame inside a frame", await Soon(st => st?["nested"]?.GetValue<int>() == 1), Ref("Confirm nested"));
+            var nestedFrame = Regex.Match(Ref("Confirm nested"), @"^(f\d+)").Groups[1].Value;
+            var njs = (string?)await link.Call(Op("js").With("code", "location.pathname").With("frame", nestedFrame), token);
+            Check("js in a frame inside a frame", njs == "/nested.html", njs ?? "");
+            await link.Call(Op("release"), token);
+            await link.Call(Op("js").With("code", "location.reload(); 1"), token);
+            await link.Call(Op("release"), token);
+            await Task.Delay(1500);
+            if (!await Soon(st => st?["app"] is not null)) { Check("the page came back", false); return bad; }
+        }
+        if (which is "frames" or "frames-ai" or "all")
+        {
+            using var engine = new EngineHost();
+            await engine.Start(outDir);
+            var clock = Stopwatch.StartNew();
+            var said = await engine.Engine.RunBehind(page, "In this window the store admin shows a returns app. In the app, set the return reason to Damaged, set Status to Paused, and press Save settings", 120);
+            await Task.Delay(400);
+            var s = State();
+            Check($"ai sets the app's settings {clock.Elapsed.TotalSeconds:0.0} s", (string?)s?["reason"] == "Damaged" && (string?)s?["status"] == "Paused" && s?["saved"]?.GetValue<int>() >= 1, $"said: {said} | {s?.ToJsonString()}");
+        }
+        return bad;
+    }
+
+    /// <summary>Serves the two pages of the frames check: top.html for 127.0.0.1, app.html for localhost (the same port).</summary>
+    private sealed class FrameSite : IDisposable
+    {
+        private readonly List<TcpListener> listeners = new();
+        private readonly CancellationTokenSource stop = new();
+        public string Top = "";
+        public static FrameSite Start(string folder)
+        {
+            var site = new FrameSite();
+            var v4 = new TcpListener(IPAddress.Loopback, 0); v4.Start(); site.listeners.Add(v4);
+            var port = ((IPEndPoint)v4.LocalEndpoint).Port;
+            try { var v6 = new TcpListener(IPAddress.IPv6Loopback, port); v6.Start(); site.listeners.Add(v6); } catch (SocketException) { }
+            var app = $"http://localhost:{port}/app.html";
+            var pages = new Dictionary<string, string>
+            {
+                ["/top.html"] = File.ReadAllText(Path.Combine(folder, "frames-top.html")).Replace("__APP__", app).Replace("__NOTE__", $"http://localhost:{port}/note.html"),
+                ["/app.html"] = File.ReadAllText(Path.Combine(folder, "frames-app.html")).Replace("__NESTED__", $"http://127.0.0.1:{port}/nested.html"),
+                ["/nested.html"] = File.ReadAllText(Path.Combine(folder, "frames-nested.html")),
+                ["/note.html"] = File.ReadAllText(Path.Combine(folder, "frames-note.html")),
+            };
+            foreach (var l in site.listeners) _ = site.Serve(l, pages);
+            site.Top = $"http://127.0.0.1:{port}/top.html";
+            return site;
+        }
+        private async Task Serve(TcpListener l, Dictionary<string, string> pages)
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                TcpClient c;
+                try { c = await l.AcceptTcpClientAsync(stop.Token); } catch (Exception) { return; }
+                _ = Task.Run(async () =>
+                {
+                    using (c)
+                    {
+                        try
+                        {
+                            var s = c.GetStream();
+                            var buf = new byte[8192]; var n = await s.ReadAsync(buf);
+                            var path = Encoding.ASCII.GetString(buf, 0, n).Split(' ').ElementAtOrDefault(1) ?? "/";
+                            var q = path.IndexOf('?'); if (q >= 0) path = path[..q];
+                            var ok = pages.TryGetValue(path, out var body);
+                            var bytes = Encoding.UTF8.GetBytes(body ?? "not here");
+                            var head = Encoding.ASCII.GetBytes($"HTTP/1.1 {(ok ? "200 OK" : "404 Not Found")}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {bytes.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+                            await s.WriteAsync(head); await s.WriteAsync(bytes);
+                        }
+                        catch (Exception) { }
+                    }
+                });
+            }
+        }
+        public void Dispose() { stop.Cancel(); foreach (var l in listeners) l.Stop(); }
     }
 
     /// <summary>The answer names a GIF that is there, with more than one picture.</summary>

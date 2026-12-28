@@ -1,0 +1,6 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Nested</title></head>
+<body style="font: 13px system-ui, sans-serif">
+<button id="n" type="button">Confirm nested</button>
+<script>document.querySelector('#n').addEventListener('click', () => top.postMessage({ coflowState: { nested: 1 } }, '*'));</script>
+</body></html>
