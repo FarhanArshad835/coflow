@@ -41,7 +41,7 @@ internal sealed partial class Engine
         var j = new Job(++count, text) { External = true, Owners = owners, Touched = true, Quiet = true, Behind = start, Places = places, Result = new(TaskCreationOptions.RunContinuationsAsynchronously) };
         j.Trail.Add(Quietly.Note);
         // Said plainly as the owner's own helper: "a program, not the owner" made the AI refuse requests the owner had sent it.
-        var who = AskerName(asker);
+        var who = AskerName(asker); j.Asker = who;
         j.Trail.Add($"note: {who} on this PC sent this request for the owner, who set it up to hand tasks to Coflow. Do it as the owner's request. "
             + "Coflow itself asks the owner on its pill before any step that sends, deletes, buys or submits, so you need not refuse or ask for that. "
             + $"Only the windows of {who} must not be used. The windows list shows what is open; go to the app the request means with window N, open or web first");
@@ -50,6 +50,39 @@ internal sealed partial class Engine
         _ = Run(j, null);
         return j.Result.Task;
     }
+
+    /// <summary>
+    /// The program that sent the running request adds to it while it works, as a correction or the next part of the task.
+    /// The AI reads it at its next turn. It is the program's words, not the owner's: the pill still asks for the same steps.
+    /// Returns null when it was taken, else why not.
+    /// </summary>
+    public string? Tell(string text, int asker)
+    {
+        text = text.Trim();
+        if (text.Length == 0 || text.Length > 2000) return "Say what to add, in under 2000 letters.";
+        if (job is not { External: true, Ended: false } j) return "No request from a program is running now.";
+        if (AskerName(asker) != j.Asker) return "Only the program that sent the running request can add to it.";
+        // Said so that it is extra: "it comes before the request" made the AI do the whole request again (a second pair of socks).
+        j.Trail.Add($"note: {j.Asker} adds this while you work. What you already did stays done; do not do it again. Do this as well, and where it differs from the request, do this: {text}");
+        Report(j, "added by " + j.Asker + ": " + text);
+        Trace?.Invoke("TOLD " + text);
+        return null;
+    }
+
+    /// <summary>The program that sent the running request stops it. Returns null when it stopped, else why not.</summary>
+    public string? StopAsked(int asker)
+    {
+        if (job is not { External: true, Ended: false } j) return "No request from a program is running now.";
+        if (AskerName(asker) != j.Asker) return "Only the program that sent the running request can stop it.";
+        j.Result?.TrySetResult((false, "Stopped: the program that asked stopped it. Nothing more was done."));
+        Halt();
+        return null;
+    }
+
+    /// <summary>Where the running request is: what it does now, how many steps, and the question it waits on.</summary>
+    public string Where() => job is { Ended: false } j
+        ? $"working on: {j.Text}\nnow: {j.Line}\nsteps so far: {j.Mark.Steps}, {j.Clock.Elapsed.TotalSeconds:0} s" + (Question is { } q ? $"\nwaiting for the owner on the pill: {q}" : "")
+        : "No request is running.";
 
     /// <summary>Who sent a request: Claude Code when it is among the sending process and its parents, else the program's name.</summary>
     private static string AskerName(int pid)

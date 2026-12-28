@@ -13,14 +13,30 @@ Coflow runs in the tray on this PC (`%LOCALAPPDATA%\Programs\Coflow\Coflow.exe`)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\.claude\skills\coflow\ask.ps1" "open calculator and work out 12 times 12, then tell me the result"
 ```
 
-Optional: `-Seconds 300` for a long task (default 180).
+Optional: `-Seconds 300` for a long task (default 180). The wait goes on while steps keep coming, and while a question waits for the owner (up to `-AnswerSeconds`, default 600).
 
 What it prints, and the exit code:
+- `STEP: ...`: each step as it happens (what it clicked, typed or read, and what the pill says).
+- `QUESTION (the owner answers it in Coflow): ...`: it waits for the owner's click on its pill, up to 10 minutes. Tell the owner what it asks, in one line, and keep waiting; never answer for them.
 - `DONE: ...` (0): what it did and what the screen shows now. It also says here when it refused something.
 - `NOT DONE: ...` (1): it stopped; the text says why (also when the owner pressed Take over).
-- `QUESTION (the owner answers it in Coflow): ...`: it waits for the owner's click on its pill. Tell the owner what it asks and keep waiting; never answer for them.
 - `BUSY` or not running (2): one request at a time. If it is not running, ask the owner to start Coflow from the Start menu.
-- No answer in time (3): it may still be working.
+- No answer in time (3): it may still be working; `-Status` says where it is.
+
+## Work with it live
+
+For anything longer than a quick look, run the request in the background (Bash with `run_in_background`), so its `STEP:` lines can be read while it works. While it runs, from a second call:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\.claude\skills\coflow\ask.ps1" -Status
+powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\.claude\skills\coflow\ask.ps1" -Tell "use the tab with order 1039, not the first one"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\.claude\skills\coflow\ask.ps1" -Stop
+```
+
+- `-Status`: what it works on, what it does now, steps so far, and the question it waits on.
+- `-Tell "..."`: adds to the running request: a correction, or the next part of the task. Coflow reads it at its next step, and it comes before the request where they differ. Watch the `STEP:` lines to see it taken up. Only the program that sent the request can add to it.
+- `-Stop`: ends the running request; the request's own call then prints `NOT DONE: Stopped: the program that asked stopped it.`
+- Correct it as soon as a `STEP:` line shows it going the wrong way, instead of waiting for the end and asking again.
 
 ## Coflow or Claude in Chrome
 
