@@ -95,6 +95,8 @@ internal sealed partial class Engine
         public Item? Field;
         /// <summary>Sent by a program on this PC (lib Ask), not typed or said by the owner. <see cref="Owners"/> are that program's windows.</summary>
         public bool External; public HashSet<nint> Owners = new();
+        /// <summary>Who sent an External request, as AskerName gives it: only the same program may add to it or stop it.</summary>
+        public string Asker = "";
         /// <summary>A video this request watches now (EngineWatch).</summary>
         public Viewing? Viewing;
         /// <summary>Windows this request watched a video in. A change there is the video going on or ending, not news.</summary>
@@ -125,6 +127,15 @@ internal sealed partial class Engine
     public const string SignInText = "Open PowerShell, run claude and sign in, then try again.";
 
     public event Action? Changed;
+    /// <summary>What a request from a program does, as it happens: each step done or failed, a question for the owner, an addition.</summary>
+    public event Action<string>? Progress;
+    private string lastReported = "";
+    private void Report(Job j, string text)
+    {
+        if (!j.External || j.Ended || string.IsNullOrWhiteSpace(text) || text == lastReported) return;
+        lastReported = text;
+        Progress?.Invoke(text);
+    }
     /// <summary>What the AI got and wrote, for the check tool only. The app never sets it, so nothing is logged.</summary>
     internal Action<string>? Trace { get; set; }
     /// <summary>For the check tool only: a click it names is reported as done but never happens, to prove that mistakes are noticed.</summary>
@@ -1002,8 +1013,8 @@ internal sealed partial class Engine
                             break;
                         case Step.Page pg:
                             again = true; j.PageBrowser = shot.Front.Pid;
-                            try { history.Add(await PageStep(j, pg, shot)); Trace?.Invoke("  PAGE " + history[^1]); }
-                            catch (Miss m) { history.Add("failed: " + m.Message); Trace?.Invoke("  PAGE failed: " + m.Message); }
+                            try { history.Add(await PageStep(j, pg, shot)); Trace?.Invoke("  PAGE " + history[^1]); Report(j, history[^1]); }
+                            catch (Miss m) { history.Add("failed: " + m.Message); Trace?.Invoke("  PAGE failed: " + m.Message); Report(j, "failed: " + m.Message); }
                             break;
                         case Step.Watch wt:
                             again = true;
@@ -1086,7 +1097,7 @@ internal sealed partial class Engine
                                 }
                                 var glancing = Stopwatch.StartNew(); var looked = Watched(act) && Here(j) is { } at && !Blocked(at) ? (at, await Task.Run(() => screen.Check(at), token)) : ((Front, Glance?)?)null;
                                 j.Was = looked is ({ } lookedAt, { Whole: true } glanced) ? (lookedAt.Hwnd, Native.Title(lookedAt.Hwnd), glanced) : null;
-                                if (looked is not null) Trace?.Invoke($"  CHECK before {glancing.Elapsed.TotalMilliseconds:0} ms"); if (await Perform(j, act, free ? null : on) is { } did) { history.Add(did);  Trace?.Invoke("  DID: " + did); } else { again = true; clean = false; Trace?.Invoke("  NOT DONE, needs a new look: " + line); }
+                                if (looked is not null) Trace?.Invoke($"  CHECK before {glancing.Elapsed.TotalMilliseconds:0} ms"); if (await Perform(j, act, free ? null : on) is { } did) { history.Add(did);  Trace?.Invoke("  DID: " + did); Report(j, did); } else { again = true; clean = false; Trace?.Invoke("  NOT DONE, needs a new look: " + line); }
                                 if (!again && looked is ({ } place, { Whole: true } was)) { watching = CancellationTokenSource.CreateLinkedTokenSource(token); watch = Effect(place, was, history[^1], watching.Token); }
                                 // The rest of the plan is meant for the opened window. Without it, keys and words would land in another app.
                                 if (step is Step.Open && j.Opened == 0) { history.Add("the window of that app is not in front yet, so look before you go on"); again = true; clean = false; }
@@ -1271,7 +1282,9 @@ internal sealed partial class Engine
                 answer = waiter;
                 Question = c.Text; hide?.Cancel(); Visible = true; Status = c.Text; Phase = Phase.Asking;
                 Changed?.Invoke();
-                using var timer = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                // A program's request waits for the owner up to 10 minutes: they may be busy elsewhere, and the program waits too.
+                using var timer = new CancellationTokenSource(TimeSpan.FromSeconds(j.External ? 600 : 30));
+                Report(j, "waiting for the owner on the pill: " + c.Text);
                 var ui = SynchronizationContext.Current;
                 using var _ = timer.Token.Register(() => ui?.Post(_ => { if (answer == waiter) Reply(false); }, null));
                 using var __ = j.Token.Register(() => waiter.TrySetResult(false));

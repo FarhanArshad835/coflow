@@ -68,7 +68,7 @@ switch ($Check) {
         # The ask channel, as the skill uses it: a request in a shop window, a second one while it runs, the asking program's window.
         $dir = Join-Path $out 'serve'; if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory $dir | Out-Null
         $pipe = "Coflow.Ask.test$(Get-Random)"
-        $server = Start-Process $Dotnet -ArgumentList "`"$(Join-Path $hid 'hid.dll')`" 240 `"$dir\serve.log`" `"\`"$exe\`" --out \`"$dir\`" --serve $pipe --browser \`"$Browser\`" --seconds 230`"" -NoNewWindow -PassThru -RedirectStandardOutput "$dir\hid-out.txt"
+        $server = Start-Process $Dotnet -ArgumentList "`"$(Join-Path $hid 'hid.dll')`" 420 `"$dir\serve.log`" `"\`"$exe\`" --out \`"$dir\`" --serve $pipe --browser \`"$Browser\`" --seconds 410`"" -NoNewWindow -PassThru -RedirectStandardOutput "$dir\hid-out.txt"
         for ($n = 0; $n -lt 60 -and -not ((Test-Path "$dir\serve.log") -and (Select-String -Path "$dir\serve.log" -Pattern READY -Quiet)); $n++) { Start-Sleep 1 }
         $ask = Join-Path $root 'tools\ask.ps1'
         $first = Start-Job { param($a, $p) & powershell -NoProfile -ExecutionPolicy Bypass -File $a -Pipe $p 'in the Brave window with the shop, add the blue mug to the cart and tell me the total' } -ArgumentList $ask, $pipe
@@ -76,6 +76,20 @@ switch ($Check) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File $ask -Pipe $pipe 'what time is it'
         Receive-Job $first -Wait
         & powershell -NoProfile -ExecutionPolicy Bypass -File $ask -Pipe $pipe 'switch to the Character Map window and type hi there'
+        # Live: the steps come as they happen; while the request runs, its status, then an addition it must act on.
+        '== live: a request, its status, and an addition while it runs'
+        $live = Start-Job { param($a, $p) & powershell -NoProfile -ExecutionPolicy Bypass -File $a -Pipe $p 'in the Brave window with the shop, open the Deals tab, add Wool socks to the cart, then tell me what the cart holds' } -ArgumentList $ask, $pipe
+        Start-Sleep 6
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ask -Pipe $pipe -Status
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ask -Pipe $pipe -Tell 'also add the Cotton bag from the Deals tab, then tell me what the cart holds'
+        Receive-Job $live -Wait
+        # A question on the pill that nobody answers: it waits past the old 30 s, the status shows it, and the program stops it.
+        '== live: a question that waits for the owner, then stopped by the program'
+        $q = Start-Job { param($a, $p) & powershell -NoProfile -ExecutionPolicy Bypass -File $a -Pipe $p 'in the Brave window with the shop, open the Cart tab and press Remove Wool socks' } -ArgumentList $ask, $pipe
+        Start-Sleep 50
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ask -Pipe $pipe -Status
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ask -Pipe $pipe -Stop
+        Receive-Job $q -Wait
         New-Item -ItemType File "$dir\stop" | Out-Null
         $server.WaitForExit()
         Get-Content "$dir\hid-out.txt" | Where-Object { $_ -match 'READY|END' }
