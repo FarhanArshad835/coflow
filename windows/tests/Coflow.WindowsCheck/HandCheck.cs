@@ -11,6 +11,8 @@ internal static class HandCheck
     {
         // A try-out keeps its own settings, so the owner's stay as they are.
         if (Environment.GetEnvironmentVariable("COFLOW_TEST_FOLDER") is { Length: > 0 } own) Settings.CheckFolder = own;
+        // For looking at the window without a camera: gone after 4 seconds, for so many seconds.
+        if (double.TryParse(Environment.GetEnvironmentVariable("COFLOW_CHECK_LOST"), out var lost)) new Thread(() => { Thread.Sleep(4000); HandCamera.Broken = 1; Thread.Sleep((int)(lost * 1000)); HandCamera.Broken = 0; }) { IsBackground = true }.Start();
         var ui = new Thread(() =>
         {
             var app = new System.Windows.Application();
@@ -67,6 +69,38 @@ internal static class HandCheck
             for (var end = HandCamera.Now + 0.4; HandCamera.Now < end; Thread.Sleep(1)) peak = Math.Max(peak, speakers.AudioMeterInformation.MasterPeakValue);
             Console.WriteLine($"a pinch in the lesson: heard {peak > 0.02}, loudest {peak * 100:0}%"); ok &= peak > 0.02;
         }
+        return ok ? 0 : 1;
+    }
+
+    /// <summary>The camera goes and comes back, as with the lid closed: by itself, by the button, and after it did not open at all. Only counts pictures.</summary>
+    public static int CameraBack()
+    {
+        var ok = true; var seen = 0; var waits = new List<string>(); var back = 0; string? failed = null;
+        bool Until(Func<bool> done, double seconds) { for (var end = HandCamera.Now + seconds; HandCamera.Now < end; Thread.Sleep(20)) if (done()) return true; return done(); }
+        void Say(string what, bool good, double from) { ok &= good; Console.WriteLine($"{(good ? "ok" : "BAD")}: {what} ({HandCamera.Now - from:0.0} s)"); }
+        HandMouse Start() { var m = new HandMouse(1) { Clicks = false }; m.Seen += _ => Interlocked.Increment(ref seen); m.Waiting += w => { if (w is null) back++; else lock (waits) waits.Add(w); }; m.Failed += w => failed = w; return m; }
+        try
+        {
+            using (var mouse = Start())
+            {
+                var t = HandCamera.Now; Say("pictures at the start", Until(() => seen > 5, 15), t);
+                for (var kind = 1; kind <= 2; kind++)
+                {
+                    var name = kind == 1 ? "no pictures" : "does not open";
+                    waits.Clear(); back = 0; t = HandCamera.Now; HandCamera.Broken = 1; Say($"{name}: noticed", Until(() => waits.Count > 0, 8), t);
+                    HandCamera.Broken = kind; Say($"{name}: goes on trying, {waits.Count} tries", Until(() => waits.Count > 2, 20) && failed is null, t);
+                    HandCamera.Broken = 0; seen = 0; t = HandCamera.Now; if (kind == 2) mouse.Again();
+                    Say($"{name}: back {(kind == 2 ? "with the button" : "by itself")}", Until(() => back == 1 && seen > 5, 12), t);
+                }
+            }
+            Thread.Sleep(800); HandCamera.Broken = 2; seen = back = 0; failed = null;
+            using (var mouse = Start())
+            {
+                var t = HandCamera.Now; Say("no camera at the start: says so", Until(() => failed is not null, 10), t);
+                HandCamera.Broken = 0; t = HandCamera.Now; mouse.Again(); mouse.Again(); Say("then the button starts it", Until(() => back == 1 && seen > 5, 12), t);
+            }
+        }
+        finally { HandCamera.Broken = 0; }
         return ok ? 0 : 1;
     }
 

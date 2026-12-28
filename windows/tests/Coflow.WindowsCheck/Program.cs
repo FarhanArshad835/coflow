@@ -46,6 +46,7 @@ internal static class Program
         if (args.Contains("--hand-help")) return HandCheck.Help();
         if (args.Contains("--hand-sound")) return HandCheck.Sound();
         if (args.Contains("--hand-practice")) return HandCheck.Practice();
+        if (args.Contains("--hand-camera-back")) return HandCheck.CameraBack();
         if (Arg(args, "--hand") is { } hand) return await HandCheck.Probe(int.Parse(hand));
         if (Arg(args, "--target") is { } target) return EyesCheck.Target(target);
         var outDir = Arg(args, "--out") ?? Path.Combine("out", "check");

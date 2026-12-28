@@ -55,13 +55,32 @@ internal sealed class HandPractice : Window
         Content = new Grid { Children = { field, card, corner, back } };
         field.MouseLeftButtonDown += Down;
         mouse.Seen += Look;
-        mouse.Failed += Gone;
+        mouse.Failed += Gone; mouse.Waiting += Lacks;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Back(); } };
-        Closed += (_, _) => { closing = true; mouse.Near = null; mouse.NearRect = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; ring?.Close(); halo?.Close(); talk?.Dispose(); mine?.Dispose(); Save(); };
+        Closed += (_, _) => { closing = true; mouse.Near = null; mouse.NearRect = null; Keep(); lesson?.End(false); mouse.Seen -= Look; mouse.Failed -= Gone; mouse.Waiting -= Lacks; ring?.Close(); halo?.Close(); talk?.Dispose(); mine?.Dispose(); Save(); };
         Welcome();
     }
 
-    private void Gone(string why) => Dispatcher.BeginInvoke(() => { title.Text = "The hand mouse stopped"; help.Text = why; card.Visibility = Visibility.Visible; });
+    private bool lost;
+    private void Gone(string why) => Dispatcher.BeginInvoke(() => Lost("The camera is off", why));
+    /// <summary>The camera went, or came back: then the menu is there again.</summary>
+    private void Lacks(string? why) => Dispatcher.BeginInvoke(() =>
+    {
+        if (why is not null) { if (way != "touchpad") Lost("Waiting for the camera", why + "\nIt starts again by itself when the camera is back. You can also press the button."); }
+        else if (lost) { lost = false; if (way is null && lesson is null && !closing) Welcome(); }
+    });
+
+    private void Lost(string head, string text)
+    {
+        if (closing) return;
+        how.Text = ""; state.Text = "The camera is off"; corner2.Text = "";
+        // Tried again and still nothing: only the words change, so a button is never swapped under a click.
+        if (lost && way is null && lesson is null) { title.Text = head; help.Text = text; return; }
+        way = null; lock (door) goalSize = 0;
+        leaving = true; try { lesson?.End(false); } finally { leaving = false; lesson = null; }
+        lost = true;
+        Say(head, text, ("Start the camera again", () => { help.Text = "Starting the camera..."; mouse.Again(); }), ("Start with my touchpad", () => Begin("touchpad")));
+    }
 
     private void Say(string head, string text, params (string Name, Action Go)[] choices)
     {
@@ -196,6 +215,7 @@ internal sealed class HandPractice : Window
 
     private void Teach()
     {
+        lost = false; mouse.Again();
         way = null; card.Visibility = Visibility.Collapsed; dot.Visibility = Visibility.Collapsed; back.Visibility = Visibility.Visible;
         lesson = new HandLesson(field, mouse, (whole, n) =>
         {
@@ -211,6 +231,7 @@ internal sealed class HandPractice : Window
 
     private void Begin(string with)
     {
+        lost = false; if (with == "hand") mouse.Again();
         way = with; n = missed = 0; hits.Clear(); card.Visibility = Visibility.Collapsed; back.Visibility = Visibility.Visible; Place();
     }
 
@@ -252,10 +273,10 @@ internal sealed class HandPractice : Window
         // Points only while a round with the hand runs, to tune the steadiness.
         if (way == "hand" && v.Points is { } q) lock (door) track.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{v.Time:0.0000},{v.LateMs:0.0},{(v.Armed ? 1 : 0)},{(v.Holding ? 1 : 0)},") + string.Join(",", q.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.X:0.00},{p.Y:0.00}"))) + string.Create(System.Globalization.CultureInfo.InvariantCulture, $",{v.Reach:0.00},{v.Pointer.X:0},{v.Pointer.Y:0},{goal.X:0},{goal.Y:0},{goalSize:0}"));
         byHand = v.Armed || v.Holding;
-        double rate; lock (pace) { pace.Enqueue(v.Time); while (pace.Count > 30) pace.Dequeue(); rate = pace.Count < 2 ? 0 : (pace.Count - 1) / Math.Max(0.001, pace.Last() - pace.First()); }
+        double rate; lock (pace) { if (v.Points is null) pace.Clear(); else pace.Enqueue(v.Time); while (pace.Count > 30) pace.Dequeue(); rate = pace.Count < 2 ? 0 : (pace.Count - 1) / Math.Max(0.001, pace.Last() - pace.First()); }
         Dispatcher.BeginInvoke(() =>
         {
-            how.Text = $"{rate:0} pictures a second, {v.LateMs:0} ms behind"; corner2.Text = (HandOther.On ? "FAH (new)" : "Coflow today") + ", " + how.Text;
+            how.Text = v.Points is null ? "" : $"{rate:0} pictures a second, {v.LateMs:0} ms behind"; corner2.Text = (HandOther.On ? "FAH (new)" : "Coflow today") + (how.Text == "" ? "" : ", " + how.Text);
             state.Text = v.Learning && v.Points is not null ? "Keep your hand still for a second, fingers away from you" : v.Points is null ? "No hand in view" : v.Holding ? "Holding" : v.Armed ? mouse.RightHand switch { true => "Your right hand has the pointer", false => "Your left hand has the pointer", _ => "Your hand has the pointer" } : "Hand seen: hold it open and still";
             if (mirror is not null && mouse.Mirrored is { } m && mirror.IsChecked != m) mirror.IsChecked = m;
             ghost.Children.Clear();

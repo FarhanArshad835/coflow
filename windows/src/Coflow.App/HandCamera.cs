@@ -29,10 +29,14 @@ internal sealed class HandCamera : IAsyncDisposable
     /// <summary>Why the camera stopped by itself: unplugged, or taken by another app.</summary>
     public string? Broke { get; private set; }
 
+    /// <summary>For checks: 1, it sends nothing, as with the lid closed; 2, it does not open.</summary>
+    internal static volatile int Broken;
+
     public static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
 
     public async Task Open()
     {
+        if (Broken == 2) throw new InvalidOperationException("does not open");
         var groups = await MediaFrameSourceGroup.FindAllAsync();
         var colour = groups.Where(g => g.SourceInfos.Any(i => i.SourceKind == MediaFrameSourceKind.Color)).ToList();
         var group = (wanted is null ? colour.FirstOrDefault() : colour.FirstOrDefault(g => g.DisplayName.Contains(wanted, StringComparison.OrdinalIgnoreCase)))
@@ -92,7 +96,7 @@ internal sealed class HandCamera : IAsyncDisposable
     /// <summary>The newest picture, or null when none came in time. It is valid until the next call.</summary>
     public CameraPicture? Next(int ms)
     {
-        if (!arrived.WaitOne(ms)) return null;
+        if (!arrived.WaitOne(ms) || Broken != 0) return null;
         lock (door)
         {
             if (!fresh) return null;

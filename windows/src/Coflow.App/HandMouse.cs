@@ -30,6 +30,8 @@ internal sealed class HandMouse : IDisposable
     public event Action? Called;
     /// <summary>It stopped by itself, and why.</summary>
     public event Action<string>? Failed;
+    /// <summary>There are no pictures, and why: once for every try. It goes on trying. Null: they came back.</summary>
+    public event Action<string?>? Waiting;
 
     [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
     [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
@@ -195,6 +197,34 @@ internal sealed class HandMouse : IDisposable
 
     // ---- the camera ----
 
+    private readonly AutoResetEvent again = new(false); private int ended; private volatile bool waiting, came;
+
+    /// <summary>The owner wants the camera now: the next try does not wait, and after a failure it starts anew.</summary>
+    public void Again()
+    {
+        if (stop.IsCancellationRequested) return;
+        if (Interlocked.Exchange(ref ended, 0) == 1) new Thread(Watch) { IsBackground = true, Name = "Hand camera", Priority = ThreadPriority.AboveNormal }.Start();
+        else if (waiting) again.Set();
+    }
+
+    /// <summary>Until the next try. Often at first, then seldom, so a closed laptop is left in peace; at once when its owner is back.</summary>
+    private void Rest(int tries)
+    {
+        var until = HandCamera.Now + (tries <= 15 ? 2 : 20); var away = Idle() > 20;
+        while (HandCamera.Now < until && WaitHandle.WaitAny([stop.Token.WaitHandle, again], 300) == WaitHandle.WaitTimeout)
+        {
+            if (Idle() > 20) away = true; else if (away) return;
+        }
+        stop.Token.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Seconds since the owner last touched a key or the mouse.</summary>
+    private static double Idle()
+    {
+        var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+        return GetLastInputInfo(ref info) ? unchecked((uint)Environment.TickCount - info.dwTime) / 1000.0 : 0;
+    }
+
     private async void Watch()
     {
         try
@@ -202,22 +232,24 @@ internal sealed class HandMouse : IDisposable
             using var model = new HandModel(); var tries = 0; var worked = false;
             while (true)
             {
-                var began = HandCamera.Now;
+                var open = false; came = false;
                 try
                 {
                     await using var camera = new HandCamera(deskCamera ?? HandOther.Camera);
-                    await camera.Open(); worked = true;
+                    await camera.Open(); worked = open = true;
                     AppLog.Info("hand", $"camera {camera.Name}");
                     await Task.Factory.StartNew(() => Look(model, camera), stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                     return;
                 }
                 // The lid was closed, the PC slept, or a call took the camera for a while: what worked before is opened again by itself.
-                catch (DiveError e) when (worked && !stop.IsCancellationRequested)
+                // It never gives up: a night with the lid closed is long, and in the morning the hand should just work.
+                catch (Exception e) when (worked && (e is DiveError || !open) && !stop.IsCancellationRequested)
                 {
-                    Release(); model.Forget(); if (HandCamera.Now - began > 30) tries = 0;
-                    if (++tries > 60) throw;
-                    if (tries == 1) AppLog.Info("hand", "waiting for the camera: " + e.Message);
-                    await Task.Delay(2000, stop.Token);
+                    Release(); model.Forget(); if (came) tries = 0;
+                    var why = e is DiveError ? e.Message : "The camera does not open.";
+                    if (++tries == 1) AppLog.Info("hand", "waiting for the camera: " + why + (e is DiveError ? "" : " " + e.Message));
+                    waiting = true; Waiting?.Invoke(why);
+                    await Task.Run(() => Rest(tries));
                 }
             }
         }
@@ -225,6 +257,7 @@ internal sealed class HandMouse : IDisposable
         catch (Exception e)
         {
             Log("hand mouse", e);
+            waiting = true; Interlocked.Exchange(ref ended, 1);
             if (!stop.IsCancellationRequested) Failed?.Invoke(e is DiveError ? e.Message : "The hand mouse stopped. Turn it on again.");
         }
         finally { Release(); }
@@ -244,7 +277,8 @@ internal sealed class HandMouse : IDisposable
                 if (now - picture > 5) throw new DiveError("The camera sends no pictures. Another app may be using it.");
                 continue;
             }
-            picture = now;
+            picture = now; came = true;
+            if (waiting) { waiting = false; AppLog.Info("hand", "the camera is back"); Waiting?.Invoke(null); }
             // Nobody there for a while: look a few times a second, which costs next to nothing.
             if (now - hand > 10 && !model.Following && ++n % 5 != 0) continue;
             if (deskCamera is not null) p = p.Value with { Above = true, Turn = Math.Max(0, turn), Flip = turn >= 0 && Mirrored == true };

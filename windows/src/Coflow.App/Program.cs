@@ -401,6 +401,8 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         hand.Called += () => ui.BeginInvoke(TalkBySign, DispatcherPriority.Input);
         ring = new HandRing(hand); halo = new HandHalo(hand);
         hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
+        // One note for each time the camera goes, not for every try.
+        var told = false; hand.Waiting += why => ui.BeginInvoke(() => { if (why is not null && !told) tray?.Note("Hand mouse", why + " It goes on by itself when the camera is back."); told = why is not null; });
         tray?.SetHand(true);
     }
 
