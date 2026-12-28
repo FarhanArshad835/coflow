@@ -13,20 +13,6 @@ env:
   COFLOW_NO_ANALYTICS: "1"
 
 jobs:
-  mac:
-    name: macOS (Swift build and tests)
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-      - name: Swift version
-        run: swift --version
-      - name: Build
-        run: swift build
-      - name: Test
-        run: swift test
-      - name: Updates keep the macOS permissions
-        run: Support/test-signing
-
   windows:
     name: Windows (early, .NET build and tests)
     runs-on: windows-latest
@@ -129,11 +115,10 @@ jobs:
           retention-days: 14
 
   # On main: when VERSION names a version with no tag yet, tag it and publish a GitHub Release with the Windows zips
-  # from this run. Both apps check the latest release once a day. Only this job can write to the repository.
+  # from this run. The app checks the latest release once a day. Only this job can write to the repository.
   release:
     name: Release (when VERSION is new)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    # Only the Windows zips are released, so only the Windows job has to pass. The Mac runner is often not available.
     needs: [windows]
     runs-on: ubuntu-latest
     permissions:
@@ -166,8 +151,7 @@ jobs:
           {
             echo "## Install or update"
             echo
-            echo "- **Mac:** Coflow builds from its clone, so there is no Mac download. Press Update in the Coflow window or menu, or run \`git pull && Support/install\` in your clone."
-            echo "- **Windows:** download the zip for your PC (x64 or ARM64), unpack it and run Coflow.exe. From this version on, Update in the tray menu or in settings installs new versions."
+            echo "Download the zip for your PC (x64 or ARM64), unpack it and run Coflow.exe. Update in the tray menu or in settings installs new versions."
             echo
             echo "## Changes"
             echo

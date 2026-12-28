@@ -1,6 +1,6 @@
 # Coflow.Core API (for the Windows app layer)
 
-Namespace `Coflow.Core`, target `net10.0`, no Windows APIs. Port of `Sources/DiveCore`. The Mac Swift copy is the reference.
+Namespace `Coflow.Core`, target `net10.0`, no Windows APIs. First ported from the Mac app's Swift `DiveCore` in the original OsmoDive; that copy was removed in v0.10.5, so this is the only one.
 Not ported: `CodexSession` (ChatGPT sign-in) and `GazeFit` (eye tracking).
 
 ## Geometry
@@ -86,13 +86,12 @@ static bool    Safety.IsPasswordApp(string nameOrExe);   // 1Password, Bitwarden
 ## Prompt
 
 ```csharp
-enum Platform { Windows, Mac }     // Mac throws NotSupportedException
-static string Prompt.System(Platform platform = Platform.Windows);
-static string Prompt.Instructions(IEnumerable<string> apps, Platform platform = Platform.Windows);   // system text + installed app names
+static string Prompt.System();
+static string Prompt.Instructions(IEnumerable<string> apps);   // system text + installed app names
 static string Prompt.Turn(string app, IReadOnlyList<Target> targets, string request, IReadOnlyList<string> history,
     bool openMic = false, IReadOnlyList<string>? text = null, string pointing = "", IReadOnlyList<string>? talk = null,
     IReadOnlyList<string>? others = null, IReadOnlyList<Place>? windows = null, IReadOnlyList<RectD>? screens = null,
-    bool pictures = false, Glimpse? picture = null, Platform platform = Platform.Windows);
+    bool pictures = false, Glimpse? picture = null, IReadOnlyList<string>? lessons = null, string? program = null, bool fromProgram = false);
 static IReadOnlyList<string> Prompt.Recent(IReadOnlyList<string> history);
 static string Prompt.Quote(string s, int max = 60);
 static string Prompt.Cut(string s, int max);
@@ -154,11 +153,11 @@ interface ISecretStore {            // implemented by the app layer (Credential 
 ```
 Use `ModelChoice.KeyName` as the `server` argument.
 
-## Differences from the Swift DiveCore
+## Differences from the Swift DiveCore it was ported from
 
 - Types: `AsyncThrowingStream<String>` became `IAsyncEnumerable<string>` plus `CancellationToken`. `CGRect`/`CGPoint` became `RectD`/`PointD`. `URL` became `Uri`. Swift enums with payloads became sealed record hierarchies (`Step`, `Local`, `Verdict`). `OpenTalk` is a static class with `OpenTalkKind`.
 - `Router`, `RoomEar` and `Glimpse` are classes, not structs.
-- Prompt: Windows text ("Windows PC", ctrl, start apps with `open`, `delete` is Backspace, File Explorer, title bar menus, Settings, `alt+f4` to close, `ctrl+w` for a tab) and a `Platform` switch. All step verbs, safety, picture and note rules are unchanged in meaning. A new bullet teaches Windows habits.
+- Prompt: Windows text ("Windows PC", ctrl, start apps with `open`, `delete` is Backspace, File Explorer, title bar menus, Settings, `alt+f4` to close, `ctrl+w` for a tab). All step verbs, safety, picture and note rules are unchanged in meaning. A new bullet teaches Windows habits.
 - Keys: Mac virtual key codes are gone; `Keys.Names` is a name set (adds `f1`..`f12`, `\` and backtick). Modifiers are `ctrl alt shift win`; `cmd` and `option` are aliases. A lone `win` becomes `win+s`.
 - Router fixed phrases use ctrl (`redo` is `ctrl+y`).
 - Safety: `bundle` is an executable name. New code-app, guarded-app and password-app lists; PowerShell and cmd danger patterns added; `win+r` and `win+x` are refused, `ctrl+alt+delete` and `ctrl+shift+escape` always ask; shell text check strips cmd carets and covers PowerShell aliases, encoded commands and download cradles; safe combos use ctrl (`alt+tab` replaces `cmd+tab`, `ctrl+y` added). `MeantCode` also accepts "powershell" and "cmd".
