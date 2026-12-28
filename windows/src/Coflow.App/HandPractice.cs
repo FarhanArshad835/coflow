@@ -111,7 +111,10 @@ internal sealed class HandPractice : Window
     /// <summary>The dots are drawn, not buttons, so the practice says itself where the one to click is.</summary>
     private PointD? Beside(PointD at)
     {
-        lock (door) { if (way != "hand" || goalSize <= 0) return null; var r = goalSize / 2; return ClickHelp.Choose(at, [new(goal.X - r, goal.Y - r, goalSize, goalSize)], 14); }
+        lock (door) { if (way != "hand" || goalSize <= 0) return null; var r = goalSize / 2; var box = new RectD(goal.X - r, goal.Y - r, goalSize, goalSize);
+            // The frame is square and the dot is round. What the frame promises counts, so a click in its corner goes onto the dot.
+            double dx = at.X - goal.X, dy = at.Y - goal.Y, off = Math.Sqrt(dx * dx + dy * dy);
+            return off <= r * 0.9 || !box.Contains(at) && ClickHelp.Choose(at, [box], 14) is null ? null : new(goal.X + dx / off * r * 0.6, goal.Y + dy / off * r * 0.6); }
     }
     private readonly TextBlock how = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(16, 0, 0, 0) };
     /// <summary>For comparing: which model finds the fingers, and which camera looks.</summary>

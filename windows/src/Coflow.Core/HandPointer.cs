@@ -134,7 +134,7 @@ public sealed class HandPointer
     }
     private readonly List<HandGain.Moment> reach = new();
     private readonly List<(double Time, double Straight)> fists = new();
-    private bool sent; private double pressedAt, deepest;
+    private bool sent; private double pressedAt, deepest, lastTogether;
     /// <summary>This pinch is only a step down from the resting gap: it still has to prove itself.</summary>
     private bool unsure; private double sureBelow;
     /// <summary>How near the owner's fingers came in their last clicks, and what is usual.</summary>
@@ -412,7 +412,7 @@ public sealed class HandPointer
             // One odd picture does not let go: the fingers must have parted in two.
             // Letting go has a limit of its own, well above where these fingers touch: halfway to how far apart they were before.
             var part = deepest + Math.Clamp(T.LetGoShare * (apart - deepest), T.LetGoLeast, T.LetGoRoom);
-            loose = (Sense is { } g ? g.Pinched < 0.35 : li > part) ? loose + 1 : 0;
+            loose = (Sense is { } g ? g.Pinched < 0.35 : li > part) ? loose + 1 : 0; if (loose == 0) lastTogether = now;
             // Many people part them only a little, and then rest. Not far, but it lasts: that is letting go too.
             if (Sense is null && li > deepest + Math.Max(T.SoftLeast, T.SoftShare * (apart - deepest))) { if (double.IsNaN(softly)) softly = now; } else softly = double.NaN;
             if (!double.IsNaN(softly) && now - softly >= T.SoftTime) loose = 9;
@@ -425,6 +425,7 @@ public sealed class HandPointer
             else if (Sense is { } y ? loose >= (drag ? 3 : 2) || y.Pinched < 0.12 : loose >= (drag ? 3 : 2) || li > part + T.LetGoFlick && wasLeft > part - 0.02)
             {
                 if (drag) { Go(Before(now, q => q.Left, opening: true)); acts.Add(new(HandActKind.LeftUp, at)); reach.Clear(); }
+                else if (loose < 9 && lastTogether - pressedAt < T.FlashTime && ways.Find(w => w.Time >= pressedAt - 0.15) is var from && D(from.At, rest) > T.FlashFar) reach.Clear();
                 else Click(acts);
                 // Fingers wobble as they part. Only what they do from here on can be the next click.
                 gaps.RemoveRange(0, gaps.Count - 1);
@@ -485,11 +486,13 @@ public sealed class HandPointer
             {
                 if (now - lastDownAt < T.DoubleClick && D(aim, lastDown) < 8) aim = lastDown;
                 if (place != HandPlace.Target && Voted(now) is { } meant) aim = meant;
+                // On a button now, and on none back there: the owner just steered onto it. Going back would undo that and miss it.
+                else if (place == HandPlace.Target && aim != at && past.FindLast(q => q.At == aim).On != HandPlace.Target) aim = at;
                 Go(aim); triedAt = double.NegativeInfinity;
                 acts.Add(new(HandActKind.Pressed, at));
                 lastDown = at; lastDownAt = pressedAt = now; maybe = double.NaN;
                 if (tapped) { Click(acts); gaps.RemoveRange(0, gaps.Count - 1); }
-                else { var calm = gaps.Where(q => now - q.Time is > 0.12 and < 0.6).Select(q => q.Left).Order().ToList(); restGap = calm.Count > 0 ? calm[calm.Count / 2] : 1; left = true; sureBelow = closed; loose = 0; softly = double.NaN; deepest = li; apart = gaps.Where(q => now - q.Time <= 0.6).Select(q => q.Left).DefaultIfEmpty(1).Max(); drag = sent = false; held = default; if (place != HandPlace.Nothing) before = Most(now); }
+                else { var calm = gaps.Where(q => now - q.Time is > 0.12 and < 0.6).Select(q => q.Left).Order().ToList(); restGap = calm.Count > 0 ? calm[calm.Count / 2] : 1; left = true; sureBelow = closed; loose = 0; softly = double.NaN; deepest = li; lastTogether = now; apart = gaps.Where(q => now - q.Time <= 0.6).Select(q => q.Left).DefaultIfEmpty(1).Max(); drag = sent = false; held = default; if (place != HandPlace.Nothing) before = Most(now); }
                 past.Clear();
                 return acts;
             }

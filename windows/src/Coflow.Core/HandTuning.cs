@@ -78,6 +78,9 @@ public sealed class HandTuning
     public double ShortStricter { get; set; } = 0.0469;
     /// <summary>Within this time after the fingers met, one or two open pictures are a mistake of the camera and no letting go. 0 is off.</summary>
     public double Glitch { get; set; } = 0;
+    /// <summary>Fingers that met for less than this, by a hand that went FlashFar hand sizes from just before until they parted, were misread and not pinched: people stop to click. A pinch only pushes the hand a little, and it comes back. 0 is off.</summary>
+    public double FlashTime { get; set; } = 0.12;
+    public double FlashFar { get; set; } = 0.3;
     public double LongPress { get; set; } = 2.0;
     public double Drift { get; set; } = 0.2404;
     public double LeftTouch { get; set; } = 0.22;

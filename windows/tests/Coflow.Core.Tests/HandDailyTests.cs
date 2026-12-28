@@ -33,6 +33,26 @@ public class HandDailyTests
         Assert.Equal(1, s.Count(HandActKind.LeftDown)); Assert.Equal(1, s.Count(HandActKind.LeftUp)); Assert.Equal(0, s.Count(HandActKind.RightClick));
     }
 
+    /// <summary>The pointer was on the dot, the hand turned orange, and the click went back to where the pointer had been before it reached the dot.</summary>
+    [Theory, InlineData(0.10), InlineData(0.16), InlineData(0.22)]
+    public void AClickNeverGoesBackOffTheButtonItIsOn(double slow)
+    {
+        var s = new Play().Ready(); s.P.Place = _ => HandPlace.Unknown; s.To(0.30, 0.3, 0.9); s.To(0.30, 0.5); double edge = double.NaN;
+        s.P.Place = at => at.X >= edge ? HandPlace.Target : HandPlace.Unknown;
+        // Steered slowly to the right with the fingers nearly closed; the button begins where the pointer is halfway.
+        s.To(0.30, 0.35, dx: slow); edge = s.Cursor.X + 1; s.To(0.27, 0.2, 0.30, dx: slow); var on = s.Cursor.X; Assert.True(on > edge + 3, $"{on} {edge}");
+        s.To(0.08, 0.1, 0.27); s.To(0.08, 0.2); s.To(0.5, 0.15, 0.08); s.To(0.5, 0.4);
+        var down = s.Acts.Single(a => a.A.Kind == HandActKind.LeftDown); Assert.True(down.A.At.X >= edge, $"clicked at {down.A.At.X:0}, the button begins at {edge:0}, the pointer was at {on:0}");
+    }
+
+    /// <summary>A hand that crosses the screen was misread for two pictures, and that clicked. The same two pictures of a hand at rest are a quick tap.</summary>
+    [Fact]
+    public void AFlickerOfAMovingHandClicksNothing()
+    {
+        int Clicks(double dx) { var s = new Play().Ready(); s.To(0.65, 0.5); s.To(0.65, 0.25, dx: dx * 0.25); foreach (var g in new[] { 0.5, 0.3, 0.1, 0.1, 0.58, 0.62 }) s.To(g, 1 / 30.0, dx: dx / 30); s.To(0.65, 0.3, dx: dx * 0.3); s.To(0.65, 0.4); return s.Count(HandActKind.LeftDown); }
+        Assert.Equal(1, Clicks(0)); Assert.Equal(0, Clicks(1.6));
+    }
+
     [Fact]
     public void AndTwoSecondsAreARightClick()
     {
