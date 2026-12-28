@@ -1,10 +1,8 @@
 # Coflow for Windows (early)
 
-Coflow was called OsmoDive. It is a fork of [OsmoDive](https://github.com/shreyvaughn/osmodive) by Shrey Vaughn (MIT): the Windows app is renamed and changed here, the Mac app is the original. On the first start after the rename, the old `OsmoDive` folders in `%APPDATA%` and `%LOCALAPPDATA%` move to `Coflow`.
+Coflow was called OsmoDive. It is a fork of [OsmoDive](https://github.com/shreyvaughn/osmodive) by Shrey Vaughn (MIT): the Windows app is renamed and changed here. The Mac app was removed in v0.10.5, so this repository is Windows only. On the first start after the rename, the old `OsmoDive` folders in `%APPDATA%` and `%LOCALAPPDATA%` move to `Coflow`.
 
-Coflow is a Mac app first. This folder holds the Windows version, which is newer and does less.
-
-- `src/Coflow.Core`: the shared rules ported from the Mac (steps, the router, safety, prompts, the Claude session). It has its own tests.
+- `src/Coflow.Core`: the rules, first ported from the original Mac app (steps, the router, safety, prompts, the Claude session). It has its own tests.
 - `src/Coflow.App`: the Windows app (WPF). It reads the screen with UI Automation and acts with real mouse and keyboard input.
 - `tests/Coflow.WindowsCheck`: a functional check on a real Windows desktop, run in CI after the smoke test (`ci/smoke.ps1`). Through the app's own code it opens Notepad, reads it, types and presses keys (and checks a held modifier never leaks), then installs Parakeet and Whisper and turns a spoken test sentence into text. `--open` checks only opening apps and `--behind <browser.exe> --case page|web|calculator` runs a real request behind another window; both leave Notepad alone. It prints PASS or FAIL per check with timings and exits non-zero on a failure. Output: the `check` folder of the smoke artifact.
 
@@ -111,7 +109,7 @@ Copies built before v0.6.0 have no update check: download the zip once by hand.
 
 ## Build
 
-Needs the .NET 10 SDK pinned in `global.json`. It builds on a Mac too, but only runs on Windows.
+Needs the .NET 10 SDK pinned in `global.json`. It runs only on Windows.
 
 ```
 cd windows

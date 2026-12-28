@@ -37,6 +37,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\.claude\skill
 - `-Tell "..."`: adds to the running request: a correction, or the next part of the task. Coflow reads it at its next step, and it comes before the request where they differ. Watch the `STEP:` lines to see it taken up. Only the program that sent the request can add to it.
 - `-Stop`: ends the running request; the request's own call then prints `NOT DONE: Stopped: the program that asked stopped it.`
 - Correct it as soon as a `STEP:` line shows it going the wrong way, instead of waiting for the end and asking again.
+- To follow the steps as they come, write the request's output to a file and watch that file with a loop that ends by itself on the last line. Never with `tail -f`: it keeps running on the quiet file after the request ends, even when the loop reading it exits. Stop the watch as soon as the request's own call finishes, too.
+
+```
+f=<the request's output file>; n=0; while :; do [ -f "$f" ] || { sleep 1; continue; }; c=$(wc -l < "$f"); if [ "$c" -gt "$n" ]; then sed -n "$((n+1)),${c}p" "$f" | grep -E "QUESTION|DONE|failed"; n=$c; fi; grep -qE "^(DONE|NOT DONE|BUSY)" "$f" && break; sleep 2; done
+```
 
 ## Coflow or Claude in Chrome
 

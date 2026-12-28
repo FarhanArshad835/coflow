@@ -122,7 +122,7 @@ public static class Safety
         site = Bare(site.ToLowerInvariant());
         var edge = ".,!?;:\"'()“”‘’<>".ToCharArray();
         var words = request.ToLowerInvariant().Replace(" dot ", ".").Split((char[]?)null).Select(w => Bare(w.Trim(edge))).Where(w => w.Length > 0).ToList();
-        if (words.Contains(site)) return true;
+        if (words.Contains(site) || UnderNamedSite(site, words)) return true;
         var parts = site.Split('.', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != 2 || parts[1] != "com") return null;
         for (int start = 1; start < words.Count; start++)
@@ -132,6 +132,26 @@ public static class Safety
             foreach (var w in words.Skip(start).Take(4)) { joined += w; if (joined == parts[0]) return false; }
         }
         return null;
+    }
+
+    /// <summary>
+    /// A page under an address the request names, as app.returnhq.shop/portal/store when it says app.returnhq.shop, or
+    /// admin.shopify.com/store/x/apps/y when it says admin.shopify.com/store/x. Not a page beside the one named (that page
+    /// does not open the rest of the site), and never with a ? or #, which could carry words from the screen off this PC.
+    /// </summary>
+    private static bool UnderNamedSite(string site, IEnumerable<string> words)
+    {
+        var slash = site.IndexOf('/');
+        if (slash <= 0 || site.IndexOfAny(new[] { '?', '#' }) >= 0) return false;
+        return words.Any(w => w.Split('/')[0].Contains('.') && w.IndexOfAny(new[] { '?', '#' }) < 0 && site.StartsWith(w.TrimEnd('/') + "/", StringComparison.Ordinal));
+    }
+
+    /// <summary>The addresses a request names, for telling the AI which ones it may open.</summary>
+    public static List<string> AddressesIn(string request)
+    {
+        var edge = ".,!?;:\"'()“”‘’<>".ToCharArray();
+        static string Host(string w) => (w.Contains("://") ? w[(w.IndexOf("://", StringComparison.Ordinal) + 3)..] : w).Split('/')[0];
+        return request.Split((char[]?)null).Select(w => w.Trim(edge)).Where(w => Host(w).Contains('.') && !w.Contains('@') && w.Length > 3 && Host(w).Split('.').Last() is { Length: >= 2 } tld && tld.All(char.IsLetter)).Distinct().Take(8).ToList();
     }
 
     /// <summary>
@@ -151,7 +171,8 @@ public static class Safety
         var plain = Plain(bar);
         if (plain.Length == 0 || plain.Any(char.IsWhiteSpace) || !plain.Split('/')[0].Contains('.')) return false;
         var edge = ".,!?;:\"'()“”‘’<>".ToCharArray();
-        return request.Split((char[]?)null).Select(w => Plain(w.Trim(edge))).Any(w => w == plain);
+        var said = request.Split((char[]?)null).Select(w => Plain(w.Trim(edge))).ToList();
+        return said.Any(w => w == plain) || UnderNamedSite(plain, said);
     }
 
     /// <summary>Without questions, code apps get keys only when the owner's words or the app in front at the start point there.</summary>
@@ -182,6 +203,14 @@ public static class Safety
         if (screen is not null && named && MayLookUp(query, request, screen)) return new Verdict.Allow();
         return new Verdict.Confirm(query.Length == 0 ? $"Open {site}?" : $"Search {site} for “{Shown(query)}”?");
     }
+
+    /// <summary>
+    /// Save on a web page sends the form to a server, as Submit does, and can publish it: an App Store listing was
+    /// saved from a program's request without a question (28 Dec 2026). In a program, Save writes a file on this PC,
+    /// which stays free.
+    /// </summary>
+    private static readonly Regex Saves = new(@"(?i)\bsave\b", O);
+    public static bool WebSave(string label, string bundle) => Browsers.Contains(bundle) && Saves.IsMatch(label);
 
     private static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase) { "chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe", "comet.exe" };
     private static readonly HashSet<string> Draws = new(StringComparer.OrdinalIgnoreCase) { "mspaint.exe", "paintdotnet.exe", "krita.exe", "inkscape.exe" };
@@ -337,6 +366,7 @@ public static class Safety
                 var ask = (Risky.IsMatch(target.Label) && !(Over.IsMatch(target.Label) && Browsers.Contains(bundle) && !typed)) || (RunsCode(bundle) && Runs.IsMatch(target.Label));
                 // Settings opens without a question, so the question comes where something really changes.
                 if (bundle.Equals("SystemSettings.exe", StringComparison.OrdinalIgnoreCase) && (target.Checked is not null || target.Role is "button" or "checkbox" or "switch" or "radio")) ask = true;
+                if (WebSave(target.Label, bundle)) ask = true;
                 return ask ? new Verdict.Confirm($"Click “{Shown(Core.Text.Prefix(target.Label, 60))}”?") : new Verdict.Allow();
             }
             case Step.Drag:
@@ -348,7 +378,7 @@ public static class Safety
             {
                 // The AI chose the name from a picture, so what Windows knows about that place counts as well.
                 var names = new[] { p.Name, target?.Label ?? "" };
-                if (names.Any(n => (Risky.IsMatch(n) && !(Over.IsMatch(n) && Browsers.Contains(bundle) && !typed)) || (RunsCode(bundle) && Runs.IsMatch(n)))) return new Verdict.Confirm($"Click “{Shown(Core.Text.Prefix(p.Name, 60))}”?");
+                if (names.Any(n => (Risky.IsMatch(n) && !(Over.IsMatch(n) && Browsers.Contains(bundle) && !typed)) || (RunsCode(bundle) && Runs.IsMatch(n)) || WebSave(n, bundle))) return new Verdict.Confirm($"Click “{Shown(Core.Text.Prefix(p.Name, 60))}”?");
                 // A real name that shares no word with the AI's name belongs to something around the place.
                 var words = new HashSet<string>(Core.Text.Split(Router.Key(p.Name), ' '));
                 // Before anything was typed there is nothing to send, so an unnamed place is the AI's own decision.

@@ -97,6 +97,10 @@ internal sealed partial class Engine
         public bool External; public HashSet<nint> Owners = new();
         /// <summary>Who sent an External request, as AskerName gives it: only the same program may add to it or stop it.</summary>
         public string Asker = "";
+        /// <summary>What that program added while the request ran (ask -Tell).</summary>
+        public readonly List<string> Added = new();
+        /// <summary>The request and what was added to it: the words the safety rules go by, as an address said in an addition counts.</summary>
+        public string Said => Added.Count == 0 ? Text : Text + "\n" + string.Join("\n", Added);
         /// <summary>A video this request watches now (EngineWatch).</summary>
         public Viewing? Viewing;
         /// <summary>Windows this request watched a video in. A change there is the video going on or ending, not news.</summary>
@@ -146,6 +150,9 @@ internal sealed partial class Engine
     public bool Visible { get; private set; }
     public Phase Phase { get; private set; }
     public bool Running => job is not null;
+    /// <summary>The running request, or the one that just ended, came from a program: its steps and answer go back to it.</summary>
+    public bool FromProgram => job is { External: true } || (job is null && lastFromProgram);
+    private bool lastFromProgram;
     /// <summary>What the settings window says about the Claude plan.</summary>
     public string Claude { get; private set; } = "Checking Claude Code for Windows";
     public bool ClaudeReady { get; private set; }
@@ -609,6 +616,8 @@ internal sealed partial class Engine
         // The next request may depend on the one that failed, such as "send it" after a missed chat.
         if (failure is not null) waiting.RemoveAll(OpenTalk.Follows);
         j.Result?.TrySetResult((failure is null && !j.Mark.Failed, failure ?? j.Line));
+        // A program's request: its answer goes back to the program, so nothing more shows on the pill.
+        lastFromProgram = j.External;
         Finish(failure ?? j.Line, j.Mark.Said && failure is null);
         if (Question is null && waiting.Count > 0) { var next = waiting[0]; waiting.RemoveAt(0); Begin(next); }
     }
@@ -911,11 +920,15 @@ internal sealed partial class Engine
             if (j.Recording && j.Film.Count < Film.Most && !shot.Blocked)
                 try { j.Film.Add((j.Picture ?? await Task.Run(() => Eyes.Take(shot.Front, false, j.Quiet), token)).Jpeg); } catch (Exception e) when (e is Miss or InvalidOperationException) { }
             // A browser with the Coflow extension: the AI hears once that it can work in the page itself.
+            // Tried each turn until the link answers: decided once, a link that was down for a moment kept the AI from page steps.
             if (!j.PageNoted && IsBrowser(shot.Front.Exe) && !shot.Blocked)
             {
-                j.PageNoted = true;
-                if (await Task.Run(() => Bridge.For(shot.Front.Pid), token) is not null)
+                var pid = shot.Front.Pid;
+                if ((Bridge.Seen(pid, shot.Front.Exe) ? await Bridge.Await(pid, token, shot.Front.Exe) : await Task.Run(() => Bridge.For(pid), token)) is not null)
+                {
+                    j.PageNoted = true;
                     history.Add("note: this browser has the Coflow extension, so page steps work here, behind the owner's window: page reads the whole page with a ref for each control, then page click, fill, choose, key, drag, upload, js, wait, console, network and zoom, and tabs, tab N, tab new, tab close");
+                }
             }
             // Page steps changed the page: the turn shows it as it is now.
             if (j.PageStale && !shot.Blocked) await RefreshPage(j, shot.Front);
@@ -926,7 +939,7 @@ internal sealed partial class Engine
             var shown = j.PageText.Count > 0 && IsBrowser(shot.Front.Exe) ? new List<string>() : text;
             var turn = Prompt.Turn(shot.App, shot.Targets, request, Prompt.Recent(history), text: shown.Concat(found).Concat(j.PageText).ToList(), pointing: pointing, talk: Recent(),
                                    windows: j.Places.Count == 0 ? null : j.Places.Select(x => x.Item1 == shot.Front.Hwnd ? x.Place with { App = x.Place.App + " (in front now)" } : x.Place).ToList(), screens: j.Places.Count == 0 ? null : Apps.Screens(),
-                                   pictures: settings.Pictures != "off" && j.Looks < MostLooks, picture: picture, lessons: lessons.All, program: programs.Find(Programs.Name(shot.Front.Exe, titleNow)));
+                                   pictures: settings.Pictures != "off" && j.Looks < MostLooks, picture: picture, lessons: lessons.All, program: programs.Find(Programs.Name(shot.Front.Exe, titleNow)), fromProgram: j.External);
             Trace?.Invoke($"SCREEN {(picture is null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(picture.Jpeg))[..8])} controls {string.Join("|", shot.Targets.Select(t => t.Label)).GetHashCode():x8} complete={shot.Complete} area={picture?.Area}"); Trace?.Invoke($"ROUND front={shot.Front.Exe} controls={shot.Targets.Count} picture={(picture is null ? "none" : $"{picture.Width}x{picture.Height}")} history=[{string.Join("; ", history)}] request={request}");
             pointing = "";
             var sent = Stopwatch.StartNew();
@@ -1164,7 +1177,7 @@ internal sealed partial class Engine
                 if (j.Quiet) { reading = true; text.Clear(); }
                 history.Add("you wrote done. Now check your own work strictly, whatever kind of work it was. Take the request apart: every thing the owner asked for, every condition, number, name and place. Compare each with what the screen, picture and text show now, never with what you meant to do"
                     + (answer is null ? "" : $". You answered {Prompt.Quote(answer, 300)}: check every fact and sum in it")
-                    + (j.Quiet ? ". The owner did not watch this window: if all is right, write say with what you did and what the page shows now, in a few words, then done" : ". If all is right, write only done") + (clean ? "" : ", with one learn line before it if you found out how to do what failed")
+                    + (j.Quiet && answer is null ? ". The owner did not watch this window: if all is right, write say with what you did and what the page shows now, in a few words, then done" : answer is null ? ". If all is right, write only done" : ". If all is right, write only done: your answer stays as you wrote it, and a new say would replace it") + (clean ? "" : ", with one learn line before it if you found out how to do what failed")
                     + ". If something is wrong or missing, first write note \"wrong: ...\", then only the steps that put it right, or say with the corrected answer. Undo with key ctrl+z where that helps. Never repeat a step that worked, and never send, pay or delete a second time"
                     + (Safety.IsDrawing(shot.Front.Exe) ? ". In a picture, a colour that ran over the wrong area and a part that cannot be seen are mistakes" : ""));
                 Trace?.Invoke("  CHECKING own work");
@@ -1184,7 +1197,7 @@ internal sealed partial class Engine
                 && await Task.Delay(400, token).ContinueWith(_ => Sig(Native.Title(shot.Front.Hwnd), screen.Scan(shot.Front)), token) == Sig(Native.Title(shot.Front.Hwnd), now))
             {
                 rechecked = true; again = true; reading = true; text.Clear();
-                history.Add("the page changed after your last look, by itself or because of a step. Check what it shows now; if your answer or the work is not right any more, say so and put it right, then done");
+                history.Add("the page changed after your last look, by itself or because of a step. Check what it shows now. If your answer and the work are still right, write only done: your answer stays as you wrote it, and a new say would replace it. If not, put it right and say the whole corrected answer, then done");
                 Trace?.Invoke("  CHANGED since the last look");
             }
             if (!again) { finished = true; break; }
@@ -1240,7 +1253,7 @@ internal sealed partial class Engine
     {
         var verdict = Safety.Check(step, target, focus, bundle, j.Typed.Contains(j.Home?.Hwnd ?? 0));
         var app = j.Home?.Name ?? "this app";
-        if (!settings.Asks && verdict is Verdict.Confirm && Safety.RunsCode(bundle) && !Safety.MeantCode(app, bundle, j.Start, j.Text))
+        if (!settings.Asks && verdict is Verdict.Confirm && Safety.RunsCode(bundle) && !Safety.MeantCode(app, bundle, j.Start, j.Said))
             throw new DiveError($"I did not type or click in {app}, because you did not name it. Say its name if you want that.");
         // Never the same question twice: one yes covers the same thing in the same window for the whole request, and a harmless
         // one until Coflow restarts. Money, programs, rights and system settings are asked every time.
@@ -1765,7 +1778,7 @@ internal sealed partial class Engine
                 var entry = found.Entry;
                 // A web browser by itself does nothing that needs a question.
                 if (!(entry.Exe is { } program && Browsers.Contains(Path.GetFileName(program))))
-                    await Settle(j, Safety.CheckOpen(entry.Name, entry.Kind == "folder" ? null : entry.Exe ?? "", found.Exact ? o.Name : null, j.Text), once: true);
+                    await Settle(j, Safety.CheckOpen(entry.Name, entry.Kind == "folder" ? null : entry.Exe ?? "", found.Exact ? o.Name : null, j.Said), once: true);
                 token.ThrowIfCancellationRequested();
                 j.Acted();
                 var came = await apps.Open(entry, token);
@@ -1781,7 +1794,7 @@ internal sealed partial class Engine
             {
                 if (w.N < 1 || w.N > j.Places.Count) throw new Miss("That window is not on the list. Use windows first.");
                 var (hwnd, of, place) = j.Places[w.N - 1];
-                if (!j.Been.Contains(hwnd)) await Settle(j, Safety.CheckWindow(of.Name, of.Exe, j.Text, place.App), once: true);
+                if (!j.Been.Contains(hwnd)) await Settle(j, Safety.CheckWindow(of.Name, of.Exe, j.Said, place.App), once: true);
                 token.ThrowIfCancellationRequested();
                 j.Acted();
                 if (!Native.Raise(hwnd)) throw new Miss("That window did not come to the front.");
@@ -1791,9 +1804,9 @@ internal sealed partial class Engine
             case Step.Web w:
             {
                 // Text on a screen must not be able to send the owner to an address they never said.
-                if (w.Site.Contains('.') && Safety.SaidAddress(w.Site, j.Text) is null) throw new Miss("I only open addresses you say. Use web google with their words.");
+                if (w.Site.Contains('.') && Safety.SaidAddress(w.Site, j.Said) is null) throw new Miss(NotSaid(j));
                 var url = Sites.Url(w.Site, w.Query) ?? throw new Miss("I can't open that site.");
-                await Settle(j, Safety.CheckWeb(w.Site, w.Query, j.Text, j.OnScreen), once: true);
+                await Settle(j, Safety.CheckWeb(w.Site, w.Query, j.Said, j.OnScreen), once: true);
                 token.ThrowIfCancellationRequested();
                 j.Acted();
                 var was = Native.GetForegroundWindow();

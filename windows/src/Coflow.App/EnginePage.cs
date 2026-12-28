@@ -19,8 +19,17 @@ internal sealed partial class Engine
     {
         var front = shot.Front;
         if (!IsBrowser(front.Exe)) throw new Miss("page steps work only in a browser window");
-        var link = await Task.Run(() => Bridge.For(front.Pid), j.Token)
-            ?? throw new Miss($"the Coflow extension is not in this browser. The owner adds it once: on the browser's extensions page turn on Developer mode, choose Load unpacked and pick the folder {Bridge.Folder}. Until then use the usual steps");
+        var link = await Bridge.Await(front.Pid, j.Token, front.Exe);
+        if (link is null && !Bridge.Seen(front.Pid, front.Exe)) Native.Log("bridge none", new InvalidOperationException($"pid {front.Pid}, exe {front.Exe}, path {Native.ExePath(front.Pid) ?? "unknown"}, window {front.Hwnd}"));
+        // The extension in ANOTHER browser: the AI wrote page while a Chrome window was in front, though the request
+        // said Brave (seen in the log, 28 Dec 2026). Telling it to add the extension sent it nowhere; naming the
+        // browser that has it sends it there.
+        var elsewhere = Bridge.KnownBrowsers().Where(b => !b.Equals(front.Exe, StringComparison.OrdinalIgnoreCase)).Select(Bridge.BrowserName).ToList();
+        if (link is null) throw new Miss(Bridge.Seen(front.Pid, front.Exe)
+                ? "the Coflow extension in this browser is not answering right now: its link dropped, and it usually comes back within a minute. Try page again in a moment; until then use the usual steps"
+                : elsewhere.Count > 0
+                    ? $"this window is {Bridge.BrowserName(front.Exe)}, which has no Coflow extension; {string.Join(" and ", elsewhere)} has it. Go to a {elsewhere[0]} window first (window, or open {elsewhere[0]}), then use page there"
+                    : $"the Coflow extension is not in this browser. The owner adds it once: on the browser's extensions page turn on Developer mode, choose Load unpacked and pick the folder {Bridge.Folder}. Until then use the usual steps");
         // Every page step keeps the tab drawn through the debugger while the request works (a window behind the owner's
         // is not drawn otherwise), so the debugger always comes off at the end.
         j.PageDebugger = true;
@@ -149,8 +158,11 @@ internal sealed partial class Engine
             case "newtab":
             {
                 var address = p.Text!.Contains("://", StringComparison.Ordinal) ? p.Text : "https://" + p.Text;
-                var host = Uri.TryCreate(address, UriKind.Absolute, out var u) ? u.Host : address;
-                await Settle(j, Safety.CheckWeb(host, "", j.Text, j.OnScreen), once: true);
+                // The whole address, as the web step checks it: the host alone is not what a request that names a page says,
+                // so asking for apps.shopify.com/search?q=x refused that very address and ended the request.
+                var site = address[(address.IndexOf("://", StringComparison.Ordinal) + 3)..];
+                if (Safety.SaidAddress(site, j.Said) is null) throw new Miss(NotSaid(j));
+                await Settle(j, Safety.CheckWeb(site, "", j.Said, j.OnScreen), once: true);
                 var made = await link.Call(new JsonObject { ["op"] = "newtab", ["window"] = window, ["url"] = address }, j.Token) as JsonObject;
                 var id = made?["id"]?.GetValue<int>() ?? 0;
                 j.PageTabsOpened.Add(id); j.PageTab = id; j.PageTabs.Clear(); j.PageControls.Clear(); j.PageText.Clear();

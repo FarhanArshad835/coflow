@@ -3,13 +3,25 @@
 const HOST = 'com.coflow.bridge';
 let port = null;
 
+// When the link drops (its relay was stopped, Coflow was updated), it comes back within seconds instead of at the next
+// minute: after 1, 3, 10 and 30 s, then each minute. A link that stays up for 30 s starts the count again.
+let retries = 0, retryTimer = null;
 function connect() {
   if (port) return;
-  try { port = chrome.runtime.connectNative(HOST); } catch (e) { port = null; return; }
-  port.onMessage.addListener(m => handle(m).then(
+  clearTimeout(retryTimer); retryTimer = null;
+  let p;
+  try { p = chrome.runtime.connectNative(HOST); } catch (e) { port = null; return; }
+  port = p;
+  p.onMessage.addListener(m => handle(m).then(
     result => send({ id: m.id, ok: true, result }),
     e => send({ id: m.id, ok: false, error: String(e && e.message || e) })));
-  port.onDisconnect.addListener(() => { void chrome.runtime.lastError; port = null; });
+  p.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    if (port === p) port = null;
+    const wait = [1, 3, 10, 30][retries++];
+    if (wait && !retryTimer) retryTimer = setTimeout(connect, wait * 1000);
+  });
+  setTimeout(() => { if (port === p) retries = 0; }, 30000);
   send({ hello: 'coflow', version: chrome.runtime.getManifest().version });
 }
 function send(o) { try { port && port.postMessage(o); } catch (e) { } }
@@ -157,7 +169,11 @@ function readPage(max, prefix) {
   const seen = new Set(), lines = [];
   let n = +(document.documentElement.dataset.coflowNext || 1);
   const pick = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=option],[role=combobox],[role=textbox],[role=slider],[contenteditable=""],[contenteditable=true],[onclick],[draggable=true],[tabindex]:not([tabindex="-1"])';
-  const shown = el => { const s = getComputedStyle(el); if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  // A form control laid transparent over a box the page draws is still the one people use: Polaris Select puts the
+  // real select on top at opacity 0, as styled file buttons do. Dropped as hidden, the AI had no ref for it and opened
+  // the browser's own list with the mouse, which does not open behind the owner's window.
+  const overlay = el => /^(SELECT|INPUT|TEXTAREA)$/.test(el.tagName);
+  const shown = el => { const s = getComputedStyle(el); if (s.display === 'none' || s.visibility === 'hidden' || (+s.opacity === 0 && !overlay(el))) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
   const nameOf = el => {
     const t = (s) => (s || '').replace(/\s+/g, ' ').trim();
     if (el.getAttribute('aria-label')) return t(el.getAttribute('aria-label'));

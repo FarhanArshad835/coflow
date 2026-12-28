@@ -101,16 +101,16 @@ internal static class Bridge
     /// Tells Chromium browsers where the host is: a manifest that names this program and allows only the Coflow extension,
     /// under the current user. Brave reads Chrome's key; its own is written too.
     /// </summary>
-    public static void Register(string program, string? into = null)
+    public static void Register(string program, string? into = null, string host = Host)
     {
         try
         {
             var folder = into ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Coflow", "bridge");
             Directory.CreateDirectory(folder);
-            var file = Path.Combine(folder, Host + ".json");
+            var file = Path.Combine(folder, host + ".json");
             var manifest = new JsonObject
             {
-                ["name"] = Host,
+                ["name"] = host,
                 ["description"] = "Coflow: lets the Coflow extension reach Coflow on this PC",
                 ["path"] = program,
                 ["type"] = "stdio",
@@ -119,7 +119,7 @@ internal static class Bridge
             if (!File.Exists(file) || File.ReadAllText(file) != manifest) File.WriteAllText(file, manifest);
             foreach (var key in Browsers)
             {
-                using var k = Registry.CurrentUser.CreateSubKey($@"{key}\NativeMessagingHosts\{Host}");
+                using var k = Registry.CurrentUser.CreateSubKey($@"{key}\NativeMessagingHosts\{host}");
                 if (k.GetValue(null) as string != file) k.SetValue(null, file);
             }
         }
@@ -148,8 +148,73 @@ internal static class Bridge
         try { pipe.Connect(150); }
         catch (Exception) { pipe.Dispose(); return null; }
         var link = new Link(pipe);
-        lock (links) links[browserPid] = link;
+        lock (links) { links[browserPid] = link; seen.Add(browserPid); }
+        Remember(browserPid);
         return link;
+    }
+
+    private static readonly HashSet<int> seen = new();
+    /// <summary>
+    /// The extension answered in this browser before: a missing link now is a drop (its relay restarting, Coflow just
+    /// updated), not a missing extension. Kept across Coflow's restarts by the browser's program name, as Coflow restarting
+    /// is when the link is most often down for a moment.
+    /// </summary>
+    public static bool Seen(int browserPid, string? exe = null)
+    {
+        lock (links) if (seen.Contains(browserPid)) return true;
+        // The window's program is known already; asking the process again can fail, and then a browser that had the
+        // extension yesterday was called one that never had it.
+        if (!string.IsNullOrEmpty(exe) && Known().Contains(exe)) return true;
+        var path = Path.GetFileName(Native.ExePath(browserPid) ?? "");
+        return path.Length > 0 && Known().Contains(path);
+    }
+
+    /// <summary>The browsers (exe names) the extension has linked from, as remembered across restarts.</summary>
+    public static IReadOnlyCollection<string> KnownBrowsers() { lock (links) return Known().ToList(); }
+
+    /// <summary>"Brave" for brave.exe: the name the AI and the owner use for a browser.</summary>
+    public static string BrowserName(string exe) => exe.ToLowerInvariant() switch
+    {
+        "brave.exe" => "Brave",
+        "chrome.exe" => "Chrome",
+        "msedge.exe" => "Edge",
+        "chromium.exe" => "Chromium",
+        _ => Path.GetFileNameWithoutExtension(exe),
+    };
+
+    private static string SeenFile => Path.Combine(Settings.LocalFolder, "bridge", "seen.txt");
+    private static HashSet<string>? known;
+    private static HashSet<string> Known()
+    {
+        lock (links)
+        {
+            if (known is not null) return known;
+            try { known = File.Exists(SeenFile) ? File.ReadAllLines(SeenFile).Select(l => l.Trim()).Where(l => l.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase); }
+            catch (Exception) { known = new(StringComparer.OrdinalIgnoreCase); }
+            return known;
+        }
+    }
+    private static void Remember(int browserPid)
+    {
+        var exe = Path.GetFileName(Native.ExePath(browserPid) ?? "");
+        if (exe.Length == 0 || Known().Contains(exe)) return;
+        lock (links) known!.Add(exe);
+        try { Directory.CreateDirectory(Path.GetDirectoryName(SeenFile)!); File.WriteAllLines(SeenFile, Known()); } catch (Exception e) { Native.Log("bridge seen", e); }
+    }
+
+    /// <summary>
+    /// The link, waiting a little when it is not there: it drops for a moment when its relay restarts (Coflow updated, the
+    /// browser restarted it), and the extension connects again within seconds. Longer for a browser that had one before.
+    /// </summary>
+    public static async Task<Link?> Await(int browserPid, CancellationToken token, string? exe = null)
+    {
+        var until = Environment.TickCount64 + (Seen(browserPid, exe) ? 12_000 : 3_000);
+        while (true)
+        {
+            if (For(browserPid) is { } link) return link;
+            if (Environment.TickCount64 > until) return null;
+            await Task.Delay(400, token);
+        }
     }
 
     /// <summary>Every link closes, as when Coflow quits.</summary>

@@ -10,6 +10,10 @@
   #box { background: #ffd27a; cursor: grab; }
   #bin { background: #cfe3ff; }
   .far { margin-top: 1400px; }
+  /* Polaris Select: the real select lies transparent over a box the page draws itself. */
+  .polaris { position: relative; width: 200px; height: 32px; }
+  .polaris select { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; opacity: 0; appearance: none; border: none; z-index: 2; }
+  .polaris .backdrop { border: 1px solid #888; border-radius: 6px; height: 30px; line-height: 30px; padding: 0 8px; }
 </style>
 </head>
 <body>
@@ -19,6 +23,8 @@
 <input id="reason" name="reason">
 <label for="status">Status</label>
 <select id="status"><option>Draft</option><option>Live</option><option>Paused</option></select>
+<label for="size">Size to send</label>
+<div class="polaris"><select id="size"><option>Black / 39</option><option>Black / 40</option><option>Black / 41</option></select><div class="backdrop" id="sizeShown" aria-hidden="true">Black / 39</div></div>
 <label><input type="checkbox" id="notify"> Notify customer</label>
 <label for="label">Return label</label>
 <input type="file" id="label">
@@ -35,6 +41,8 @@
   const q = (s) => document.querySelector(s);
   q('#save').addEventListener('click', () => { tell({ reason: q('#reason').value, status: q('#status').value, notify: q('#notify').checked, saved: 1 }); q('#said').textContent = 'Settings saved'; });
   q('#later').addEventListener('click', () => tell({ archived: 1 }));
+  // Heard at the document, as React hears a change.
+  document.addEventListener('change', (e) => { if (e.target.id === 'size') { q('#sizeShown').textContent = e.target.value; tell({ size: e.target.value }); } });
   q('#label').addEventListener('change', (e) => tell({ file: e.target.files[0] ? e.target.files[0].name : '' }));
   addEventListener('keydown', (e) => { if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'k') tell({ k: 1 }); });
   // A drag with the real mouse: down on the box, up over the bin.
