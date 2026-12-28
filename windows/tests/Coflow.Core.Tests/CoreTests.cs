@@ -275,6 +275,12 @@ public class CoreTests
         Assert.False(Open("Settings", "SystemSettings.exe", "settings", "read my email"));
         Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Click(1), new Target("button", "Firewall", true), null, "SystemSettings.exe"));
         Assert.IsType<Verdict.Allow>(Safety.Check(new Step.Click(1), new Target("item", "Display"), null, "SystemSettings.exe"));
+        // Save on a web page sends the form (an App Store listing was saved unasked); Save in a program writes a file here.
+        Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Click(1), new Target("button", "Save"), null, "brave.exe"));
+        Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Click(1), new Target("button", "Save changes"), null, "chrome.exe"));
+        Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Point(10, 10, "Save button"), new Target("pane", "Save button"), null, "msedge.exe"));
+        Assert.IsType<Verdict.Allow>(Safety.Check(new Step.Click(1), new Target("button", "Save"), null, "notepad.exe"));
+        Assert.IsType<Verdict.Allow>(Safety.Check(new Step.Click(1), new Target("button", "Saved items"), null, "brave.exe"));
         Assert.False(Open("Visual Studio Code", "Code.exe", "code", "open code"));
         Assert.False(Open("Odd", "", "odd", "open odd"));
     }

@@ -204,6 +204,14 @@ public static class Safety
         return new Verdict.Confirm(query.Length == 0 ? $"Open {site}?" : $"Search {site} for “{Shown(query)}”?");
     }
 
+    /// <summary>
+    /// Save on a web page sends the form to a server, as Submit does, and can publish it: an App Store listing was
+    /// saved from a program's request without a question (28 Dec 2026). In a program, Save writes a file on this PC,
+    /// which stays free.
+    /// </summary>
+    private static readonly Regex Saves = new(@"(?i)\bsave\b", O);
+    public static bool WebSave(string label, string bundle) => Browsers.Contains(bundle) && Saves.IsMatch(label);
+
     private static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase) { "chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe", "comet.exe" };
     private static readonly HashSet<string> Draws = new(StringComparer.OrdinalIgnoreCase) { "mspaint.exe", "paintdotnet.exe", "krita.exe", "inkscape.exe" };
 
@@ -358,6 +366,7 @@ public static class Safety
                 var ask = (Risky.IsMatch(target.Label) && !(Over.IsMatch(target.Label) && Browsers.Contains(bundle) && !typed)) || (RunsCode(bundle) && Runs.IsMatch(target.Label));
                 // Settings opens without a question, so the question comes where something really changes.
                 if (bundle.Equals("SystemSettings.exe", StringComparison.OrdinalIgnoreCase) && (target.Checked is not null || target.Role is "button" or "checkbox" or "switch" or "radio")) ask = true;
+                if (WebSave(target.Label, bundle)) ask = true;
                 return ask ? new Verdict.Confirm($"Click “{Shown(Core.Text.Prefix(target.Label, 60))}”?") : new Verdict.Allow();
             }
             case Step.Drag:
@@ -369,7 +378,7 @@ public static class Safety
             {
                 // The AI chose the name from a picture, so what Windows knows about that place counts as well.
                 var names = new[] { p.Name, target?.Label ?? "" };
-                if (names.Any(n => (Risky.IsMatch(n) && !(Over.IsMatch(n) && Browsers.Contains(bundle) && !typed)) || (RunsCode(bundle) && Runs.IsMatch(n)))) return new Verdict.Confirm($"Click “{Shown(Core.Text.Prefix(p.Name, 60))}”?");
+                if (names.Any(n => (Risky.IsMatch(n) && !(Over.IsMatch(n) && Browsers.Contains(bundle) && !typed)) || (RunsCode(bundle) && Runs.IsMatch(n)) || WebSave(n, bundle))) return new Verdict.Confirm($"Click “{Shown(Core.Text.Prefix(p.Name, 60))}”?");
                 // A real name that shares no word with the AI's name belongs to something around the place.
                 var words = new HashSet<string>(Core.Text.Split(Router.Key(p.Name), ' '));
                 // Before anything was typed there is nothing to send, so an unnamed place is the AI's own decision.

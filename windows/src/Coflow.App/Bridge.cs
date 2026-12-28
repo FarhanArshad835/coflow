@@ -169,6 +169,19 @@ internal static class Bridge
         return path.Length > 0 && Known().Contains(path);
     }
 
+    /// <summary>The browsers (exe names) the extension has linked from, as remembered across restarts.</summary>
+    public static IReadOnlyCollection<string> KnownBrowsers() { lock (links) return Known().ToList(); }
+
+    /// <summary>"Brave" for brave.exe: the name the AI and the owner use for a browser.</summary>
+    public static string BrowserName(string exe) => exe.ToLowerInvariant() switch
+    {
+        "brave.exe" => "Brave",
+        "chrome.exe" => "Chrome",
+        "msedge.exe" => "Edge",
+        "chromium.exe" => "Chromium",
+        _ => Path.GetFileNameWithoutExtension(exe),
+    };
+
     private static string SeenFile => Path.Combine(Settings.LocalFolder, "bridge", "seen.txt");
     private static HashSet<string>? known;
     private static HashSet<string> Known()
