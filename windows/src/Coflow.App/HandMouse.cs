@@ -71,6 +71,11 @@ internal sealed class HandMouse : IDisposable
     public Func<PointD, RectD?>? NearRect { get; set; }
     /// <summary>The button a pinch would click right now, on the screen, or null. Shown before the pinch, so nobody has to aim longer than needed.</summary>
     public RectD? Over => steering && Clicks && !Talking && !(down && pointer.Holding) && Cursor is var c ? NearRect?.Invoke(c) ?? targets.Rect(c) : null;
+    /// <summary>
+    /// What a click at this place would mean. Near only answers when a click needs help, so it says nothing in the middle of a target;
+    /// asked instead of the frame it made the pointer jump off targets it was exactly on.
+    /// </summary>
+    internal HandPlace Under(PointD at) => !Clicks ? HandPlace.Unknown : NearRect?.Invoke(at) is not null || Near?.Invoke(at) is not null ? HandPlace.Target : targets.Place(at);
     private double Reach => 14 * Math.Max(1, GetDpiForSystem() / 96.0);
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
 
@@ -101,7 +106,7 @@ internal sealed class HandMouse : IDisposable
         pointer.Gains.Load(learned);
         targets = new HandTargets(() => steering && !down ? Cursor : null, Reach);
         pointer.Help = at => !Clicks ? null : Near?.Invoke(at) ?? targets.Help(at);
-        pointer.Place = at => !Clicks ? HandPlace.Unknown : Near?.Invoke(at) is not null ? HandPlace.Target : targets.Place(at);
+        pointer.Place = Under;
         live = this;
         new Thread(Watch) { IsBackground = true, Name = "Hand camera", Priority = ThreadPriority.AboveNormal }.Start();
         new Thread(Glide) { IsBackground = true, Name = "Hand pointer", Priority = ThreadPriority.AboveNormal }.Start();

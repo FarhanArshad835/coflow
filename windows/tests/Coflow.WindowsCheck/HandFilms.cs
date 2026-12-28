@@ -149,7 +149,7 @@ internal static class HandFilms
             // A practice round: the pointer and the dot are where they really were.
             double[]? dot = null; bool On(PointD a) => dot is { } d && Math.Abs(a.X - d[2]) <= d[4] / 2 + 14 && Math.Abs(a.Y - d[3]) <= d[4] / 2 + 14;
             if (reals[file][0].Dot is not null) { hp.Place = a => On(a) ? HandPlace.Target : HandPlace.Unknown; hp.Help = a => On(a) && Math.Sqrt(Math.Pow(a.X - dot![2], 2) + Math.Pow(a.Y - dot[3], 2)) > dot[4] * 0.45 ? new(dot[2], dot[3]) : null; }
-            foreach (var (t, p, d) in reals[file]) { dot = d; if (d is not null && !hp.Holding && !hp.Maybe) c = new(d[0], d[1]); foreach (var e in hp.Step(new HandFrame(t, p), c)) { c = e.At; if (e.Kind != HandActKind.Move) list.Add([Math.Round(t, 3), (int)e.Kind, Math.Round(e.At.X), Math.Round(e.At.Y)]); }
+            foreach (var (t, p, d) in reals[file]) { if (!hp.Holding && !hp.Maybe || dot is null) dot = d; if (d is not null && !hp.Holding && !hp.Maybe) c = new(d[0], d[1]); foreach (var e in hp.Step(new HandFrame(t, p), c)) { c = e.At; if (e.Kind != HandActKind.Move) list.Add([Math.Round(t, 3), (int)e.Kind, Math.Round(e.At.X), Math.Round(e.At.Y)]); }
                 if (hp.Why != why && hp.Why != "") list.Add([Math.Round(t, 3), 10, hp.Why, 0]); why = hp.Why; if (hp.Armed != had) list.Add([Math.Round(t, 3), 11, had = hp.Armed, 0]); }
         });
         File.WriteAllText(outFile + ".json", JsonSerializer.Serialize(acts)); return 0;

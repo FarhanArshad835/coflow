@@ -101,6 +101,11 @@ internal static class HandCheck
             }
         }
         finally { HandCamera.Broken = 0; }
+        // On a target is on a target, also exactly in its middle, where a click needs no help.
+        using (var mouse = new HandMouse(1) { Near = p => p.X is > 86 and < 90 ? new(94, 100) : null, NearRect = p => p.X is > 86 and < 130 && p.Y is > 86 and < 130 ? new RectD(90, 90, 36, 36) : null })
+        {
+            bool right = mouse.Under(new(108, 108)) == HandPlace.Target && mouse.Under(new(88, 100)) == HandPlace.Target && mouse.Under(new(400, 400)) != HandPlace.Target; ok &= right; Console.WriteLine($"{(right ? "ok" : "BAD")}: the middle of a target counts as a target");
+        }
         return ok ? 0 : 1;
     }
 

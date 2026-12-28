@@ -124,7 +124,8 @@ internal sealed class HandPractice : Window
         var ready = HandOther.Ready(); if (!ready) HandOther.On = false;
         RadioButton Pick(string text, string group, bool on, bool can, Action go) { var b = new RadioButton { Content = text, GroupName = group, IsChecked = on, IsEnabled = can, FontSize = 16, Foreground = can ? Brushes.White : Brushes.DimGray, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(0, 0, 18, 0) }; b.Click += (_, _) => go(); return b; }
         RadioButton its = Pick("FAH (new)", "model", HandOther.On, ready, () => HandOther.On = true), own = Pick("Coflow today", "model", !HandOther.On, true, () => HandOther.On = false);
-        row.Children.Add(new TextBlock { Text = "Finger model (key F):", FontSize = 16, Foreground = Brushes.LightGray, Margin = new(0, 0, 12, 0) }); row.Children.Add(its); row.Children.Add(own);
+        // Only for somebody who runs the other model themselves. Everyone else has one, and no choice to wonder about.
+        if (ready) { row.Children.Add(new TextBlock { Text = "Finger model (key F):", FontSize = 16, Foreground = Brushes.LightGray, Margin = new(0, 0, 12, 0) }); row.Children.Add(its); row.Children.Add(own); }
         PreviewKeyDown += (_, e) => { if (e.Key == Key.F && HandOther.Ready()) { e.Handled = true; HandOther.On = !HandOther.On; its.IsChecked = HandOther.On; own.IsChecked = !HandOther.On; } };
         row.Children.Add(how); _ = Cameras();
         return row;
@@ -279,7 +280,7 @@ internal sealed class HandPractice : Window
         double rate; lock (pace) { if (v.Points is null) pace.Clear(); else pace.Enqueue(v.Time); while (pace.Count > 30) pace.Dequeue(); rate = pace.Count < 2 ? 0 : (pace.Count - 1) / Math.Max(0.001, pace.Last() - pace.First()); }
         Dispatcher.BeginInvoke(() =>
         {
-            how.Text = v.Points is null ? "" : $"{rate:0} pictures a second, {v.LateMs:0} ms behind"; corner2.Text = (HandOther.On ? "FAH (new)" : "Coflow today") + (how.Text == "" ? "" : ", " + how.Text);
+            how.Text = v.Points is null ? "" : $"{rate:0} pictures a second, {v.LateMs:0} ms behind"; corner2.Text = !HandOther.Ready() ? how.Text : (HandOther.On ? "FAH (new)" : "Coflow today") + (how.Text == "" ? "" : ", " + how.Text);
             state.Text = v.Learning && v.Points is not null ? "Keep your hand still for a second, fingers away from you" : v.Points is null ? "No hand in view" : v.Holding ? "Holding" : v.Armed ? mouse.RightHand switch { true => "Your right hand has the pointer", false => "Your left hand has the pointer", _ => "Your hand has the pointer" } : "Hand seen: hold it open and still";
             if (mirror is not null && mouse.Mirrored is { } m && mirror.IsChecked != m) mirror.IsChecked = m;
             ghost.Children.Clear();
