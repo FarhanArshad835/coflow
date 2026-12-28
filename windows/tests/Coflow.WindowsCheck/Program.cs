@@ -31,6 +31,23 @@ internal static class Program
     {
         // Started by the browser in the bridge check: this program is the extension's host, as Coflow.exe is.
         if (Bridge.Started(Environment.GetCommandLineArgs())) return Bridge.Relay();
+        if (Arg(args, "--desk-look") is { } above) return await HandCheck.DeskLook(above, 10);
+        if (args.Contains("--turns")) return HandCheck.Turns();
+        if (args.Contains("--hand-places")) return HandCheck.Places(48);
+        if (Arg(args, "--hand-replay") is { } again) return HandFilms.Replay(again);
+        if (Arg(args, "--hand-tune") is { } job) return HandFilms.Tune(job, Arg(args, "--out")!);
+        if (Arg(args, "--hand-live") is { } own) return HandFilms.Live(own, [(0.7, 1e9), (2.0, 1e9), (2.0, 0.6), (2.0, 0.35), (2.0, 0.25)]);
+        if (Arg(args, "--hand-many") is { } many) return HandFilms.Many(many, Arg(args, "--out")!, (Arg(args, "--touch") ?? "0.21").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+        if (Arg(args, "--hand-films") is { } films) return HandFilms.Run(films, Arg(args, "--out")!);
+        if (args.Contains("--hand-talk")) return await HandCheck.Talk();
+        if (Arg(args, "--delay") is { } delay) return await HandCheck.Delay(delay, 14);
+        if (Arg(args, "--camera") is { } cam) return await HandCheck.Cameras(cam, int.Parse(Arg(args, "--seconds") ?? "8"));
+        if (Arg(args, "--hand-ring") is { } picture) return HandCheck.Ring(picture);
+        if (args.Contains("--hand-help")) return HandCheck.Help();
+        if (args.Contains("--hand-sound")) return HandCheck.Sound();
+        if (args.Contains("--hand-practice")) return HandCheck.Practice();
+        if (args.Contains("--hand-camera-back")) return HandCheck.CameraBack();
+        if (Arg(args, "--hand") is { } hand) return await HandCheck.Probe(int.Parse(hand));
         if (Arg(args, "--target") is { } target) return EyesCheck.Target(target);
         var outDir = Arg(args, "--out") ?? Path.Combine("out", "check");
         Directory.CreateDirectory(outDir);

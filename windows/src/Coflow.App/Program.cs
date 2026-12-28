@@ -118,7 +118,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         speech ??= new Speech();
         Screen.EnableAppAccessibility();
         // The tray comes first: whatever fails after it, the owner can still open settings, read the log or quit.
-        Try("tray", () => tray = new Tray(() => ui.BeginInvoke(OpenAsk, DispatcherPriority.ApplicationIdle), OpenSettings, OpenLogs, () => Application.Current.Shutdown()));
+        Try("tray", () => tray = new Tray(() => ui.BeginInvoke(OpenAsk, DispatcherPriority.ApplicationIdle), OpenSettings, OpenLogs, () => Application.Current.Shutdown(), ToggleHand, PracticeHand));
         Try("engine", () =>
         {
             Engine = new Engine(Settings);
@@ -218,6 +218,8 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             case WM_WTSSESSION_CHANGE when (int)wParam is WTS_SESSION_LOCK or WTS_CONSOLE_DISCONNECT or WTS_REMOTE_DISCONNECT:
             case WM_POWERBROADCAST when (int)wParam == PBT_APMSUSPEND:
                 Engine?.Stop();
+                // The camera never stays on behind a locked screen.
+                StopHand();
                 break;
         }
         return 0;
@@ -274,6 +276,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     private void TalkDown()
     {
+        if (signed is not null) { signed = null; talkShown = false; }
         CancelTalk();
         // Recording starts now so no word is lost. Nothing shows yet: this may be right Ctrl+C.
         micOn = SpeechSetup.Status.Ready && speech.Start();
@@ -325,6 +328,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     private async Task TalkUp(bool alone)
     {
+        signed = null;
         talkTimer?.Stop(); talkTimer = null;
         if (!talkShown)
         {
@@ -361,6 +365,64 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         }
     }
 
+    /// <summary>Set while the owner talks after the call sign. No key is held then, so the words themselves say when it is over.</summary>
+    private volatile TalkEnd? signed; private bool listens;
+
+    /// <summary>The call sign: like taking a call. Once to talk, and once more to finish at once, but silence does that too.</summary>
+    private void TalkBySign()
+    {
+        if (signed is not null && speech.Recording) { _ = TalkUp(true); return; }
+        // The owner already holds the talk key.
+        if (talkShown && speech.Recording) return;
+        if (!listens) { listens = true; speech.Level += Hear; }
+        talkShown = false;
+        TalkDown(); ShowTalk();
+        if (talkShown) signed = new TalkEnd();
+    }
+
+    /// <summary>On the capture thread.</summary>
+    private void Hear(double seconds, double level)
+    {
+        if (signed is not { } s || s.Hear(seconds, level) is var v && v == TalkEnd.Verdict.Listen) return;
+        // One end is enough: the sound goes on until the microphone is closed.
+        if (Interlocked.CompareExchange(ref signed, null, s) != s) return;
+        ui.BeginInvoke(() => _ = TalkUp(v == TalkEnd.Verdict.Done), DispatcherPriority.Input);
+    }
+
+    // ---- the hand mouse ----
+
+    private HandRing? ring; private HandHalo? halo; private HandMouse? hand; private HandPractice? practice;
+
+    /// <summary>On or off. It never starts by itself, so the camera is only on when the owner turned it on.</summary>
+    private void ToggleHand()
+    {
+        if (hand is not null) { StopHand(); return; }
+        hand = new HandMouse(Settings);
+        hand.Called += () => ui.BeginInvoke(TalkBySign, DispatcherPriority.Input);
+        ring = new HandRing(hand); halo = new HandHalo(hand);
+        hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
+        // One note for each time the camera goes, not for every try.
+        var told = false; hand.Waiting += why => ui.BeginInvoke(() => { if (why is not null && !told) tray?.Note("Hand mouse", why + " It goes on by itself when the camera is back."); told = why is not null; });
+        tray?.SetHand(true);
+    }
+
+    private void StopHand()
+    {
+        practice?.Close();
+        if (hand is not null) { if (hand.OnDesk) { Settings.DeskGains = hand.Learned; Settings.DeskMirrored = hand.Mirrored; } else Settings.HandGains = hand.Learned; Settings.Save(); }
+        ring?.Close(); ring = null; halo?.Close(); halo = null;
+        hand?.Dispose(); hand = null;
+        tray?.SetHand(false);
+    }
+
+    private void PracticeHand()
+    {
+        if (practice is not null) { practice.Activate(); return; }
+        practice = new HandPractice(hand, Settings);
+        practice.Closed += (_, _) => practice = null;
+        practice.Show(); practice.Activate();
+    }
+
     public void RemoveTray()
     {
         try { tray?.Dispose(); tray = null; } catch (Exception) { }
@@ -368,6 +430,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     public void Dispose()
     {
+        try { StopHand(); } catch (Exception e) { Log("hand mouse", e); }
         SpeechSetup.Cancel();
         Updater?.Dispose();
         Screen.RestoreAppAccessibility();

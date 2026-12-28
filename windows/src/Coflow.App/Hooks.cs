@@ -197,6 +197,8 @@ internal sealed class Hooks : IDisposable
             if (key.Swallow) return 1;
             return CallNextHookEx(keyboard, code, wParam, lParam);
         }
+        // Ctrl, Shift and Alt go together with a hand's click. Any other key means the hands are on the keyboard.
+        if (down && !IsModifier(k.vkCode)) HandMouse.Owner();
         if (down)
         {
             if (holding)
@@ -222,6 +224,12 @@ internal sealed class Hooks : IDisposable
     private nint OnMouse(int code, nint wParam, nint lParam)
     {
         lastSeen = (uint)Environment.TickCount;
+        if (code >= 0)
+        {
+            var any = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+            if (any.dwExtraInfo == Input.Tag) HandMouse.Owner();
+            else if (any.dwExtraInfo != HandMouse.Tag) { if ((int)wParam == 0x200) HandMouse.OwnerMoved(any.pt.X, any.pt.Y); else HandMouse.Owner(); }
+        }
         if (code >= 0 && (int)wParam is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN)
         {
             var m = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);

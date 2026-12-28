@@ -50,6 +50,9 @@ internal sealed class Mic : IDisposable
     private string? deviceId;
     private bool preRoll;
 
+    /// <summary>While recording: how long each buffer is and its average strength. On the capture thread, so answer at once.</summary>
+    public event Action<double, double>? Level;
+
     public bool Taking { get { lock (gate) return taking; } }
 
     /// <summary>Null follows the Windows default recording device, also when it changes. Otherwise a device ID from <see cref="Devices"/>.</summary>
@@ -253,6 +256,7 @@ internal sealed class Mic : IDisposable
     /// <summary>Called on the capture thread for every buffer.</summary>
     private void OnData(object? sender, WaveInEventArgs e)
     {
+        double seconds = 0, strength = 0;
         lock (gate)
         {
             if (!ReferenceEquals(sender, capture)) return;
@@ -262,6 +266,11 @@ internal sealed class Mic : IDisposable
             {
                 take.AddRange(scratch);
                 if (loud > loudest) loudest = loud;
+                if (Level is not null && scratch.Count > 0 && rate > 0)
+                {
+                    foreach (var v in scratch) strength += v * v;
+                    strength = Math.Sqrt(strength / scratch.Count); seconds = (double)scratch.Count / rate;
+                }
             }
             else if (preRoll)
             {
@@ -270,6 +279,8 @@ internal sealed class Mic : IDisposable
                 while (ring.Count > keep) ring.Dequeue();
             }
         }
+        // Outside the gate: whoever listens may stop the recording.
+        if (seconds > 0) Level?.Invoke(seconds, strength);
     }
 
     /// <summary>Stops the stream and waits for the last buffer (at most half a second, so a stuck device cannot hang).</summary>

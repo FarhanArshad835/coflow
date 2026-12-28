@@ -665,7 +665,15 @@ internal sealed class Tray : IDisposable
     private readonly Forms.ToolStripSeparator updateGap = new() { Visible = false };
     private Action? onUpdate;
 
-    public Tray(Action type, Action settings, Action logs, Action quit)
+    private readonly Forms.ToolStripMenuItem handItem;
+
+    /// <summary>The hand mouse runs or not.</summary>
+    public void SetHand(bool on) => handItem.Checked = on;
+
+    /// <summary>One short note next to the clock.</summary>
+    public void Note(string head, string text) => icon.ShowBalloonTip(8000, head, text, Forms.ToolTipIcon.Info);
+
+    public Tray(Action type, Action settings, Action logs, Action quit, Action hand, Action practice)
     {
         var menu = new Forms.ContextMenuStrip();
         hint = new Forms.ToolStripMenuItem("") { Enabled = false };
@@ -679,6 +687,9 @@ internal sealed class Tray : IDisposable
         menu.Items.Add(new Forms.ToolStripSeparator());
         typeItem = new Forms.ToolStripMenuItem("Type a request", null, (_, _) => type());
         menu.Items.Add(typeItem);
+        handItem = new Forms.ToolStripMenuItem("Hand mouse (uses the camera)", null, (_, _) => hand());
+        menu.Items.Add(handItem);
+        menu.Items.Add("Practice the hand mouse", null, (_, _) => practice());
         menu.Items.Add("Open settings", null, (_, _) => settings());
         menu.Items.Add("Open logs", null, (_, _) => logs());
         menu.Items.Add("Set up the browser extension", null, (_, _) => Extension());

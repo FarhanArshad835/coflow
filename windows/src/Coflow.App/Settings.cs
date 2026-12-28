@@ -31,6 +31,24 @@ internal sealed class Settings
     [JsonPropertyName("pictures")] public string Pictures { get; set; } = "live";
     /// <summary>Work in a window behind the owner's, without their mouse and keyboard, so they can go on meanwhile.</summary>
     [JsonPropertyName("background")] public bool Background { get; set; } = true;
+    /// <summary>A soft tick when the hand mouse clicks.</summary>
+    [JsonPropertyName("handSound")] public bool HandSound { get; set; } = true;
+    /// <summary>Which sounds: one of HandSynth.Names.</summary>
+    [JsonPropertyName("handSoundStyle")] public string HandSoundStyle { get; set; } = HandSynth.Names[0];
+    /// <summary>Part of the name of a camera that looks down on the desk, for the hand. Null: the hand is shown to the laptop's own camera.</summary>
+    [JsonPropertyName("deskCamera")] public string? DeskCamera { get; set; }
+    /// <summary>The desk camera's app sends a mirrored picture. It belongs to the camera and not to the hand: a left hand looks just like a mirrored right one. Null: not known yet.</summary>
+    [JsonPropertyName("deskMirrored")] public bool? DeskMirrored { get; set; }
+    /// <summary>Hand movement on the desk. Separate, because a resting hand moves less than one in the air.</summary>
+    [JsonPropertyName("deskSpeed")] public double DeskSpeed { get; set; } = 1.5;
+    /// <summary>What reaches on the desk taught. Not shared with the hand in the air: that one moves quite differently.</summary>
+    [JsonPropertyName("deskGains")] public double[]? DeskGains { get; set; }
+    /// <summary>On the desk the fingertips steer. Off: the palm does.</summary>
+    [JsonPropertyName("deskFingers")] public bool DeskFingers { get; set; } = true;
+    /// <summary>What the hand mouse learned about its owner's speed (HandGain). Null: nothing yet.</summary>
+    [JsonPropertyName("handCurve")] public double[]? HandGains { get; set; }
+    /// <summary>How far the pointer goes when the hand mouse moves. 1 is normal.</summary>
+    [JsonPropertyName("handReach")] public double HandSpeed { get; set; } = 1;
     /// <summary>Ask GitHub once a day for a newer Coflow. On by default.</summary>
     [JsonPropertyName("checkUpdates")] public bool CheckUpdates { get; set; } = true;
     /// <summary>Share anonymous usage data (off by default). See <see cref="Usage"/> and the README's privacy section.</summary>
@@ -52,7 +70,7 @@ internal sealed class Settings
         }
     }
 
-    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Coflow");
+    public static string Folder => CheckFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Coflow");
     /// <summary>Set by the checks, so that they never write into the owner's lessons, programs or logs.</summary>
     internal static string? CheckFolder;
     public static string LocalFolder => CheckFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Coflow");

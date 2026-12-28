@@ -15,6 +15,7 @@ Coflow is a Mac app first. This folder holds the Windows version, which is newer
 - Ctrl+Alt+Space (Ctrl+Space and others in settings), or the tray icon, opens a box to type a request. If another app holds the combo, the next free one is used and settings say which.
 - Watch the front window live, and click, drag and draw by what it sees. For many similar moves the AI writes a small program that runs in a sandbox beside the window.
 - Open apps from the Start menu and the Microsoft Store, home folders, and websites in the default browser.
+- Use your hand as a mouse, with nothing but the laptop's camera. See [The hand mouse](#the-hand-mouse).
 - Click controls by number or name, type text, press keys and shortcuts, scroll, read the text in the front window.
 - Ask before risky steps (the default), or Never ask. The same question does not come twice: one yes covers the same action in the same window for the whole request, and what your own words already say is not asked. Paying, installing, code apps and most system settings are asked every time. Password fields and dangerous commands are refused in both.
 - Works in the background (on by default, switch in settings): it keeps to its own window with window messages and UI Automation, so your mouse, keyboard and front window stay yours. Pages open in a browser window of their own. Click or type in the window it works in to stop it. Drags, shortcuts with Ctrl, Alt or Win, small programs and typing in terminals and code editors need your mouse and keyboard, so it asks first. A new window may come up for a moment before yours goes back in front.
@@ -61,6 +62,24 @@ With the Coflow extension in Brave, Chrome or Edge, Coflow works inside web page
 - Local models, ChatGPT and API keys. For now only the Claude plan works.
 
 Apps that run as administrator are out of reach: Windows blocks a normal app from controlling them, and Coflow says so.
+
+## The hand mouse
+
+Tick "Hand mouse (uses the camera)" in the tray menu. It is off until you do, and the camera is only on while it is ticked. Everything is worked out on this PC; no picture is saved or sent. "Practice the hand mouse" in the same menu shows the gestures and lets you try them on dots.
+
+Rest your elbow on the desk or on the chair's armrest, 40 to 70 cm from the camera, and show your open hand for a moment.
+
+| Do this | What happens |
+|---|---|
+| Move your hand, fingers relaxed | The pointer moves. A blue frame shows the button a pinch will click. |
+| Touch thumb and index finger, then open | Click. Twice: double-click. |
+| Pinch, keep together and move, then open | Drag and drop. |
+| Pinch and hold still for 2 seconds | Right-click. |
+| Index and middle finger up, the other two folded, move up or down | Scroll. |
+| Fist | Lets go, so you can move your hand back. |
+| Thumb and little finger out, like a phone | Coflow listens. |
+
+Your real mouse and keyboard always take over. The hand mouse learns how you move and how closely your fingers touch. If the camera stops (lid closed, another app), it comes back by itself.
 
 ## Install and update
 

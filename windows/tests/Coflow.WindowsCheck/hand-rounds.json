@@ -1,0 +1,443 @@
+{
+ "set": {
+  "SoftShare": 0.1398,
+  "SoftLeast": 0.0494,
+  "SoftTime": 0.092,
+  "WobbleTime": 0.4178,
+  "LetGoFlick": 0.122,
+  "LeftTouch": 0.22,
+  "LeftRoom": 0.055,
+  "Fell": 0.3806,
+  "AimPart": 0.72,
+  "AimFell": 0.09,
+  "AimQuick": 0.08,
+  "DragStart": 0.115,
+  "Drifting": 0.4433,
+  "Folding": 0.15,
+  "Fist": 0.95,
+  "Kept": 0.6,
+  "Folded": 0.98,
+  "LetGoShare": 0.6695,
+  "LetGoLeast": 0.0512,
+  "LetGoRoom": 0.4164,
+  "StillBy": 0.12,
+  "Relaxed": 0.27,
+  "LostGrace": 0.3,
+  "Leap": 0.55,
+  "ArmTime": 0.2271,
+  "ArmSpeed": 1.6739,
+  "SmallFell": 0.1,
+  "Again": 1.4358,
+  "TapFell": 0.25,
+  "TapNear": 0.32,
+  "SmallPart": 0.62,
+  "Closed": 0.2654,
+  "Easier": 0.0575,
+  "Decisive": 0.5686,
+  "Drift": 0.2404,
+  "SwiftSpeed": 3.7699,
+  "SwiftEasier": 0.02,
+  "ShortStricter": 0.0469,
+  "SlowSpeed": 2.6079,
+  "SlowStricter": 0.0619,
+  "AimTime": 2.5,
+  "Quick": 0.1,
+  "Bounce": 0.06,
+  "StepLimit": 0.4,
+  "StepPart": 0.62,
+  "StepFell": 0.18,
+  "StepSpeed": 1.5,
+  "StepTime": 0.45,
+  "Personal": 1.0
+ },
+ "rounds": [
+  {
+   "name": "letting go is its own event",
+   "change": {
+    "SoftShare": 0.1527,
+    "SoftLeast": 0.0606,
+    "SoftTime": 0.1326
+   },
+   "train": [
+    64.61534585206832,
+    71.00369303330648
+   ],
+   "exam": [
+    51.7338118878159,
+    67.61309024501875
+   ]
+  },
+  {
+   "name": "no double click from a wobble",
+   "change": {
+    "WobbleTime": 0.4518,
+    "LetGoFlick": 0.1155
+   },
+   "train": [
+    67.36562034103282,
+    68.71234781900873
+   ],
+   "exam": [
+    73.47902373727516,
+    73.64637346405112
+   ]
+  },
+  {
+   "name": "how close is a touch",
+   "change": {
+    "LeftTouch": 0.3748,
+    "LeftRoom": 0.0508,
+    "Fell": 0.3631
+   },
+   "train": [
+    68.06118616635177,
+    72.50530272605506
+   ],
+   "exam": [
+    74.27166291374493,
+    77.21167111400615
+   ]
+  },
+  {
+   "name": "pinches right after moving",
+   "change": {
+    "AimPart": 1.1574,
+    "AimFell": 0.0831,
+    "AimQuick": 0.1206
+   },
+   "train": [
+    74.91027814351692,
+    75.02845081735377
+   ],
+   "exam": [
+    69.42775005700639,
+    69.71184096609728
+   ]
+  },
+  {
+   "name": "drift is no drag",
+   "change": {
+    "DragStart": 0.1724,
+    "Drifting": 0.3489
+   },
+   "train": [
+    73.78827456652634,
+    74.52058541244246
+   ],
+   "exam": [
+    76.98816666153152,
+    77.8066593972663
+   ]
+  },
+  {
+   "name": "fists do not click",
+   "change": {
+    "Folding": 0.248,
+    "Kept": 0.4025,
+    "Folded": 1.05
+   },
+   "train": [
+    73.04482207847278,
+    74.2415436162103
+   ],
+   "exam": [
+    76.72770850857175,
+    77.73240115165495
+   ]
+  },
+  {
+   "name": "how far apart ends a pinch",
+   "change": {
+    "LetGoShare": 0.7174,
+    "LetGoLeast": 0.0597,
+    "LetGoRoom": 0.3475
+   },
+   "train": [
+    75.36330470397155,
+    75.5086169424258
+   ],
+   "exam": [
+    79.20134313418865,
+    79.92350222509774
+   ]
+  },
+  {
+   "name": "what counts as a still hand",
+   "change": {
+    "StillBy": 0.128,
+    "Relaxed": 0.1395
+   },
+   "train": [
+    77.11167020799856,
+    77.62284629739685
+   ],
+   "exam": [
+    77.23710644979258,
+    77.31437917706532
+   ]
+  },
+  {
+   "name": "what counts as a still hand",
+   "change": {
+    "StillBy": 0.1581,
+    "Relaxed": 0.1086
+   },
+   "train": [
+    76.64404035891312,
+    76.73337942717224
+   ],
+   "exam": [
+    76.65578940630964,
+    76.82319606889472
+   ]
+  },
+  {
+   "name": "short losses and jumps",
+   "change": {
+    "Leap": 0.3226
+   },
+   "train": [
+    76.807865208704,
+    77.0094168464438
+   ],
+   "exam": [
+    76.9688376842269,
+    77.1898490682802
+   ]
+  },
+  {
+   "name": "getting the pointer sooner",
+   "change": {
+    "Relaxed": 0.0661,
+    "ArmTime": 0.2559,
+    "ArmSpeed": 1.5218
+   },
+   "train": [
+    74.9086223894072,
+    76.20469012579014
+   ],
+   "exam": [
+    80.86745281983059,
+    82.15280746335269
+   ]
+  },
+  {
+   "name": "everything together, small steps",
+   "change": {
+    "SoftShare": 0.1826,
+    "LetGoFlick": 0.1112,
+    "Kept": 0.3828,
+    "Leap": 0.2713,
+    "SmallFell": 0.1089,
+    "Again": 1.4358
+   },
+   "train": [
+    78.48531160407775,
+    78.56251110955807
+   ],
+   "exam": [
+    76.07212787077727,
+    76.21099733161421
+   ]
+  },
+  {
+   "name": "everything together, small steps",
+   "change": {
+    "LeftRoom": 0.054,
+    "AimPart": 1.0397,
+    "Drifting": 0.375,
+    "Leap": 0.3175,
+    "TapFell": 0.2261,
+    "TapNear": 0.3059,
+    "SmallPart": 0.7339,
+    "Closed": 0.2451,
+    "Easier": 0.0575
+   },
+   "train": [
+    80.39980629781512,
+    80.70076472347188
+   ],
+   "exam": [
+    73.99227997083904,
+    74.70619846310909
+   ]
+  },
+  {
+   "name": "everything together, small steps",
+   "change": {
+    "LetGoFlick": 0.122,
+    "Kept": 0.4565,
+    "Leap": 0.3279,
+    "ArmTime": 0.2271,
+    "TapNear": 0.23,
+    "Decisive": 0.5686
+   },
+   "train": [
+    77.15970484424173,
+    77.5231562155602
+   ],
+   "exam": [
+    79.48352225710984,
+    79.74145695331491
+   ]
+  },
+  {
+   "name": "everything together, small steps",
+   "change": {
+    "WobbleTime": 0.4178,
+    "LeftRoom": 0.0672,
+    "SmallFell": 0.0991,
+    "Drift": 0.2925
+   },
+   "train": [
+    77.8056644641187,
+    77.93229708154736
+   ],
+   "exam": [
+    79.86679446985319,
+    79.92691646585331
+   ]
+  },
+  {
+   "name": "everything together, small steps",
+   "change": {
+    "Kept": 0.4937,
+    "LetGoRoom": 0.303,
+    "Relaxed": 0.0681,
+    "ArmSpeed": 1.6739,
+    "SmallPart": 0.7276,
+    "Closed": 0.2654
+   },
+   "train": [
+    79.3037761653068,
+    79.78276544660432
+   ],
+   "exam": [
+    75.45553575166507,
+    75.62627655157816
+   ]
+  },
+  {
+   "name": "fast closing counts sooner",
+   "change": {
+    "SwiftSpeed": 3.7699,
+    "SwiftEasier": 0.0524
+   },
+   "train": [
+    78.10821981757421,
+    78.36985715962945
+   ],
+   "exam": [
+    79.81404142616432,
+    80.03206568377739
+   ]
+  },
+  {
+   "name": "finger towards the camera: be careful",
+   "change": {
+    "ShortStricter": 0.0469
+   },
+   "train": [
+    76.99746501466022,
+    77.07597990226878
+   ],
+   "exam": [
+    84.06412287061693,
+    84.16714412525124
+   ]
+  },
+  {
+   "name": "letting go is its own event",
+   "change": {
+    "SoftShare": 0.1398,
+    "SoftLeast": 0.0494,
+    "SoftTime": 0.092
+   },
+   "train": [
+    79.81457816420237,
+    80.28186788382854
+   ],
+   "exam": [
+    77.14334239167229,
+    77.73005080272122
+   ]
+  },
+  {
+   "name": "how close is a touch",
+   "change": {
+    "LeftRoom": 0.0578,
+    "Fell": 0.3806
+   },
+   "train": [
+    77.2035896875399,
+    77.38722054907348
+   ],
+   "exam": [
+    85.67016931079235,
+    85.7881231520053
+   ]
+  },
+  {
+   "name": "drift is no drag",
+   "change": {
+    "DragStart": 0.115,
+    "Drifting": 0.4433,
+    "Drift": 0.2404
+   },
+   "train": [
+    77.6627197548381,
+    78.20809750561838
+   ],
+   "exam": [
+    85.70211263441223,
+    85.75509833013878
+   ]
+  },
+  {
+   "name": "how far apart ends a pinch",
+   "change": {
+    "LetGoShare": 0.6695,
+    "LetGoLeast": 0.0512,
+    "LetGoRoom": 0.4164
+   },
+   "train": [
+    78.33244451877547,
+    78.7152408510113
+   ],
+   "exam": [
+    82.54881075338541,
+    84.57268065931135
+   ]
+  },
+  {
+   "name": "fists do not click",
+   "change": {
+    "Folding": 0.2279,
+    "Kept": 0.6188
+   },
+   "train": [
+    77.11554165222506,
+    77.76718261310185
+   ],
+   "exam": [
+    83.9288187716788,
+    85.03439649608336
+   ]
+  },
+  {
+   "name": "slow closing must really touch",
+   "change": {
+    "SlowSpeed": 2.6079,
+    "SlowStricter": 0.0619
+   },
+   "train": [
+    80.55376288140316,
+    80.62404714329716
+   ],
+   "exam": [
+    75.2554062427043,
+    75.51065624974193
+   ]
+  }
+ ]
+}
