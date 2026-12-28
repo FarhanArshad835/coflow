@@ -389,6 +389,15 @@ public class CoreTests
         Assert.Null(Safety.SaidAddress("app.returnhq.shop/portal/x?email=a@b.c", "the returns page at app.returnhq.shop"));
         Assert.Null(Safety.SaidAddress("evil.com/app.returnhq.shop", "the returns page at app.returnhq.shop"));
         Assert.Null(Safety.SaidAddress("admin.shopify.com/store/other", "open https://admin.shopify.com/store/rank-ease-dev/apps/returnhq"));
+        // A page under a named page may open, as an app in a named store's admin; not a page beside it or with a ?.
+        const string store = "In Brave, in the Shopify admin of our store (admin.shopify.com/store/rank-ease-dev), open the app.";
+        Assert.True(Safety.SaidAddress("admin.shopify.com/store/rank-ease-dev/apps/ecoreturns", store) == true);
+        Assert.Null(Safety.SaidAddress("admin.shopify.com/store/rank-ease-devx/apps", store));
+        Assert.Null(Safety.SaidAddress("admin.shopify.com/store/rank-ease-dev/apps?q=x", store));
+        Assert.Null(Safety.SaidAddress("admin.shopify.com", store));
+        // An address named whole opens as it is, with its ?: the new-tab step now checks all of it, not the host alone.
+        Assert.Equal(new Verdict.Allow(), Safety.CheckWeb("apps.shopify.com/search?q=ecoreturns", "", "In Brave, open apps.shopify.com/search?q=ecoreturns in a new tab"));
+        Assert.Null(Safety.SaidAddress("apps.shopify.com", "In Brave, open apps.shopify.com/search?q=ecoreturns in a new tab"));
         Assert.Equal(new Verdict.Allow(), Safety.CheckWeb("app.returnhq.shop/portal/rank-ease-dev", "", "In Brave, go to the ReturnHQ returns page, app.returnhq.shop, for rank-ease-dev"));
         Assert.Equal(new[] { "app.returnhq.shop", "https://admin.shopify.com/store/x" }, Safety.AddressesIn("use app.returnhq.shop, then https://admin.shopify.com/store/x. Email farhan@x.com, order 1.5"));
         Assert.False(Safety.AddressInRequest("evil.com", asked));

@@ -159,11 +159,14 @@ internal static class Bridge
     /// updated), not a missing extension. Kept across Coflow's restarts by the browser's program name, as Coflow restarting
     /// is when the link is most often down for a moment.
     /// </summary>
-    public static bool Seen(int browserPid)
+    public static bool Seen(int browserPid, string? exe = null)
     {
         lock (links) if (seen.Contains(browserPid)) return true;
-        var exe = Path.GetFileName(Native.ExePath(browserPid) ?? "");
-        return exe.Length > 0 && Known().Contains(exe);
+        // The window's program is known already; asking the process again can fail, and then a browser that had the
+        // extension yesterday was called one that never had it.
+        if (!string.IsNullOrEmpty(exe) && Known().Contains(exe)) return true;
+        var path = Path.GetFileName(Native.ExePath(browserPid) ?? "");
+        return path.Length > 0 && Known().Contains(path);
     }
 
     private static string SeenFile => Path.Combine(Settings.LocalFolder, "bridge", "seen.txt");
@@ -190,9 +193,9 @@ internal static class Bridge
     /// The link, waiting a little when it is not there: it drops for a moment when its relay restarts (Coflow updated, the
     /// browser restarted it), and the extension connects again within seconds. Longer for a browser that had one before.
     /// </summary>
-    public static async Task<Link?> Await(int browserPid, CancellationToken token)
+    public static async Task<Link?> Await(int browserPid, CancellationToken token, string? exe = null)
     {
-        var until = Environment.TickCount64 + (Seen(browserPid) ? 12_000 : 3_000);
+        var until = Environment.TickCount64 + (Seen(browserPid, exe) ? 12_000 : 3_000);
         while (true)
         {
             if (For(browserPid) is { } link) return link;

@@ -924,7 +924,7 @@ internal sealed partial class Engine
             if (!j.PageNoted && IsBrowser(shot.Front.Exe) && !shot.Blocked)
             {
                 var pid = shot.Front.Pid;
-                if ((Bridge.Seen(pid) ? await Bridge.Await(pid, token) : await Task.Run(() => Bridge.For(pid), token)) is not null)
+                if ((Bridge.Seen(pid, shot.Front.Exe) ? await Bridge.Await(pid, token, shot.Front.Exe) : await Task.Run(() => Bridge.For(pid), token)) is not null)
                 {
                     j.PageNoted = true;
                     history.Add("note: this browser has the Coflow extension, so page steps work here, behind the owner's window: page reads the whole page with a ref for each control, then page click, fill, choose, key, drag, upload, js, wait, console, network and zoom, and tabs, tab N, tab new, tab close");

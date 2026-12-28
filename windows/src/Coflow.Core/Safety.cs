@@ -135,16 +135,15 @@ public static class Safety
     }
 
     /// <summary>
-    /// A page of a site the request names whole, as app.returnhq.shop/portal/store when it says app.returnhq.shop. Not when
-    /// the request names only one page of it (that page does not open the rest), and never with a ? or #, which could carry
-    /// words from the screen off this PC.
+    /// A page under an address the request names, as app.returnhq.shop/portal/store when it says app.returnhq.shop, or
+    /// admin.shopify.com/store/x/apps/y when it says admin.shopify.com/store/x. Not a page beside the one named (that page
+    /// does not open the rest of the site), and never with a ? or #, which could carry words from the screen off this PC.
     /// </summary>
     private static bool UnderNamedSite(string site, IEnumerable<string> words)
     {
         var slash = site.IndexOf('/');
         if (slash <= 0 || site.IndexOfAny(new[] { '?', '#' }) >= 0) return false;
-        var host = site[..slash];
-        return host.Contains('.') && words.Any(w => w == host);
+        return words.Any(w => w.Split('/')[0].Contains('.') && w.IndexOfAny(new[] { '?', '#' }) < 0 && site.StartsWith(w.TrimEnd('/') + "/", StringComparison.Ordinal));
     }
 
     /// <summary>The addresses a request names, for telling the AI which ones it may open.</summary>
