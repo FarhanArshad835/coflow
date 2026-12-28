@@ -58,7 +58,10 @@ internal static class BridgeCheck
             var exe = Path.GetFileName(browser);
             var had = Apps.WindowsOf(exe).Select(w => w.Window).ToHashSet();
             var url = onlyFrames ? sites.Top : new Uri(Path.Combine(site, "page.html")).AbsoluteUri;
-            brave = Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --no-first-run --no-default-browser-check --load-extension=\"{Path.Combine(AppContext.BaseDirectory, "extension")}\" --new-window --window-size=1000,900 \"{url}\"") { UseShellExecute = false });
+            // A copy of the extension, so the self-update check can change its files.
+            var ext = Path.Combine(outDir, "extension"); Directory.CreateDirectory(ext);
+            foreach (var f in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "extension"))) File.Copy(f, Path.Combine(ext, Path.GetFileName(f)), true);
+            brave = Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --no-first-run --no-default-browser-check --load-extension=\"{ext}\" --new-window --window-size=1000,900 \"{url}\"") { UseShellExecute = false });
             nint page = 0;
             for (int n = 0; n < 150 && page == 0; n++) { await Task.Delay(100); page = Apps.WindowsOf(exe).FirstOrDefault(w => !had.Contains(w.Window) && w.Title.StartsWith(onlyFrames ? "F {" : "P {")).Window; }
             if (page == 0) { Console.WriteLine("FAIL bridge: the page did not open"); return 1; }
@@ -72,6 +75,28 @@ internal static class BridgeCheck
             void Check(string what, bool ok, string detail = "") { if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {what}{(detail.Length > 0 ? ": " + detail : "")}"); }
             // The window's title follows the page a moment later when the window is not shown: wait for it, up to 3 s.
             async Task<bool> Soon(Func<JsonNode?, bool> right) { for (int n = 0; n < 30; n++) { if (right(State())) return true; await Task.Delay(100); } return false; }
+
+            if (which is "update")
+            {
+                // Coflow updates the extension's files in place: the extension sees a new version on disk and reloads.
+                // Only the start of it can be checked here: Brave disables an extension loaded with --load-extension
+                // when it reloads itself (one loaded with Load unpacked comes back), so this case runs on its own.
+                var token = CancellationToken.None;
+                var v0 = await link.Call(new JsonObject { ["op"] = "version" }, token) as JsonObject;
+                var manifest = Path.Combine(ext, "manifest.json");
+                var was = File.ReadAllText(manifest);
+                var next = (string?)v0?["running"] + ".9";
+                File.WriteAllText(manifest, Regex.Replace(was, "\"version\": \"[^\"]+\"", $"\"version\": \"{next}\""));
+                var v1 = await link.Call(new JsonObject { ["op"] = "version" }, token) as JsonObject;
+                Check("update: the extension reads the version on disk", (string?)v1?["disk"] == next, v1?.ToJsonString() ?? "");
+                var closed = false; var clock = Stopwatch.StartNew();
+                while (!closed && clock.Elapsed.TotalSeconds < 75)
+                {
+                    await Task.Delay(2000);
+                    try { await link.Call(new JsonObject { ["op"] = "version" }, token, 5); } catch (Exception) { closed = true; }
+                }
+                Check($"update: the extension reloads itself for the new version ({clock.Elapsed.TotalSeconds:0} s)", closed);
+            }
 
             if (which is "all" or "direct")
             {

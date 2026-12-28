@@ -23,11 +23,15 @@ connect();
 
 // Coflow updates these files in place. Chrome keeps running the old copy until the extension reloads, so it reloads
 // itself when the manifest on disk names another version.
+async function diskVersion() {
+  try { return (await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json()).version || null; }
+  catch (e) { return 'unread: ' + String(e && e.message || e).slice(0, 80); }
+}
+let lastFresh = null;
 async function fresh() {
-  try {
-    const disk = await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json();
-    if (disk.version && disk.version !== chrome.runtime.getManifest().version) chrome.runtime.reload();
-  } catch (e) { }
+  const disk = await diskVersion();
+  lastFresh = new Date().toISOString().slice(11, 19) + ' saw ' + disk;
+  if (disk && !disk.startsWith('unread') && disk !== chrome.runtime.getManifest().version) chrome.runtime.reload();
 }
 chrome.alarms.onAlarm.addListener(fresh);
 fresh();
@@ -314,6 +318,7 @@ async function press(tab, combo) {
 async function handle(m) {
   const tab = m.tab;
   switch (m.op) {
+    case 'version': return { running: chrome.runtime.getManifest().version, disk: await diskVersion(), alarms: (await chrome.alarms.getAll()).map(a => a.name + ' every ' + a.periodInMinutes + ' min, next in ' + Math.round((a.scheduledTime - Date.now()) / 1000) + ' s'), checked: lastFresh };
     case 'windows': {
       const ws = await chrome.windows.getAll({ populate: true, windowTypes: ['normal', 'popup', 'app'] });
       return ws.map(w => ({ id: w.id, focused: w.focused, state: w.state, tabs: w.tabs.map(t => ({ id: t.id, title: t.title, url: t.url, active: t.active })) }));
