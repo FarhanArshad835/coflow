@@ -78,6 +78,19 @@ public sealed class HandTuning
     public double ShortStricter { get; set; } = 0.0469;
     /// <summary>Within this time after the fingers met, one or two open pictures are a mistake of the camera and no letting go. 0 is off.</summary>
     public double Glitch { get; set; } = 0;
+    /// <summary>
+    /// Many people steer with thumb and finger almost touching, so their pinch is only a small squeeze: from 0.26 to 0.20, and open again.
+    /// Only over a button and with a hand at rest: two pictures below DipNear, below DipPart of the resting gap and DipFell under it.
+    /// It clicks when the fingers are back above where they rested, within DipTime. Nothing is heard or shown until then. DipPart 0 is off.
+    /// </summary>
+    public double DipPart { get; set; } = 0.8;
+    public double DipFell { get; set; } = 0.055;
+    public double DipNear { get; set; } = 0.23;
+    public double DipTime { get; set; } = 1.2;
+    /// <summary>One picture in which the fingers are this much further apart than in the ones before and after it was misread. 0 is off.</summary>
+    public double Spike { get; set; } = 0.25;
+    /// <summary>1: right after a click the fingers count as open again only when two pictures say so.</summary>
+    public double WobbleTwice { get; set; } = 1;
     /// <summary>Fingers that met for less than this, by a hand that went FlashFar hand sizes from just before until they parted, were misread and not pinched: people stop to click. A pinch only pushes the hand a little, and it comes back. 0 is off.</summary>
     public double FlashTime { get; set; } = 0.12;
     public double FlashFar { get; set; } = 0.3;

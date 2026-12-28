@@ -86,6 +86,59 @@ public class HandDailyTests
         Assert.Equal(0, s.Count(HandActKind.LeftDown) + s.Count(HandActKind.RightClick));
     }
 
+    /// <summary>The hand turned orange and it sounded, but nothing was clicked: fingers that had only half closed. A sound is a promise.</summary>
+    [Fact]
+    public void WhatIsHeardIsClicked()
+    {
+        int heard = 0, clicks = 0;
+        foreach (var rest in new[] { 0.45, 0.40, 0.36, 0.33 })
+        {
+            var s = new Play().Ready(); s.P.Place = _ => HandPlace.Target; s.To(rest, 0.1, 0.9); var orange = false;
+            for (var i = 0; i < 45; i++) { s.Tick(rest); orange |= s.P.Holding; }
+            Assert.False(orange, $"{rest}"); Assert.Equal(0, s.Count(HandActKind.Pressed)); s.To(0.06, 0.1, rest); s.To(0.06, 0.15); s.To(rest + 0.2, 0.1, 0.06); s.To(rest + 0.2, 0.5);
+            heard += s.Count(HandActKind.Pressed); clicks += s.Count(HandActKind.LeftDown);
+        }
+        Assert.Equal(4, clicks); Assert.Equal(heard, clicks);
+    }
+
+    /// <summary>The owner steers with thumb and finger almost touching, so a pinch went from 0.26 to 0.20 and back. On the dot, for 0.7 seconds, and nothing happened.</summary>
+    [Theory, InlineData(0.2), InlineData(0.4), InlineData(0.75)]
+    public void ASmallSqueezeOverAButtonClicksWhenItEnds(double held)
+    {
+        int on = 0, off = 0; var trace = "";
+        for (var i = 0; i < 40; i++)
+            foreach (var place in new[] { HandPlace.Target, HandPlace.Unknown })
+            {
+                var r = new Random(i); double N() => (r.NextDouble() + r.NextDouble() - 1) * 0.025; var s = new Play().Ready(); s.P.Place = _ => place; s.To(0.33, 0.3, 0.9); s.To(0.33, 0.8); s.To(0.27, 0.4, 0.33); s.To(0.27, 0.3); Assert.False(s.P.Holding || s.P.Maybe); s.Acts.Clear();
+                for (var k = 0; k < 20; k++) s.Tick(0.27 + N()); s.Tick(0.23 + N()); for (var k = 0; k < held * 30; k++) s.Tick(0.19 + N()); foreach (var g in new[] { 0.26, 0.32, 0.36, 0.35, 0.33, 0.33, 0.32, 0.32 }) s.Tick(g + N());
+                if (place == HandPlace.Target && i < 3) trace += string.Join(" ", s.Acts.Where(a => a.A.Kind != HandActKind.Move).Select(a => $"{a.T:0.00}:{a.A.Kind}")) + $" armed {s.P.Armed} maybe {s.P.Maybe} | ";
+                if (place == HandPlace.Target) on += s.Count(HandActKind.LeftDown) == 1 && s.Count(HandActKind.Pressed) == 1 ? 1 : 0; else off += s.Count(HandActKind.LeftDown);
+            }
+        Assert.True(on >= 36, $"{on} of 40: " + trace); Assert.True(off <= 2, $"{off} of 40 beside a button");
+    }
+
+    /// <summary>The same fingers, hovering over buttons for half an hour and slowly opening and closing, click nothing.</summary>
+    [Fact]
+    public void FingersThatHoverAlmostClosedOverAButtonClickNothing()
+    {
+        int wrong = 0;
+        for (var i = 0; i < 60; i++)
+        {
+            var r = new Random(i); double G() => Math.Sqrt(-2 * Math.Log(1 - r.NextDouble())) * Math.Cos(2 * Math.PI * r.NextDouble()); var s = new Play().Ready(); s.P.Place = _ => HandPlace.Target; s.To(0.30, 0.4, 0.9); s.To(0.30, 0.6); s.Acts.Clear(); double rest = 0.30;
+            for (var k = 0; k < 900; k++) { rest = Math.Clamp(rest + 0.004 * G(), 0.25, 0.38); if (k % 90 < 20) s.X += 6; else if (k % 180 < 110) s.X -= 6; s.Tick(rest + 0.012 * G()); }
+            wrong += s.Count(HandActKind.LeftDown) + s.Count(HandActKind.RightClick);
+        }
+        Assert.True(wrong == 0, $"{wrong} wrong clicks in 30 minutes");
+    }
+
+    /// <summary>One misread picture right after a click (0.34, 0.71, 0.35) made a second click.</summary>
+    [Fact]
+    public void OneMisreadPictureIsNoOpening()
+    {
+        var s = new Play().Ready(); s.P.Place = _ => HandPlace.Target; s.To(0.45, 0.2, 0.9); s.To(0.45, 0.5); foreach (var g in new[] { 0.31, 0.2, 0.15, 0.15, 0.15, 0.4, 0.5, 0.45, 0.34, 0.31, 0.38, 0.34, 0.34, 0.34, 0.34, 0.34, 0.34, 0.71, 0.33, 0.27, 0.30, 0.34, 0.35, 0.34, 0.34, 0.34 }) s.Tick(g);
+        s.To(0.34, 0.6); Assert.Equal(1, s.Count(HandActKind.LeftDown));
+    }
+
     /// <summary>Relax first, pinch right after: the resting gap is still known.</summary>
     [Theory, InlineData(0.31), InlineData(0.36), InlineData(0.42)]
     public void APinchRightAfterRelaxingClicks(double rest)

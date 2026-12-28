@@ -58,7 +58,7 @@ internal static class HandFilms
             foreach (var r in rows)
             {
                 // A new target: the pointer starts where it really was, so an early difference does not spoil the rest.
-                if (!h.Holding) c = new(r[47], r[48]);
+                if (!h.Holding && !h.Maybe) c = new(r[47], r[48]);
                 foreach (var e in h.Step(new HandFrame(r[0], Enumerable.Range(0, 21).Select(k => new PointD(r[4 + k * 2], r[5 + k * 2])).ToArray()), c))
                 {
                     c = e.At; var t = r[0] - rows[0][0];
@@ -141,12 +141,15 @@ internal static class HandFilms
             });
             w.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(r.AsSpan()));
         }
-        var reals = root.GetProperty("reals").EnumerateArray().Select(x => (First: x[1].GetInt32(), Rows: File.ReadLines(x[0].GetString()!).Select(l => l.Split(',')).ToArray())).Select(x => x.Rows.Select(c => (T: double.Parse(c[0], System.Globalization.CultureInfo.InvariantCulture), P: Enumerable.Range(0, 21).Select(k => new PointD(double.Parse(c[x.First + k * 2], System.Globalization.CultureInfo.InvariantCulture), double.Parse(c[x.First + 1 + k * 2], System.Globalization.CultureInfo.InvariantCulture))).ToArray())).ToArray()).ToArray();
+        var reals = root.GetProperty("reals").EnumerateArray().Select(x => (First: x[1].GetInt32(), Rows: File.ReadLines(x[0].GetString()!).Select(l => l.Split(',')).ToArray())).Select(x => x.Rows.Select(c => (T: double.Parse(c[0], System.Globalization.CultureInfo.InvariantCulture), P: Enumerable.Range(0, 21).Select(k => new PointD(double.Parse(c[x.First + k * 2], System.Globalization.CultureInfo.InvariantCulture), double.Parse(c[x.First + 1 + k * 2], System.Globalization.CultureInfo.InvariantCulture))).ToArray(), Dot: x.First == 4 ? Enumerable.Range(47, 5).Select(k => double.Parse(c[k], System.Globalization.CultureInfo.InvariantCulture)).ToArray() : null)).ToArray()).ToArray();
         var acts = new List<object[]>[sets.Length * reals.Length * 2];
         Parallel.For(0, acts.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount - 3) }, q =>
         {
             int s = q / (reals.Length * 2), file = q / 2 % reals.Length; var place = (HandPlace)(q % 2); var hp = new HandPointer(new(0, 0, 1920, 1080), tunings[s]) { Place = _ => place }; PointD c = new(960, 540); var list = acts[q] = new(); var why = ""; var had = false;
-            foreach (var (t, p) in reals[file]) { foreach (var e in hp.Step(new HandFrame(t, p), c)) { c = e.At; if (e.Kind != HandActKind.Move) list.Add([Math.Round(t, 3), (int)e.Kind, Math.Round(e.At.X), Math.Round(e.At.Y)]); }
+            // A practice round: the pointer and the dot are where they really were.
+            double[]? dot = null; bool On(PointD a) => dot is { } d && Math.Abs(a.X - d[2]) <= d[4] / 2 + 14 && Math.Abs(a.Y - d[3]) <= d[4] / 2 + 14;
+            if (reals[file][0].Dot is not null) { hp.Place = a => On(a) ? HandPlace.Target : HandPlace.Unknown; hp.Help = a => On(a) && Math.Sqrt(Math.Pow(a.X - dot![2], 2) + Math.Pow(a.Y - dot[3], 2)) > dot[4] * 0.45 ? new(dot[2], dot[3]) : null; }
+            foreach (var (t, p, d) in reals[file]) { dot = d; if (d is not null && !hp.Holding && !hp.Maybe) c = new(d[0], d[1]); foreach (var e in hp.Step(new HandFrame(t, p), c)) { c = e.At; if (e.Kind != HandActKind.Move) list.Add([Math.Round(t, 3), (int)e.Kind, Math.Round(e.At.X), Math.Round(e.At.Y)]); }
                 if (hp.Why != why && hp.Why != "") list.Add([Math.Round(t, 3), 10, hp.Why, 0]); why = hp.Why; if (hp.Armed != had) list.Add([Math.Round(t, 3), 11, had = hp.Armed, 0]); }
         });
         File.WriteAllText(outFile + ".json", JsonSerializer.Serialize(acts)); return 0;
