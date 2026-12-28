@@ -101,16 +101,16 @@ internal static class Bridge
     /// Tells Chromium browsers where the host is: a manifest that names this program and allows only the Coflow extension,
     /// under the current user. Brave reads Chrome's key; its own is written too.
     /// </summary>
-    public static void Register(string program, string? into = null)
+    public static void Register(string program, string? into = null, string host = Host)
     {
         try
         {
             var folder = into ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Coflow", "bridge");
             Directory.CreateDirectory(folder);
-            var file = Path.Combine(folder, Host + ".json");
+            var file = Path.Combine(folder, host + ".json");
             var manifest = new JsonObject
             {
-                ["name"] = Host,
+                ["name"] = host,
                 ["description"] = "Coflow: lets the Coflow extension reach Coflow on this PC",
                 ["path"] = program,
                 ["type"] = "stdio",
@@ -119,7 +119,7 @@ internal static class Bridge
             if (!File.Exists(file) || File.ReadAllText(file) != manifest) File.WriteAllText(file, manifest);
             foreach (var key in Browsers)
             {
-                using var k = Registry.CurrentUser.CreateSubKey($@"{key}\NativeMessagingHosts\{Host}");
+                using var k = Registry.CurrentUser.CreateSubKey($@"{key}\NativeMessagingHosts\{host}");
                 if (k.GetValue(null) as string != file) k.SetValue(null, file);
             }
         }
@@ -148,8 +148,27 @@ internal static class Bridge
         try { pipe.Connect(150); }
         catch (Exception) { pipe.Dispose(); return null; }
         var link = new Link(pipe);
-        lock (links) links[browserPid] = link;
+        lock (links) { links[browserPid] = link; seen.Add(browserPid); }
         return link;
+    }
+
+    private static readonly HashSet<int> seen = new();
+    /// <summary>The extension answered in this browser before, since Coflow started: a missing link now is a drop, not a missing extension.</summary>
+    public static bool Seen(int browserPid) { lock (links) return seen.Contains(browserPid); }
+
+    /// <summary>
+    /// The link, waiting a little when it is not there: it drops for a moment when its relay restarts (Coflow updated, the
+    /// browser restarted it), and the extension connects again within seconds. Longer for a browser that had one before.
+    /// </summary>
+    public static async Task<Link?> Await(int browserPid, CancellationToken token)
+    {
+        var until = Environment.TickCount64 + (Seen(browserPid) ? 12_000 : 3_000);
+        while (true)
+        {
+            if (For(browserPid) is { } link) return link;
+            if (Environment.TickCount64 > until) return null;
+            await Task.Delay(400, token);
+        }
     }
 
     /// <summary>Every link closes, as when Coflow quits.</summary>

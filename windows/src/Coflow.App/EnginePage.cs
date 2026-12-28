@@ -19,8 +19,10 @@ internal sealed partial class Engine
     {
         var front = shot.Front;
         if (!IsBrowser(front.Exe)) throw new Miss("page steps work only in a browser window");
-        var link = await Task.Run(() => Bridge.For(front.Pid), j.Token)
-            ?? throw new Miss($"the Coflow extension is not in this browser. The owner adds it once: on the browser's extensions page turn on Developer mode, choose Load unpacked and pick the folder {Bridge.Folder}. Until then use the usual steps");
+        var link = await Bridge.Await(front.Pid, j.Token)
+            ?? throw new Miss(Bridge.Seen(front.Pid)
+                ? "the Coflow extension in this browser is not answering right now: its link dropped, and it usually comes back within a minute. Try page again in a moment; until then use the usual steps"
+                : $"the Coflow extension is not in this browser. The owner adds it once: on the browser's extensions page turn on Developer mode, choose Load unpacked and pick the folder {Bridge.Folder}. Until then use the usual steps");
         // Every page step keeps the tab drawn through the debugger while the request works (a window behind the owner's
         // is not drawn otherwise), so the debugger always comes off at the end.
         j.PageDebugger = true;

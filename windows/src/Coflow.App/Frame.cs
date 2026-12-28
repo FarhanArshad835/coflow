@@ -18,6 +18,8 @@ internal sealed class WorkFrame
     private readonly Engine engine;
     private readonly Edge edge = new();
     private readonly Badge badge = new();
+    /// <summary>For the checks: what the badge says.</summary>
+    internal string BadgeText => badge.Text;
     private readonly DispatcherTimer timer;
     private nint shownFor;
 
@@ -32,6 +34,8 @@ internal sealed class WorkFrame
     /// <summary>Called when the engine changes: starts following a window, or hides.</summary>
     public void Update()
     {
+        // What the request does shows here, by the window it works in, not on the pill.
+        badge.Say(engine.Question is null ? engine.Status : "");
         Follow();
         if (engine.WorkWindow != 0 && !timer.IsEnabled) timer.Start();
     }
@@ -115,6 +119,16 @@ internal sealed class WorkFrame
         private readonly Window w = Plain();
         private readonly nint handle;
         public event Action? TakeOver;
+        private readonly TextBlock status = new() { Foreground = Brushes.White, FontSize = 13, Opacity = 0.85, MaxWidth = 380, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        public string Text => "Coflow is working here" + (status.Text.Length > 0 ? " " + status.Text : "");
+
+        /// <summary>What the request does now, after the badge's own words.</summary>
+        public void Say(string text)
+        {
+            text = text.Replace('\n', ' ').Trim();
+            status.Text = text.Length > 0 ? "· " + text : "";
+            status.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         public Badge()
         {
@@ -123,6 +137,7 @@ internal sealed class WorkFrame
             if (Look.Styles() is { } s) w.Resources.MergedDictionaries.Add(s);
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             row.Children.Add(new TextBlock { Text = "Coflow is working here", Foreground = Brushes.White, FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(status);
             var take = new Button { Content = "Take over", Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(12, 0, 0, 0), Focusable = false, FontSize = 12 };
             System.Windows.Automation.AutomationProperties.SetName(take, "Take over from Coflow");
             take.Click += (_, _) => TakeOver?.Invoke();

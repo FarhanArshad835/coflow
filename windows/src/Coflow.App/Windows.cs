@@ -129,8 +129,6 @@ internal sealed class Overlay : Window
     private readonly Ellipse dot = new() { Width = 9, Height = 9, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel buttons = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 0, 0, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
     /// <summary>While a request works in a window behind the owner's: which window, and Take over. The frame around that window may be hidden behind theirs.</summary>
-    private readonly TextBlock where = new() { Foreground = Look.Soft, FontSize = 13, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, FontFamily = Look.Font, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Button take = new() { Content = "Take over", Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(14, 0, 0, 0), Focusable = false, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
     private nint hwnd;
     private bool clickable;
     /// <summary>The monitor's work area and DPI while a request runs, so the pill does not jump between screens mid-job.</summary>
@@ -138,7 +136,6 @@ internal sealed class Overlay : Window
     private (RECT Work, uint Dpi)? last;
 
     public event Action<bool>? Answered;
-    public event Action? TakeOver;
 
     public Overlay()
     {
@@ -155,10 +152,8 @@ internal sealed class Overlay : Window
         }
         buttons.Children.Add(Make("Yes", true));
         buttons.Children.Add(Make("No", false));
-        take.Click += (_, _) => TakeOver?.Invoke();
-        System.Windows.Automation.AutomationProperties.SetName(take, "Take over from Coflow");
         var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(dot); row.Children.Add(text); row.Children.Add(where); row.Children.Add(buttons); row.Children.Add(take);
+        row.Children.Add(dot); row.Children.Add(text); row.Children.Add(buttons);
         var pill = new Border
         {
             Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(18, 10, 18, 10), Child = row,
@@ -232,18 +227,16 @@ internal sealed class Overlay : Window
             if (!e.Running) locked = null;
             return;
         }
+        var asking = e.Question is not null && !e.Listening;
+        // While a request works in a window behind the owner's, or was sent by a program, what it does shows on the badge by
+        // that window, with Take over. The pill comes only for a question to the owner, and while they talk to Coflow.
+        if (!asking && !e.Listening && (e.FromProgram || (e.Running && e.WorkWindow != 0))) { Hide(); return; }
         text.Text = e.Status;
         dot.Fill = e.Listening ? Brushes.IndianRed : e.Phase == Phase.Idle ? Look.Soft : Look.Accent;
-        var asking = e.Question is not null && !e.Listening;
         buttons.Visibility = asking ? Visibility.Visible : Visibility.Collapsed;
-        var work = asking ? 0 : e.WorkWindow;
-        var name = work != 0 ? Title(work).Trim() : "";
-        where.Text = name.Length > 0 ? "in " + name : "";
-        where.Visibility = name.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        take.Visibility = work != 0 ? Visibility.Visible : Visibility.Collapsed;
         if (hwnd == 0) new WindowInteropHelper(this).EnsureHandle();
         // The clear part of the strip still lets clicks through: only the pill itself takes them.
-        var click = asking || work != 0;
+        var click = asking;
         if (click != clickable) Restyle(click);
         (RECT, uint) area;
         if (e.Running && locked is { } l) area = l;

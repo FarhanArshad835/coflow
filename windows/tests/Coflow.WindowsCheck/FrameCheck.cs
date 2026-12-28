@@ -97,11 +97,11 @@ internal static class FrameCheck
             Check("not top-most", ((long)Native.GetWindowLongPtr(edge, Native.GWL_EXSTYLE) & Native.WS_EX_TOPMOST) == 0 && ((long)Native.GetWindowLongPtr(badge, Native.GWL_EXSTYLE) & Native.WS_EX_TOPMOST) == 0);
             Check("frame lets clicks through", ((long)Native.GetWindowLongPtr(edge, Native.GWL_EXSTYLE) & Native.WS_EX_TRANSPARENT) != 0);
             Check("owner window not covered", Native.GetWindow(mine, Native.GW_HWNDPREV) != edge && Native.GetWindow(mine, Native.GW_HWNDPREV) != badge);
-            // The pill, which the owner always sees, has Take over too: the frame can be behind their window.
+            // What it does shows on the badge by the window, with Take over; the pill stays away until a question for the owner.
             await Task.Delay(300);
             var strip = new System.Windows.Interop.WindowInteropHelper(pill).Handle;
-            Check("pill takes clicks", strip != 0 && Native.IsWindowVisible(strip) && ((long)Native.GetWindowLongPtr(strip, Native.GWL_EXSTYLE) & Native.WS_EX_TRANSPARENT) == 0);
-            Check("pill names the window", Words(pill).Any(w => w == "Take over") && Words(pill).Any(w => w.StartsWith("in ", StringComparison.Ordinal)), string.Join(" / ", Words(pill)));
+            Check("pill stays away while it works", strip == 0 || !Native.IsWindowVisible(strip), string.Join(" / ", Words(pill)));
+            Check("badge says what it does", frame.BadgeText.StartsWith("Coflow is working here ·") && frame.BadgeText.Length > 26, frame.BadgeText);
         }
 
         // The owner's click in the window the request works in is theirs and does not stop it.

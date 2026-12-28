@@ -146,6 +146,9 @@ internal sealed partial class Engine
     public bool Visible { get; private set; }
     public Phase Phase { get; private set; }
     public bool Running => job is not null;
+    /// <summary>The running request, or the one that just ended, came from a program: its steps and answer go back to it.</summary>
+    public bool FromProgram => job is { External: true } || (job is null && lastFromProgram);
+    private bool lastFromProgram;
     /// <summary>What the settings window says about the Claude plan.</summary>
     public string Claude { get; private set; } = "Checking Claude Code for Windows";
     public bool ClaudeReady { get; private set; }
@@ -609,6 +612,8 @@ internal sealed partial class Engine
         // The next request may depend on the one that failed, such as "send it" after a missed chat.
         if (failure is not null) waiting.RemoveAll(OpenTalk.Follows);
         j.Result?.TrySetResult((failure is null && !j.Mark.Failed, failure ?? j.Line));
+        // A program's request: its answer goes back to the program, so nothing more shows on the pill.
+        lastFromProgram = j.External;
         Finish(failure ?? j.Line, j.Mark.Said && failure is null);
         if (Question is null && waiting.Count > 0) { var next = waiting[0]; waiting.RemoveAt(0); Begin(next); }
     }
@@ -911,11 +916,15 @@ internal sealed partial class Engine
             if (j.Recording && j.Film.Count < Film.Most && !shot.Blocked)
                 try { j.Film.Add((j.Picture ?? await Task.Run(() => Eyes.Take(shot.Front, false, j.Quiet), token)).Jpeg); } catch (Exception e) when (e is Miss or InvalidOperationException) { }
             // A browser with the Coflow extension: the AI hears once that it can work in the page itself.
+            // Tried each turn until the link answers: decided once, a link that was down for a moment kept the AI from page steps.
             if (!j.PageNoted && IsBrowser(shot.Front.Exe) && !shot.Blocked)
             {
-                j.PageNoted = true;
-                if (await Task.Run(() => Bridge.For(shot.Front.Pid), token) is not null)
+                var pid = shot.Front.Pid;
+                if ((Bridge.Seen(pid) ? await Bridge.Await(pid, token) : await Task.Run(() => Bridge.For(pid), token)) is not null)
+                {
+                    j.PageNoted = true;
                     history.Add("note: this browser has the Coflow extension, so page steps work here, behind the owner's window: page reads the whole page with a ref for each control, then page click, fill, choose, key, drag, upload, js, wait, console, network and zoom, and tabs, tab N, tab new, tab close");
+                }
             }
             // Page steps changed the page: the turn shows it as it is now.
             if (j.PageStale && !shot.Blocked) await RefreshPage(j, shot.Front);

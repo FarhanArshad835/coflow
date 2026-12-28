@@ -44,8 +44,12 @@ internal static class BridgeCheck
         var site = Path.Combine(outDir, "site"); Directory.CreateDirectory(site);
         File.Copy(Path.Combine(AppContext.BaseDirectory, "page.html"), Path.Combine(site, "page.html"), true);
         var invoice = Path.Combine(site, "invoice.txt"); File.WriteAllText(invoice, "invoice 1001");
-        // This program is the host while the check runs; what was registered before comes back after.
-        var before = Keys.ToDictionary(k => k, k => Registry.CurrentUser.OpenSubKey($@"{k}\NativeMessagingHosts\{Bridge.Host}")?.GetValue(null) as string);
+        // This program is the test extension's host under a name of its own. The owner's own registration is never touched:
+        // a browser that reconnects while a check runs (their Brave too) would start this program instead of Coflow, and
+        // that relay died with the check's files.
+        const string testHost = Bridge.Host + ".check";
+        string? Owners() => string.Join("|", Keys.Select(k => Registry.CurrentUser.OpenSubKey($@"{k}\NativeMessagingHosts\{Bridge.Host}")?.GetValue(null) as string));
+        var ownersBefore = Owners();
         var bad = 0;
         Process? brave = null;
         // The shape of the Shopify admin: a page on 127.0.0.1 holding an app from localhost, which is another site, so
@@ -58,13 +62,16 @@ internal static class BridgeCheck
         var ownerFront = Native.GetForegroundWindow();
         try
         {
-            Bridge.Register(Environment.ProcessPath!, Path.Combine(outDir, "host"));
+            Bridge.Register(Environment.ProcessPath!, Path.Combine(outDir, "host"), testHost);
             var exe = Path.GetFileName(browser);
             var had = Apps.WindowsOf(exe).Select(w => w.Window).ToHashSet();
             var url = onlyFrames ? sites.Top : new Uri(Path.Combine(site, "page.html")).AbsoluteUri;
             // A copy of the extension, so the self-update check can change its files.
             var ext = Path.Combine(outDir, "extension"); Directory.CreateDirectory(ext);
             foreach (var f in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "extension"))) File.Copy(f, Path.Combine(ext, Path.GetFileName(f)), true);
+            var extJs = Path.Combine(ext, "bridge.js");
+            File.WriteAllText(extJs, File.ReadAllText(extJs).Replace($"const HOST = '{Bridge.Host}';", $"const HOST = '{testHost}';"));
+            if (!File.ReadAllText(extJs).Contains(testHost)) { Console.WriteLine("FAIL bridge: could not point the test extension at its own host"); return 1; }
             brave = Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --no-first-run --no-default-browser-check --load-extension=\"{ext}\" --new-window --window-size=1000,900 {Environment.GetEnvironmentVariable("COFLOW_BROWSER_FLAGS")} \"{url}\"") { UseShellExecute = false, WindowStyle = ownersDesktop ? ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal });
             nint page = 0;
             for (int n = 0; n < 150 && page == 0; n++) { await Task.Delay(100); page = Apps.WindowsOf(exe).FirstOrDefault(w => !had.Contains(w.Window) && w.Title.StartsWith(onlyFrames ? "F {" : "P {")).Window; }
@@ -237,12 +244,10 @@ internal static class BridgeCheck
         finally
         {
             try { brave?.Kill(true); } catch (Exception) { }
-            foreach (var (k, v) in before)
-            {
-                if (v is null) Registry.CurrentUser.DeleteSubKeyTree($@"{k}\NativeMessagingHosts\{Bridge.Host}", false);
-                else using (var key = Registry.CurrentUser.CreateSubKey($@"{k}\NativeMessagingHosts\{Bridge.Host}")) key.SetValue(null, v);
-            }
+            foreach (var k in Keys) Registry.CurrentUser.DeleteSubKeyTree($@"{k}\NativeMessagingHosts\{testHost}", false);
         }
+        var untouched = Owners() == ownersBefore; if (!untouched) bad++;
+        Console.WriteLine($"{(untouched ? "PASS" : "FAIL")} the owner's own extension host registration was not touched");
         Console.WriteLine($"BRIDGE {(bad == 0 ? "PASS" : "FAIL")}");
         return bad == 0 ? 0 : 1;
     }
