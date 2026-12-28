@@ -97,6 +97,10 @@ internal sealed partial class Engine
         public bool External; public HashSet<nint> Owners = new();
         /// <summary>Who sent an External request, as AskerName gives it: only the same program may add to it or stop it.</summary>
         public string Asker = "";
+        /// <summary>What that program added while the request ran (ask -Tell).</summary>
+        public readonly List<string> Added = new();
+        /// <summary>The request and what was added to it: the words the safety rules go by, as an address said in an addition counts.</summary>
+        public string Said => Added.Count == 0 ? Text : Text + "\n" + string.Join("\n", Added);
         /// <summary>A video this request watches now (EngineWatch).</summary>
         public Viewing? Viewing;
         /// <summary>Windows this request watched a video in. A change there is the video going on or ending, not news.</summary>
@@ -1249,7 +1253,7 @@ internal sealed partial class Engine
     {
         var verdict = Safety.Check(step, target, focus, bundle, j.Typed.Contains(j.Home?.Hwnd ?? 0));
         var app = j.Home?.Name ?? "this app";
-        if (!settings.Asks && verdict is Verdict.Confirm && Safety.RunsCode(bundle) && !Safety.MeantCode(app, bundle, j.Start, j.Text))
+        if (!settings.Asks && verdict is Verdict.Confirm && Safety.RunsCode(bundle) && !Safety.MeantCode(app, bundle, j.Start, j.Said))
             throw new DiveError($"I did not type or click in {app}, because you did not name it. Say its name if you want that.");
         // Never the same question twice: one yes covers the same thing in the same window for the whole request, and a harmless
         // one until Coflow restarts. Money, programs, rights and system settings are asked every time.
@@ -1774,7 +1778,7 @@ internal sealed partial class Engine
                 var entry = found.Entry;
                 // A web browser by itself does nothing that needs a question.
                 if (!(entry.Exe is { } program && Browsers.Contains(Path.GetFileName(program))))
-                    await Settle(j, Safety.CheckOpen(entry.Name, entry.Kind == "folder" ? null : entry.Exe ?? "", found.Exact ? o.Name : null, j.Text), once: true);
+                    await Settle(j, Safety.CheckOpen(entry.Name, entry.Kind == "folder" ? null : entry.Exe ?? "", found.Exact ? o.Name : null, j.Said), once: true);
                 token.ThrowIfCancellationRequested();
                 j.Acted();
                 var came = await apps.Open(entry, token);
@@ -1790,7 +1794,7 @@ internal sealed partial class Engine
             {
                 if (w.N < 1 || w.N > j.Places.Count) throw new Miss("That window is not on the list. Use windows first.");
                 var (hwnd, of, place) = j.Places[w.N - 1];
-                if (!j.Been.Contains(hwnd)) await Settle(j, Safety.CheckWindow(of.Name, of.Exe, j.Text, place.App), once: true);
+                if (!j.Been.Contains(hwnd)) await Settle(j, Safety.CheckWindow(of.Name, of.Exe, j.Said, place.App), once: true);
                 token.ThrowIfCancellationRequested();
                 j.Acted();
                 if (!Native.Raise(hwnd)) throw new Miss("That window did not come to the front.");
@@ -1800,9 +1804,9 @@ internal sealed partial class Engine
             case Step.Web w:
             {
                 // Text on a screen must not be able to send the owner to an address they never said.
-                if (w.Site.Contains('.') && Safety.SaidAddress(w.Site, j.Text) is null) throw new Miss("I only open addresses you say. Use web google with their words.");
+                if (w.Site.Contains('.') && Safety.SaidAddress(w.Site, j.Said) is null) throw new Miss(NotSaid(j));
                 var url = Sites.Url(w.Site, w.Query) ?? throw new Miss("I can't open that site.");
-                await Settle(j, Safety.CheckWeb(w.Site, w.Query, j.Text, j.OnScreen), once: true);
+                await Settle(j, Safety.CheckWeb(w.Site, w.Query, j.Said, j.OnScreen), once: true);
                 token.ThrowIfCancellationRequested();
                 j.Acted();
                 var was = Native.GetForegroundWindow();

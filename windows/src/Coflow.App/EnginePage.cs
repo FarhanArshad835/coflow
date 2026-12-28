@@ -152,7 +152,7 @@ internal sealed partial class Engine
             {
                 var address = p.Text!.Contains("://", StringComparison.Ordinal) ? p.Text : "https://" + p.Text;
                 var host = Uri.TryCreate(address, UriKind.Absolute, out var u) ? u.Host : address;
-                await Settle(j, Safety.CheckWeb(host, "", j.Text, j.OnScreen), once: true);
+                await Settle(j, Safety.CheckWeb(host, "", j.Said, j.OnScreen), once: true);
                 var made = await link.Call(new JsonObject { ["op"] = "newtab", ["window"] = window, ["url"] = address }, j.Token) as JsonObject;
                 var id = made?["id"]?.GetValue<int>() ?? 0;
                 j.PageTabsOpened.Add(id); j.PageTab = id; j.PageTabs.Clear(); j.PageControls.Clear(); j.PageText.Clear();

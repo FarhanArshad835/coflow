@@ -375,6 +375,14 @@ public class CoreTests
         Assert.True(Safety.AddressInRequest("example.com", "go to www.example.com, then read it"));
         Assert.False(Safety.AddressInRequest("admin.shopify.com/store/rank-ease-dev/apps/badgehq/app/global-settingsx", asked));
         Assert.False(Safety.AddressInRequest("admin.shopify.com", asked));
+        // A page of a site the request names whole may open; not the rest of a site of which it names one page, and never with ? or #.
+        Assert.True(Safety.SaidAddress("app.returnhq.shop/portal/rank-ease-dev", "use the ReturnHQ returns page (app.returnhq.shop, rank-ease-dev)") == true);
+        Assert.True(Safety.AddressInRequest("app.returnhq.shop/portal/rank-ease-dev", "the returns page at app.returnhq.shop"));
+        Assert.Null(Safety.SaidAddress("app.returnhq.shop/portal/x?email=a@b.c", "the returns page at app.returnhq.shop"));
+        Assert.Null(Safety.SaidAddress("evil.com/app.returnhq.shop", "the returns page at app.returnhq.shop"));
+        Assert.Null(Safety.SaidAddress("admin.shopify.com/store/other", "open https://admin.shopify.com/store/rank-ease-dev/apps/returnhq"));
+        Assert.Equal(new Verdict.Allow(), Safety.CheckWeb("app.returnhq.shop/portal/rank-ease-dev", "", "In Brave, go to the ReturnHQ returns page, app.returnhq.shop, for rank-ease-dev"));
+        Assert.Equal(new[] { "app.returnhq.shop", "https://admin.shopify.com/store/x" }, Safety.AddressesIn("use app.returnhq.shop, then https://admin.shopify.com/store/x. Email farhan@x.com, order 1.5"));
         Assert.False(Safety.AddressInRequest("evil.com", asked));
         Assert.False(Safety.AddressInRequest("send money to bob", "send money to bob"));
         Assert.False(Safety.AddressInRequest("", asked) || Safety.AddressInRequest(null, asked));

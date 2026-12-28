@@ -122,7 +122,7 @@ public static class Safety
         site = Bare(site.ToLowerInvariant());
         var edge = ".,!?;:\"'()“”‘’<>".ToCharArray();
         var words = request.ToLowerInvariant().Replace(" dot ", ".").Split((char[]?)null).Select(w => Bare(w.Trim(edge))).Where(w => w.Length > 0).ToList();
-        if (words.Contains(site)) return true;
+        if (words.Contains(site) || UnderNamedSite(site, words)) return true;
         var parts = site.Split('.', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != 2 || parts[1] != "com") return null;
         for (int start = 1; start < words.Count; start++)
@@ -132,6 +132,27 @@ public static class Safety
             foreach (var w in words.Skip(start).Take(4)) { joined += w; if (joined == parts[0]) return false; }
         }
         return null;
+    }
+
+    /// <summary>
+    /// A page of a site the request names whole, as app.returnhq.shop/portal/store when it says app.returnhq.shop. Not when
+    /// the request names only one page of it (that page does not open the rest), and never with a ? or #, which could carry
+    /// words from the screen off this PC.
+    /// </summary>
+    private static bool UnderNamedSite(string site, IEnumerable<string> words)
+    {
+        var slash = site.IndexOf('/');
+        if (slash <= 0 || site.IndexOfAny(new[] { '?', '#' }) >= 0) return false;
+        var host = site[..slash];
+        return host.Contains('.') && words.Any(w => w == host);
+    }
+
+    /// <summary>The addresses a request names, for telling the AI which ones it may open.</summary>
+    public static List<string> AddressesIn(string request)
+    {
+        var edge = ".,!?;:\"'()“”‘’<>".ToCharArray();
+        static string Host(string w) => (w.Contains("://") ? w[(w.IndexOf("://", StringComparison.Ordinal) + 3)..] : w).Split('/')[0];
+        return request.Split((char[]?)null).Select(w => w.Trim(edge)).Where(w => Host(w).Contains('.') && !w.Contains('@') && w.Length > 3 && Host(w).Split('.').Last() is { Length: >= 2 } tld && tld.All(char.IsLetter)).Distinct().Take(8).ToList();
     }
 
     /// <summary>
@@ -151,7 +172,8 @@ public static class Safety
         var plain = Plain(bar);
         if (plain.Length == 0 || plain.Any(char.IsWhiteSpace) || !plain.Split('/')[0].Contains('.')) return false;
         var edge = ".,!?;:\"'()“”‘’<>".ToCharArray();
-        return request.Split((char[]?)null).Select(w => Plain(w.Trim(edge))).Any(w => w == plain);
+        var said = request.Split((char[]?)null).Select(w => Plain(w.Trim(edge))).ToList();
+        return said.Any(w => w == plain) || UnderNamedSite(plain, said);
     }
 
     /// <summary>Without questions, code apps get keys only when the owner's words or the app in front at the start point there.</summary>

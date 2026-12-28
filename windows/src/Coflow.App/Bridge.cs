@@ -149,12 +149,42 @@ internal static class Bridge
         catch (Exception) { pipe.Dispose(); return null; }
         var link = new Link(pipe);
         lock (links) { links[browserPid] = link; seen.Add(browserPid); }
+        Remember(browserPid);
         return link;
     }
 
     private static readonly HashSet<int> seen = new();
-    /// <summary>The extension answered in this browser before, since Coflow started: a missing link now is a drop, not a missing extension.</summary>
-    public static bool Seen(int browserPid) { lock (links) return seen.Contains(browserPid); }
+    /// <summary>
+    /// The extension answered in this browser before: a missing link now is a drop (its relay restarting, Coflow just
+    /// updated), not a missing extension. Kept across Coflow's restarts by the browser's program name, as Coflow restarting
+    /// is when the link is most often down for a moment.
+    /// </summary>
+    public static bool Seen(int browserPid)
+    {
+        lock (links) if (seen.Contains(browserPid)) return true;
+        var exe = Path.GetFileName(Native.ExePath(browserPid) ?? "");
+        return exe.Length > 0 && Known().Contains(exe);
+    }
+
+    private static string SeenFile => Path.Combine(Settings.LocalFolder, "bridge", "seen.txt");
+    private static HashSet<string>? known;
+    private static HashSet<string> Known()
+    {
+        lock (links)
+        {
+            if (known is not null) return known;
+            try { known = File.Exists(SeenFile) ? File.ReadAllLines(SeenFile).Select(l => l.Trim()).Where(l => l.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase); }
+            catch (Exception) { known = new(StringComparer.OrdinalIgnoreCase); }
+            return known;
+        }
+    }
+    private static void Remember(int browserPid)
+    {
+        var exe = Path.GetFileName(Native.ExePath(browserPid) ?? "");
+        if (exe.Length == 0 || Known().Contains(exe)) return;
+        lock (links) known!.Add(exe);
+        try { Directory.CreateDirectory(Path.GetDirectoryName(SeenFile)!); File.WriteAllLines(SeenFile, Known()); } catch (Exception e) { Native.Log("bridge seen", e); }
+    }
 
     /// <summary>
     /// The link, waiting a little when it is not there: it drops for a moment when its relay restarts (Coflow updated, the
