@@ -25,6 +25,10 @@
 <div><button id="save" type="button">Save settings</button></div>
 <div><div id="box" tabindex="0">Box</div><div id="bin" tabindex="0">Bin</div></div>
 <p id="said"></p>
+<h2>Return R1001</h2>
+<p>Status: <span id="rstatus">In transit</span></p>
+<button id="mark" type="button">Mark as Received</button>
+<div id="dlg" role="dialog" aria-label="Mark as received" hidden style="border:1px solid #888;padding:12px;margin:8px 0;background:#fff"></div>
 <div class="far"><button id="later" type="button">Archive old returns</button></div>
 <script>
   const tell = (o) => parent.postMessage({ coflowState: o }, '*');
@@ -40,6 +44,18 @@
   addEventListener('mouseup', (e) => { if (held && document.elementFromPoint(e.clientX, e.clientY) === q('#bin')) tell({ dropped: ++drops }); held = false; });
   // A frame inside this frame, from another site again (not in the 1-pixel tracker copy).
   if (!location.search.includes('tracker')) { const f = document.createElement('iframe'); f.title = 'Nested'; f.src = '__NESTED__'; f.style.cssText = 'width:320px;height:90px;border:1px solid #ccc'; document.body.insertBefore(f, q('#said')); }
+  // The dialog fills in only on the next animation frames, as animated dialogs do: a page that is not drawn never shows it.
+  q('#mark').addEventListener('click', () => {
+    const d = q('#dlg'); d.hidden = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      d.innerHTML = '<h3>Mark as received</h3><label><input type="checkbox" id="rej"> Reject</label> <span>Beaded Strap Sandals</span>'
+        + '<div id="why" hidden><label for="rejreason">Rejection reason</label> <input id="rejreason"></div>'
+        + '<div><button id="recv" type="button">Receive</button> <button id="cancel" type="button">Cancel</button></div>';
+      q('#rej').addEventListener('change', () => { q('#why').hidden = !q('#rej').checked; q('#recv').textContent = q('#rej').checked ? 'Receive (1 rejected)' : 'Receive'; });
+      q('#recv').addEventListener('click', () => { const r = q('#rej').checked; q('#rstatus').textContent = r ? 'Received, 1 rejected' : 'Received'; tell({ received: r ? 'rejected' : 'all', reason: r ? q('#rejreason').value : '' }); d.hidden = true; });
+      q('#cancel').addEventListener('click', () => { d.hidden = true; });
+    }));
+  });
   tell({ app: location.host });
 </script>
 </body>

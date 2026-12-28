@@ -21,6 +21,9 @@ internal sealed partial class Engine
         if (!IsBrowser(front.Exe)) throw new Miss("page steps work only in a browser window");
         var link = await Task.Run(() => Bridge.For(front.Pid), j.Token)
             ?? throw new Miss($"the Coflow extension is not in this browser. The owner adds it once: on the browser's extensions page turn on Developer mode, choose Load unpacked and pick the folder {Bridge.Folder}. Until then use the usual steps");
+        // Every page step keeps the tab drawn through the debugger while the request works (a window behind the owner's
+        // is not drawn otherwise), so the debugger always comes off at the end.
+        j.PageDebugger = true;
         var (tab, window) = await TabOf(j, link, front);
         JsonObject Ask(string op) => new() { ["op"] = op, ["tab"] = tab };
         string Host() => Uri.TryCreate(j.PageUrl, UriKind.Absolute, out var u) && u.Host.Length > 0 ? u.Host : "this page";
@@ -36,17 +39,9 @@ internal sealed partial class Engine
         {
             case "read":
             {
-                var page = await link.Call(Ask("read"), j.Token) as JsonObject ?? throw new Miss("the page gave nothing back");
-                j.PageUrl = (string?)page["url"] ?? "";
-                j.PageControls.Clear(); j.PageText.Clear();
-                var controls = (page["controls"] as JsonArray ?? new()).Select(c => (string?)c ?? "").Where(c => c.Length > 0).ToList();
-                foreach (var line in controls)
-                    if (ControlLine.Match(line) is { Success: true } m) j.PageControls[m.Groups[1].Value] = (m.Groups[2].Value, m.Groups[3].Value);
-                j.PageText.Add($"page {j.PageUrl} ({page["title"]}), scrolled {page["scrolled"]}; its controls, by ref:");
-                j.PageText.AddRange(controls);
-                j.PageText.Add("page text:");
-                j.PageText.AddRange(((string?)page["text"] ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Take(400));
-                return $"read the page through the extension: {controls.Count} controls and its text, also what is off screen";
+                var count = FillPage(j, await link.Call(Ask("read"), j.Token) as JsonObject ?? throw new Miss("the page gave nothing back"));
+                j.PageStale = false;
+                return $"read the page through the extension: {count} controls and its text, also what is off screen";
             }
             case "click":
             {
@@ -108,8 +103,8 @@ internal sealed partial class Engine
                 var result = (string?)await link.Call(Ask("js").With("code", p.Text).With("frame", p.Ref), j.Token, 30) ?? "";
                 j.PageText.RemoveAll(l => l.StartsWith("script result", StringComparison.Ordinal));
                 j.PageText.Add("script result: " + result);
-                j.Acted();
-                return "ran the script in the page; its result is in the text. Write page to see the page after it";
+                j.Acted(); j.PageStale = true;
+                return "ran the script in the page; its result is in the text, and your next turn shows the page as it is then";
             }
             case "wait":
                 return "page: " + (string?)await link.Call(Ask("wait").With("text", p.Text).With("ms", 10000), j.Token, 15);
@@ -171,13 +166,46 @@ internal sealed partial class Engine
         throw new Miss("that page step is not known");
     }
 
-    /// <summary>The page changed by a step: what was read of it is out of date.</summary>
+    /// <summary>The page changed by a step: what was read of it is out of date, and the next turn reads it again.</summary>
     private static string Acted(Job j, string did)
     {
         // The refs stay, so a form can be filled in one turn; the page's text is out of date, so it goes.
         j.Acted();
         j.PageText.RemoveAll(l => !l.StartsWith("script result", StringComparison.Ordinal) && !ControlLine.IsMatch(l));
-        return did + ". Write page to see the page now";
+        j.PageStale = true;
+        return did + ". Your next turn shows the page as it is then";
+    }
+
+    /// <summary>What a read gave: the controls by ref, then the page's text. Returns how many controls.</summary>
+    private static int FillPage(Job j, JsonObject page)
+    {
+        j.PageUrl = (string?)page["url"] ?? "";
+        j.PageControls.Clear(); j.PageText.RemoveAll(l => !l.StartsWith("script result", StringComparison.Ordinal));
+        var controls = (page["controls"] as JsonArray ?? new()).Select(c => (string?)c ?? "").Where(c => c.Length > 0).ToList();
+        foreach (var line in controls)
+            if (ControlLine.Match(line) is { Success: true } m) j.PageControls[m.Groups[1].Value] = (m.Groups[2].Value, m.Groups[3].Value);
+        j.PageText.Add($"page {j.PageUrl} ({page["title"]}), scrolled {page["scrolled"]}; its controls, by ref:");
+        j.PageText.AddRange(controls);
+        j.PageText.Add("page text:");
+        j.PageText.AddRange(((string?)page["text"] ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Take(400));
+        return controls.Count;
+    }
+
+    /// <summary>
+    /// After page steps changed the page, the next turn sees it as it is now: read again once the screen has settled,
+    /// instead of a turn spent on writing page (the AI otherwise answers from what it read before its steps).
+    /// </summary>
+    private async Task RefreshPage(Job j, Front front)
+    {
+        j.PageStale = false;
+        if (!IsBrowser(front.Exe) || await Task.Run(() => Bridge.For(front.Pid), j.Token) is not { } link) return;
+        try
+        {
+            var (tab, _) = await TabOf(j, link, front);
+            if (await link.Call(new JsonObject { ["op"] = "read", ["tab"] = tab }, j.Token) is JsonObject page)
+                Trace?.Invoke($"  PAGE AGAIN {FillPage(j, page)} controls: {string.Join(" / ", j.PageText.SkipWhile(l => l != "page text:").Skip(1).Take(40))}");
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { Native.Log("page again", e); }
     }
 
     /// <summary>The tab the request works in: the one it chose, else the front tab of the window it works in, by the window's title.</summary>

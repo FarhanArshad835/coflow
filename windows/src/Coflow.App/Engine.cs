@@ -104,7 +104,7 @@ internal sealed partial class Engine
         public string PageUrl = "";
         public readonly Dictionary<string, (string Role, string Name)> PageControls = new();
         public readonly List<string> PageText = new();
-        public bool PageDebugger, PageNoted;
+        public bool PageDebugger, PageNoted, PageStale;
         public int PageTab, PageBrowser;
         public List<int> PageTabs = new();
         public readonly HashSet<int> PageTabsOpened = new();
@@ -906,9 +906,14 @@ internal sealed partial class Engine
                 if (await Task.Run(() => Bridge.For(shot.Front.Pid), token) is not null)
                     history.Add("note: this browser has the Coflow extension, so page steps work here, behind the owner's window: page reads the whole page with a ref for each control, then page click, fill, choose, key, drag, upload, js, wait, console, network and zoom, and tabs, tab N, tab new, tab close");
             }
+            // Page steps changed the page: the turn shows it as it is now.
+            if (j.PageStale && !shot.Blocked) await RefreshPage(j, shot.Front);
             var picture = j.Picture;
             j.View = picture; j.ViewFront = j.PictureFront; j.ViewWindow = j.PictureWindow; j.Shifted = false; j.Dabs.Clear();
-            var turn = Prompt.Turn(shot.App, shot.Targets, request, Prompt.Recent(history), text: text.Concat(found).Concat(j.PageText).ToList(), pointing: pointing, talk: Recent(),
+            // A page read through the extension is the page as it is; the browser's accessibility text of it can be
+            // behind, and two texts that differ mislead. So with a page read, that is the text.
+            var shown = j.PageText.Count > 0 && IsBrowser(shot.Front.Exe) ? new List<string>() : text;
+            var turn = Prompt.Turn(shot.App, shot.Targets, request, Prompt.Recent(history), text: shown.Concat(found).Concat(j.PageText).ToList(), pointing: pointing, talk: Recent(),
                                    windows: j.Places.Count == 0 ? null : j.Places.Select(x => x.Item1 == shot.Front.Hwnd ? x.Place with { App = x.Place.App + " (in front now)" } : x.Place).ToList(), screens: j.Places.Count == 0 ? null : Apps.Screens(),
                                    pictures: settings.Pictures != "off" && j.Looks < MostLooks, picture: picture, lessons: lessons.All, program: programs.Find(Programs.Name(shot.Front.Exe, titleNow)));
             Trace?.Invoke($"SCREEN {(picture is null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(picture.Jpeg))[..8])} controls {string.Join("|", shot.Targets.Select(t => t.Label)).GetHashCode():x8} complete={shot.Complete} area={picture?.Area}"); Trace?.Invoke($"ROUND front={shot.Front.Exe} controls={shot.Targets.Count} picture={(picture is null ? "none" : $"{picture.Width}x{picture.Height}")} history=[{string.Join("; ", history)}] request={request}");

@@ -50,6 +50,20 @@ async function attach(tab) {
   // owner's windows keep theirs.
   try { await chrome.debugger.sendCommand({ tabId: tab }, 'Emulation.setFocusEmulationEnabled', { enabled: true }); } catch (e) { }
 }
+// A window behind the owner's is not drawn: Chromium marks its pages hidden, so animation frames stop and a dialog that
+// opens on the next frame never shows. The debugger's focus emulation keeps the tab counted as shown and drawn, so the
+// tab gets it before Coflow reads or acts there; 'release' gives it back when the request ends. Where the debugger
+// cannot attach (another debugger, a browser page), the page is still read with scripts.
+async function wake(tab) {
+  if (!tab || attached.has(tab)) return;
+  try { await attach(tab); } catch (e) { return; }
+  for (let i = 0; i < 10; i++) {
+    try { const [r] = await chrome.scripting.executeScript({ target: { tabId: tab }, func: () => document.visibilityState }); if (r && r.result === 'visible') break; } catch (e) { break; }
+    await new Promise(r => setTimeout(r, 50));
+  }
+  // A frame that waited for a frame to draw gets it now.
+  await new Promise(r => setTimeout(r, 120));
+}
 async function cdp(tab, method, params, session) { await attach(tab); return chrome.debugger.sendCommand(session ? { tabId: tab, sessionId: session } : { tabId: tab }, method, params || {}); }
 
 // The debugger's way into a frame: the child session of a frame from another site, or null when the frame shares the
@@ -315,9 +329,16 @@ async function press(tab, combo) {
   await cdp(tab, 'Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base));
 }
 
+const PAGE_OPS = new Set(['read', 'click', 'fill', 'choose', 'js', 'key', 'drag', 'upload', 'console', 'network', 'wait', 'shot', 'frames']);
 async function handle(m) {
   const tab = m.tab;
+  if (PAGE_OPS.has(m.op)) await wake(tab);
   switch (m.op) {
+    case 'frames': {
+      // Every frame the extension may enter, with what it says of itself: for finding out why one is left out of a read.
+      const all = await chrome.scripting.executeScript({ target: { tabId: tab, allFrames: true }, func: () => ({ url: location.href, w: innerWidth, h: innerHeight, visibility: document.visibilityState, top: window === window.top }) });
+      return all.map(r => Object.assign({ frameId: r.frameId }, r.result || {}));
+    }
     case 'version': return { running: chrome.runtime.getManifest().version, disk: await diskVersion(), alarms: (await chrome.alarms.getAll()).map(a => a.name + ' every ' + a.periodInMinutes + ' min, next in ' + Math.round((a.scheduledTime - Date.now()) / 1000) + ' s'), checked: lastFresh };
     case 'windows': {
       const ws = await chrome.windows.getAll({ populate: true, windowTypes: ['normal', 'popup', 'app'] });

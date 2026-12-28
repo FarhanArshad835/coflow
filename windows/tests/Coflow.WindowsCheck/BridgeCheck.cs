@@ -51,7 +51,11 @@ internal static class BridgeCheck
         // The shape of the Shopify admin: a page on 127.0.0.1 holding an app from localhost, which is another site, so
         // the browser runs the app's frame in a process of its own.
         using var sites = FrameSite.Start(AppContext.BaseDirectory);
-        var onlyFrames = which.StartsWith("frames");
+        var onlyFrames = which.StartsWith("frames") || which == "covered";
+        // The covered case on the owner's own desktop (not the invisible one, where Chromium never counts a window covered):
+        // the page window goes to the very back, inside the area the owner's front window covers.
+        var ownersDesktop = Environment.GetEnvironmentVariable("COFLOW_CHECK_BEHIND") == "1";
+        var ownerFront = Native.GetForegroundWindow();
         try
         {
             Bridge.Register(Environment.ProcessPath!, Path.Combine(outDir, "host"));
@@ -61,7 +65,7 @@ internal static class BridgeCheck
             // A copy of the extension, so the self-update check can change its files.
             var ext = Path.Combine(outDir, "extension"); Directory.CreateDirectory(ext);
             foreach (var f in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "extension"))) File.Copy(f, Path.Combine(ext, Path.GetFileName(f)), true);
-            brave = Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --no-first-run --no-default-browser-check --load-extension=\"{ext}\" --new-window --window-size=1000,900 \"{url}\"") { UseShellExecute = false });
+            brave = Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --no-first-run --no-default-browser-check --load-extension=\"{ext}\" --new-window --window-size=1000,900 {Environment.GetEnvironmentVariable("COFLOW_BROWSER_FLAGS")} \"{url}\"") { UseShellExecute = false, WindowStyle = ownersDesktop ? ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal });
             nint page = 0;
             for (int n = 0; n < 150 && page == 0; n++) { await Task.Delay(100); page = Apps.WindowsOf(exe).FirstOrDefault(w => !had.Contains(w.Window) && w.Title.StartsWith(onlyFrames ? "F {" : "P {")).Window; }
             if (page == 0) { Console.WriteLine("FAIL bridge: the page did not open"); return 1; }
@@ -71,10 +75,52 @@ internal static class BridgeCheck
             while (link is null && up.Elapsed.TotalSeconds < 20) { link = Bridge.For(pid); if (link is null) await Task.Delay(250); }
             Console.WriteLine(link is null ? "FAIL the extension did not connect" : $"PASS the extension connected in {up.Elapsed.TotalSeconds:0.0} s");
             if (link is null) return 1;
+            if (ownersDesktop)
+            {
+                var under = Native.Shown(ownerFront);
+                Native.ShowWindow(page, 4); // shown, not activated
+                Native.SetWindowPos(page, 1, under.Left + 40, under.Top + 40, Math.Max(400, under.Right - under.Left - 80), Math.Max(300, under.Bottom - under.Top - 80), Native.SWP_NOACTIVATE);
+                Native.Raise(ownerFront);
+                await Task.Delay(3000);
+            }
             JsonNode? State() { var t = Native.Title(page); var a = t.IndexOf('{'); var b = t.LastIndexOf('}'); return a < 0 || b < a ? null : JsonNode.Parse(t[a..(b + 1)]); }
             void Check(string what, bool ok, string detail = "") { if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {what}{(detail.Length > 0 ? ": " + detail : "")}"); }
             // The window's title follows the page a moment later when the window is not shown: wait for it, up to 3 s.
             async Task<bool> Soon(Func<JsonNode?, bool> right) { for (int n = 0; n < 30; n++) { if (right(State())) return true; await Task.Delay(100); } return false; }
+
+            if (which is "covered")
+            {
+                // Chromium stops drawing a window that is wholly covered. Measured: the page's visibility and how many
+                // animation frames it gets in about a second, uncovered, covered, and covered with a screencast running.
+                var token = CancellationToken.None;
+                var wins = await link.Call(new JsonObject { ["op"] = "windows" }, token) as JsonArray;
+                var tab = wins!.OfType<JsonObject>().SelectMany(w => w["tabs"]!.AsArray().OfType<JsonObject>()).First()["id"]!.GetValue<int>();
+                async Task<string> Probe() => (string?)await link.Call(new JsonObject { ["op"] = "js", ["tab"] = tab, ["code"] =
+                    "new Promise(r => { let n = 0; const t = performance.now(); const f = () => { n++; requestAnimationFrame(f); }; requestAnimationFrame(f); setTimeout(() => r(document.visibilityState + ', ' + n + ' frames in ' + Math.round(performance.now() - t) + ' ms'), 1000); })" }, token, 20) ?? "";
+                if (ownersDesktop)
+                {
+                    var behindNow = await Probe(); Console.WriteLine("       behind the owner's window: " + behindNow);
+                    var framesNow = await link.Call(new JsonObject { ["op"] = "frames", ["tab"] = tab }, token) as JsonArray;
+                    Console.WriteLine("       frames behind: " + framesNow?.ToJsonString());
+                    var readNow = await link.Call(new JsonObject { ["op"] = "read", ["tab"] = tab }, token) as JsonObject;
+                    Console.WriteLine($"       read behind: {readNow?["controls"]?.AsArray().Count} controls, frames {readNow?["frames"]?.ToJsonString()}");
+                    Check("covered: the page is drawn behind the owner's window while Coflow works in it", behindNow.StartsWith("visible") && readNow?["frames"]?.AsArray().Count >= 2, behindNow);
+                    return bad;
+                }
+                Console.WriteLine("       uncovered: " + await Probe());
+                var r = Native.Shown(page);
+                // The cover: another browser window over the whole page window, as VS Code over Brave.
+                var shownBefore = Apps.WindowsOf(Path.GetFileName(browser)).Select(w => w.Window).ToHashSet();
+                Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --new-window about:blank") { UseShellExecute = false })?.Dispose();
+                nint coverWin = 0;
+                for (int n = 0; n < 100 && coverWin == 0; n++) { await Task.Delay(100); coverWin = Apps.WindowsOf(Path.GetFileName(browser)).Select(w => w.Window).FirstOrDefault(w => !shownBefore.Contains(w)); }
+                Native.SetWindowPos(coverWin, Native.HWND_TOPMOST, r.Left - 30, r.Top - 30, r.Right - r.Left + 60, r.Bottom - r.Top + 60, Native.SWP_SHOWWINDOW);
+                Console.WriteLine($"       cover window {(coverWin != 0 ? "placed" : "MISSING")}");
+                await Task.Delay(4000);
+                var covered = await Probe(); Console.WriteLine("       covered: " + covered);
+                Native.PostMessageW(coverWin, Native.WM_CLOSE, 0, 0);
+                Check("covered: measured", covered.StartsWith("visible"), covered);
+            }
 
             if (which is "update")
             {
@@ -176,7 +222,7 @@ internal static class BridgeCheck
                 }
             }
 
-            if (which is "all" or "frames" or "frames-direct" or "frames-ai")
+            if (which is "all" or "frames" or "frames-direct" or "frames-ai" or "frames-receive")
             {
                 if (!onlyFrames)
                 {
@@ -210,7 +256,7 @@ internal static class BridgeCheck
         var bad = 0;
         void Check(string what, bool ok, string detail = "") { if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} frames: {what}{(detail.Length > 0 ? ": " + detail : "")}"); }
         var token = CancellationToken.None;
-        if (which is not "frames-ai")
+        if (which is not "frames-ai" and not "frames-receive")
         {
             var windows = await link.Call(new JsonObject { ["op"] = "windows" }, token) as JsonArray;
             var tab = windows!.OfType<JsonObject>().SelectMany(w => w["tabs"]!.AsArray().OfType<JsonObject>()).First(t => ((string?)t["url"] ?? "").Contains("/top.html"))["id"]!.GetValue<int>();
@@ -258,6 +304,27 @@ internal static class BridgeCheck
             await link.Call(Op("release"), token);
             await Task.Delay(1500);
             if (!await Soon(st => st?["app"] is not null)) { Check("the page came back", false); return bad; }
+        }
+        if (which is "frames-receive")
+        {
+            var wins = await link.Call(new JsonObject { ["op"] = "windows" }, token) as JsonArray;
+            var ftab = wins!.OfType<JsonObject>().SelectMany(w => w["tabs"]!.AsArray().OfType<JsonObject>()).First(t => ((string?)t["url"] ?? "").Contains("/top.html"))["id"]!.GetValue<int>();
+            async Task Probe(string when)
+            {
+                var fr = await link.Call(new JsonObject { ["op"] = "frames", ["tab"] = ftab }, token) as JsonArray;
+                var rd = await link.Call(new JsonObject { ["op"] = "read", ["tab"] = ftab }, token) as JsonObject;
+                Console.WriteLine($"       {when}: frames {fr?.ToJsonString()} | read {rd?["controls"]?.AsArray().Count} controls, {rd?["frames"]?.ToJsonString()} | minimized {Native.IsIconic(page)}");
+            }
+            await Probe("before the AI");
+            using var engine = new EngineHost();
+            await engine.Start(outDir);
+            await Probe("engine ready");
+            var clock = Stopwatch.StartNew();
+            var said = await engine.Engine.RunBehind(page, "In the visible Brave window, on the store admin tab showing the returns app, inside the app frame: click 'Mark as Received'. In the 'Mark as received' dialog, tick the 'Reject' checkbox next to 'Beaded Strap Sandals', type 'Test: damaged on arrival' in the rejection reason box that appears under it, then click the dialog's primary button, which should read 'Receive (1 rejected)'. Then tell me the new status.", 150);
+            await Task.Delay(400);
+            var s = State();
+            Check($"ai receives the return with one item rejected {clock.Elapsed.TotalSeconds:0.0} s", (string?)s?["received"] == "rejected" && ((string?)s?["reason"] ?? "").Contains("damaged") && said.Contains("received, 1 rejected", StringComparison.OrdinalIgnoreCase), $"said: {said} | {s?.ToJsonString()} | trail: {Path.Combine(outDir, "bridge-ai.txt")}");
+            return bad;
         }
         if (which is "frames" or "frames-ai" or "all")
         {
