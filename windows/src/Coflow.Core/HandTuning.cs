@@ -85,7 +85,7 @@ public sealed class HandTuning
     /// </summary>
     public double DipPart { get; set; } = 0.8;
     public double DipFell { get; set; } = 0.055;
-    public double DipNear { get; set; } = 0.23;
+    public double DipNear { get; set; } = 0.25;
     public double DipTime { get; set; } = 1.2;
     /// <summary>One picture in which the fingers are this much further apart than in the ones before and after it was misread. 0 is off.</summary>
     public double Spike { get; set; } = 0.25;
