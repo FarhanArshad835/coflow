@@ -939,7 +939,7 @@ internal sealed partial class Engine
             var shown = j.PageText.Count > 0 && IsBrowser(shot.Front.Exe) ? new List<string>() : text;
             var turn = Prompt.Turn(shot.App, shot.Targets, request, Prompt.Recent(history), text: shown.Concat(found).Concat(j.PageText).ToList(), pointing: pointing, talk: Recent(),
                                    windows: j.Places.Count == 0 ? null : j.Places.Select(x => x.Item1 == shot.Front.Hwnd ? x.Place with { App = x.Place.App + " (in front now)" } : x.Place).ToList(), screens: j.Places.Count == 0 ? null : Apps.Screens(),
-                                   pictures: settings.Pictures != "off" && j.Looks < MostLooks, picture: picture, lessons: lessons.All, program: programs.Find(Programs.Name(shot.Front.Exe, titleNow)));
+                                   pictures: settings.Pictures != "off" && j.Looks < MostLooks, picture: picture, lessons: lessons.All, program: programs.Find(Programs.Name(shot.Front.Exe, titleNow)), fromProgram: j.External);
             Trace?.Invoke($"SCREEN {(picture is null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(picture.Jpeg))[..8])} controls {string.Join("|", shot.Targets.Select(t => t.Label)).GetHashCode():x8} complete={shot.Complete} area={picture?.Area}"); Trace?.Invoke($"ROUND front={shot.Front.Exe} controls={shot.Targets.Count} picture={(picture is null ? "none" : $"{picture.Width}x{picture.Height}")} history=[{string.Join("; ", history)}] request={request}");
             pointing = "";
             var sent = Stopwatch.StartNew();
@@ -1177,7 +1177,7 @@ internal sealed partial class Engine
                 if (j.Quiet) { reading = true; text.Clear(); }
                 history.Add("you wrote done. Now check your own work strictly, whatever kind of work it was. Take the request apart: every thing the owner asked for, every condition, number, name and place. Compare each with what the screen, picture and text show now, never with what you meant to do"
                     + (answer is null ? "" : $". You answered {Prompt.Quote(answer, 300)}: check every fact and sum in it")
-                    + (j.Quiet ? ". The owner did not watch this window: if all is right, write say with what you did and what the page shows now, in a few words, then done" : ". If all is right, write only done") + (clean ? "" : ", with one learn line before it if you found out how to do what failed")
+                    + (j.Quiet && answer is null ? ". The owner did not watch this window: if all is right, write say with what you did and what the page shows now, in a few words, then done" : answer is null ? ". If all is right, write only done" : ". If all is right, write only done: your answer stays as you wrote it, and a new say would replace it") + (clean ? "" : ", with one learn line before it if you found out how to do what failed")
                     + ". If something is wrong or missing, first write note \"wrong: ...\", then only the steps that put it right, or say with the corrected answer. Undo with key ctrl+z where that helps. Never repeat a step that worked, and never send, pay or delete a second time"
                     + (Safety.IsDrawing(shot.Front.Exe) ? ". In a picture, a colour that ran over the wrong area and a part that cannot be seen are mistakes" : ""));
                 Trace?.Invoke("  CHECKING own work");
@@ -1197,7 +1197,7 @@ internal sealed partial class Engine
                 && await Task.Delay(400, token).ContinueWith(_ => Sig(Native.Title(shot.Front.Hwnd), screen.Scan(shot.Front)), token) == Sig(Native.Title(shot.Front.Hwnd), now))
             {
                 rechecked = true; again = true; reading = true; text.Clear();
-                history.Add("the page changed after your last look, by itself or because of a step. Check what it shows now; if your answer or the work is not right any more, say so and put it right, then done");
+                history.Add("the page changed after your last look, by itself or because of a step. Check what it shows now. If your answer and the work are still right, write only done: your answer stays as you wrote it, and a new say would replace it. If not, put it right and say the whole corrected answer, then done");
                 Trace?.Invoke("  CHANGED since the last look");
             }
             if (!again) { finished = true; break; }
