@@ -13,8 +13,11 @@ env:
   COFLOW_NO_ANALYTICS: "1"
 
 jobs:
+  # Two jobs side by side: the app (build, tests, release zips, smoke, update swap) and the functional check on a
+  # real desktop. Each restores NuGet packages from a cache. Big uploads only where they are used: the release zips
+  # on main, everything else only when a step failed.
   windows:
-    name: Windows (early, .NET build and tests)
+    name: Windows (build, tests, smoke, update)
     runs-on: windows-latest
     defaults:
       run:
@@ -24,6 +27,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: windows/global.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('windows/**/*.csproj', 'windows/global.json', 'windows/Directory.*.props') }}
+          restore-keys: nuget-
       - name: Build
         run: dotnet build -c Release
       - name: Test
@@ -42,6 +50,7 @@ jobs:
           }
           Get-ChildItem out/release | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: coflow-windows-zips
           path: windows/out/release
@@ -52,6 +61,29 @@ jobs:
       - name: Update swap (Update.cmd waits, copies the new files over, starts Coflow again)
         shell: pwsh
         run: ./ci/update-swap.ps1 -Zip out/release/Coflow-win-x64.zip -Out out/win-x64
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: coflow-windows-smoke
+          path: windows/out/smoke
+          retention-days: 14
+
+  check:
+    name: Windows functional check (Notepad, keys, Parakeet and Whisper speech)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: windows/global.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('windows/**/*.csproj', 'windows/global.json', 'windows/Directory.*.props') }}
+          restore-keys: nuget-
       # The functional check (tests/Coflow.WindowsCheck) needs the 482 MB Parakeet archive. It is cached by its
       # SHA-256 from SpeechModels.cs. On a hit the app still checks the hash, unpacks and loads it; on a miss it downloads.
       - name: Parakeet model from SpeechModels.cs
@@ -86,12 +118,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & (Join-Path $bin "Coflow.WindowsCheck.exe") --out out/smoke/check
           exit $LASTEXITCODE
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: coflow-windows-smoke
-          path: windows/out/smoke
-          retention-days: 14
       - name: Fetch the Parakeet archive for the cache
         if: always() && steps.model-cache.outputs.cache-hit != 'true' && steps.model.outputs.sha != ''
         shell: pwsh
@@ -109,8 +135,9 @@ jobs:
           path: ${{ runner.temp }}/parakeet-cache
           key: parakeet-${{ steps.model.outputs.sha }}
       - uses: actions/upload-artifact@v4
+        if: failure()
         with:
-          name: coflow-windows-early
+          name: coflow-windows-check
           path: windows/out
           retention-days: 14
 
@@ -119,7 +146,7 @@ jobs:
   release:
     name: Release (when VERSION is new)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [windows]
+    needs: [windows, check]
     runs-on: ubuntu-latest
     permissions:
       contents: write
