@@ -8,7 +8,7 @@ public sealed class HandTuning
 {
     public double Closed { get; set; } = 0.2654;
     public double Opened { get; set; } = 0.42;
-    public double Fell { get; set; } = 0.3806;
+    public double Fell { get; set; } = 0.3865;
     public double Part { get; set; } = 0.13;
     public double Relaxed { get; set; } = 0.27;
     public double ArmTime { get; set; } = 0.2271;
@@ -26,10 +26,10 @@ public sealed class HandTuning
     public double LetGoRoom { get; set; } = 0.4164;
     public double Leap { get; set; } = 0.55;
     public double Readier { get; set; } = 0.07;
-    public double Decisive { get; set; } = 0.5686;
+    public double Decisive { get; set; } = 0.6506;
     public double Meant { get; set; } = 0.13;
     public double Again { get; set; } = 1.4358;
-    public double Easier { get; set; } = 0.0575;
+    public double Easier { get; set; } = 0.0619;
     public double TapNear { get; set; } = 0.32;
     public double TapFell { get; set; } = 0.25;
     /// <summary>A tap is caught on its way: at least this share of it shows in the picture before the fingers met, or in the one after. Misread pictures leap the whole way, there and back.</summary>
@@ -45,8 +45,8 @@ public sealed class HandTuning
     public double LeftRoom { get; set; } = 0.055;
     public double LetGoShare { get; set; } = 0.6695;
     public double LetGoLeast { get; set; } = 0.0512;
-    public double LetGoFlick { get; set; } = 0.122;
-    public double Vote { get; set; } = 0.4;
+    public double LetGoFlick { get; set; } = 0.1144;
+    public double Vote { get; set; } = 0.3037;
     public double NearMiss { get; set; } = 0.12;
     public double StillBy { get; set; } = 0.12;
     /// <summary>Pictures it takes to call a hand still. A slow camera takes only three in a quarter second.</summary>
@@ -89,7 +89,7 @@ public sealed class HandTuning
     /// </summary>
     public double DipPart { get; set; } = 0.8;
     public double DipFell { get; set; } = 0.055;
-    public double DipNear { get; set; } = 0.25;
+    public double DipNear { get; set; } = 0.2442;
     public double DipTime { get; set; } = 1.2;
     /// <summary>One picture in which the fingers are this much further apart than in the ones before and after it was misread. 0 is off.</summary>
     public double Spike { get; set; } = 0.25;
@@ -103,13 +103,13 @@ public sealed class HandTuning
     /// <summary>Fingers that leapt together within one picture have to stay for this long before it counts. 0 is off.</summary>
     public double LeapTime { get; set; } = 0.03;
     /// <summary>A leap goes nearly the whole way at once: this share of it at most may show in the picture before or after.</summary>
-    public double LeapWhole { get; set; } = 0.1;
+    public double LeapWhole { get; set; } = 0.101;
     /// <summary>1: the quick step down (StepLimit) counts only for a hand at rest. Hands that move while their owner talks open and close too.</summary>
     public double StepStill { get; set; } = 1;
     /// <summary>A quick double click: the fingers part by this much and come back to where they touched. Neither has to wait for a wide opening. 0 is off.</summary>
     public double Again2 { get; set; } = 0.1;
     /// <summary>How much wider than the owner's own touch (learned from their clicks) still counts as touching, when that is stricter than the limit for everybody. 0 is off.</summary>
-    public double OwnRoom { get; set; } = 0.12;
+    public double OwnRoom { get; set; } = 0.072;
     /// <summary>How long ago the other fingers may have been straighter before that counts as a closing fist. Fingers that steer curl too, but earlier.</summary>
     public double FoldTime { get; set; } = 0.25;
     /// <summary>How long after a fist a pinch still means the hand is only opening.</summary>
@@ -120,13 +120,13 @@ public sealed class HandTuning
     public double FoldExact { get; set; } = 1;
     /// <summary>1: what a folded finger looks like is measured against this hand's own open fingers, because it changes with the angle of the camera. Never below AngleLeast of it; AngleOpen: this straight is no fist from any angle.</summary>
     public double AngleKnown { get; set; } = 1;
-    public double AngleLeast { get; set; } = 0.8;
+    public double AngleLeast { get; set; } = 0.8485;
     public double AngleOpen { get; set; } = 0.85;
     /// <summary>Two fingers scroll when they look this much straighter than the two folded ones, from whatever angle.</summary>
     public double TwoOut { get; set; } = 0.2;
     /// <summary>1: on the desk the fingertips that steer also carry; the palm hardly moves there.</summary>
     public double TipsCarry { get; set; } = 1;
     public double LongPress { get; set; } = 2.0;
-    public double Drift { get; set; } = 0.2404;
+    public double Drift { get; set; } = 0.1839;
     public double LeftTouch { get; set; } = 0.22;
 }

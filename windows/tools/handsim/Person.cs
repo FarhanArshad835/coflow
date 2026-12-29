@@ -5,7 +5,7 @@
 /// </summary>
 sealed class Person
 {
-    public readonly double Touch, Rest, Close, Open, Long, Shy, Push, PushWay, Curl, Tremor, White, Slow, Misread, Lost, Rate, Tall, Bent, Roll, Lean, Depth, Dwell, Felt, Early;
+    public readonly double Touch, Rest, Close, Open, Long, Shy, Push, PushWay, Curl, Tremor, White, Slow, Misread, Lost, Rate, Tall, Bent, Roll, Depth, Dwell, Felt, Early, Style, Reach;
     /// <summary>Steers with thumb and finger almost touching, so a click is a small squeeze.</summary>
     public readonly bool Nearly, Desk, Left;
     public readonly Arm.Camera Camera;
@@ -19,14 +19,14 @@ sealed class Person
         var kind = r.NextDouble(); Nearly = kind < 0.15;
         // Fingers that rest must be apart, or there is nothing to see.
         Rest = Math.Max(Touch + (Nearly ? 0.08 : 0.14), Nearly ? U(0.26, 0.34) : kind < 0.42 ? U(0.33, 0.46) : U(0.45, 0.95));
-        Close = r.NextDouble() < 0.12 ? U(0.25, 0.5) : L(0.06, 0.2); Open = L(0.06, 0.22);
+        Close = r.NextDouble() < 0.22 ? U(0.2, 0.5) : L(0.06, 0.25); Open = L(0.06, 0.22);
         Long = r.NextDouble() < 0.35 ? U(0.1, 0.5) : 0.02; Shy = r.NextDouble() < 0.4 ? U(0.1, 0.6) : 0.03;
         Push = Math.Abs(0.02 * hard * G()); PushWay = Math.PI / 2 + 0.6 * G(); Curl = U(0, 0.10) * hard; Bent = desk ? U(0.2, 0.45) : U(0.02, 0.4);
         Tremor = L(0.0015, 0.007) * hard; White = L(0.002, 0.008) * hard; Slow = L(0.004, 0.016) * hard; Misread = L(0.0003, 0.004) * hard; Lost = L(0.0005, 0.006) * hard;
         Rate = r.NextDouble() < 0.7 ? 30 : r.NextDouble() < 0.7 ? U(22, 30) : U(15, 22);
-        Tall = U(0.9, 1.08); Depth = U(0.012, 0.035) * hard; Dwell = L(0.03, 0.4); Felt = 1 + 0.08 * G(); Early = r.NextDouble() < 0.3 ? U(0, 0.3) : 0;
+        Tall = U(0.9, 1.08); Depth = U(0.012, 0.035) * hard; Dwell = L(0.03, 0.4); Felt = 1 + 0.08 * G(); Early = r.NextDouble() < 0.3 ? U(0, 0.3) : 0; Style = L(0.6, 1.6); Reach = U(0.7, 1);
         // The camera: straight ahead for a third of the people, from anywhere for the others. Hands lie turned, some are left ones, some sit in the dark.
-        var any = r.NextDouble() < 0.33 ? 0.25 : 1; Camera = new(desk ? U(45, 100) : U(32, 95), any * U(-45, 45), any * U(-45, 45), any * U(-40, 40), any * U(-3, 3), any * U(-1.2, 1.2)); Roll = any * (desk ? U(-5, 45) : U(-35, 35)); Left = r.NextDouble() < 0.12; Lean = U(-1, 1);
+        var any = r.NextDouble() < 0.33 ? 0.25 : 1; Camera = new(desk ? U(45, 100) : U(32, 95), any * U(-45, 45), any * U(-45, 45), any * U(-40, 40), any * U(-3, 3), any * U(-1.2, 1.2)); Roll = any * (desk ? U(-5, 45) : U(-35, 35)); Left = r.NextDouble() < 0.12;
         if (r.NextDouble() < 0.12) { White *= 1.8; Slow *= 1.6; Lost *= 2; Rate = U(12, 20); }
         foreach (var w in without ?? []) switch (w)
         {

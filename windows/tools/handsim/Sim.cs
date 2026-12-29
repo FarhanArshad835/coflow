@@ -59,20 +59,34 @@ sealed class Sim
     /// <summary>For teaching: every picture, and what the hand really did in it. 0 open, 1 pinched, 2 folded, 255 on the way.</summary>
     public Action<PointD[]?, double, byte>? Record;
     public HandSense? Sense { set => p.Sense = value; } public (HandSense? Net, double Agree, double Alone) Second { set { p.Second = value.Net; p.SecondSure = (value.Agree, value.Alone); } }
-    private double G() => r.Gauss(); private double U(double a, double b) => a + (b - a) * r.NextDouble(); private bool Often(double share) => r.NextDouble() < share;
+    private double G() => r.Gauss(); private double U(double a, double b) => a + (b - a) * r.NextDouble(); private double L(double a, double b) => a * Math.Pow(b / a, r.NextDouble()); private bool Often(double share) => r.NextDouble() < share;
     private static double D(PointD a, PointD b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
     private static double Apart(PointD[] o) => D(o[4], o[8]) / D(o[0], o[9]);
     private static double Smooth(double u) => u * u * u * (10 - 15 * u + 6 * u * u);
 
     // ---- what the camera sees ----
 
+    private double bendy;
+    /// <summary>How far thumb and index finger bend for this gap. Everybody closes them in a way of their own, and never twice exactly the same.</summary>
+    private double Bent(double g) => wide - met > 0.05 ? Math.Clamp(Math.Pow(Math.Clamp((wide - g) / (wide - met), 0, 1), who.Style) * who.Reach + bendy, 0, 1) : 0;
+
     /// <summary>The bones as the camera sees them, with thumb and index finger exactly as far apart as they should measure, and the model's own errors.</summary>
+    /// <summary>Another hand altogether: the flat one of the tests. Whoever only works with the bones learned the drawing and not the pinch.</summary>
+    public static bool Stick;
+    private PointD[] Flat(double g)
+    {
+        var see = arm.See(q, 0, fist, 0); double size = D(see[0], see[9]), dx = x + wobX, dy = y + wobY, white = (who.White + blur * 0.004) * noisy; var mid = who.Desk ? arm.Steer(q) : new PointD((see[0].X + see[9].X) / 2, (see[0].Y + see[9].Y) / 2); var o = new PointD[21];
+        void Put(int i, double a, double b) => o[i] = new(mid.X + (a + dx + white * G()) * size, mid.Y + (b + (who.Desk ? 1.15 : 0.2) + dy + white * G()) * size); void Finger(int k, double a, double f) { f = 1 - f; Put(k, a, -0.3); Put(k + 1, a, -0.55 - 0.2 * f); Put(k + 2, a, -0.45 - 0.5 * f); Put(k + 3, a, -0.35 - 0.8 * f); }
+        var with = squeeze * who.Curl; Put(0, 0, 0.7); Finger(5, -0.25, fist[0]); Finger(9, 0, fist[1] + with); Finger(13, 0.2, fist[2] + with); Finger(17, 0.4, fist[2] + with); Put(1, -0.3, 0.45); Put(2, -0.5, 0.2); Put(3, -0.65, 0); var open = g / 1.118; Put(4, -0.4 - 0.35 * open, -0.7 + 0.55 * open); Put(8, -0.4 + 0.15 * open, -0.7 - 0.45 * open); return o;
+    }
     private PointD[] Points(double g)
     {
-        // Touching fingers do not measure zero: the model sees the tips a little beside where they are, always the same way for the same hand.
-        double b = 0.9 * who.Touch, lean = 0.9 * who.Lean, cos = Math.Cos(lean), sin = Math.Sin(lean), real = g <= b ? 0 : Math.Sqrt(g * g - b * b * sin * sin) - b * cos, off = Math.Min(b, g);
-        var o = arm.See(q, wide - met > 0.05 ? Math.Clamp((wide - g) / (wide - met), 0, 1) : 0, fist, squeeze * who.Curl, Math.Max(0, real)); double size = D(o[0], o[9]), white = (who.White + blur * 0.004) * noisy * size, mx = (x + wobX) * size, my = (y + wobY) * size;
-        double tx = o[8].X - o[4].X, ty = o[8].Y - o[4].Y, now = Math.Sqrt(tx * tx + ty * ty); if (now < 1) (tx, ty, now) = (o[9].X - o[0].X, o[9].Y - o[0].Y, size); (tx, ty) = ((tx * cos - ty * sin) / now, (tx * sin + ty * cos) / now); var k = off * size / 2;
+        if (Stick) return Flat(g);
+        // Touching fingers do not measure zero: the model sees the tips a little apart, along the same line as when they are apart. A line that
+        // turned at the touch would be a sign that no real hand gives, and a network would learn nothing else.
+        double b = 0.9 * who.Touch, real = Math.Max(0, g - b), off = Math.Min(b, g);
+        var o = arm.See(q, Bent(g), fist, squeeze * who.Curl, real); double size = D(o[0], o[9]), white = (who.White + blur * 0.004) * noisy * size, mx = (x + wobX) * size, my = (y + wobY) * size;
+        double tx = arm.Way.X, ty = arm.Way.Y; var k = off * size / 2;
         o[4] = new(o[4].X - tx * k, o[4].Y - ty * k); o[8] = new(o[8].X + tx * k, o[8].Y + ty * k);
         for (var i = 0; i < 21; i++) o[i] = new(o[i].X + mx + white * G(), o[i].Y + my + white * G()); return o;
     }
@@ -85,12 +99,12 @@ sealed class Sim
     private void Tick()
     {
         var dt = 1 / who.Rate + (r.NextDouble() - 0.5) * 0.006; t += dt; Pictures++;
-        wobX = 0.8 * wobX + 0.6 * who.White * 0.5 * G(); wobY = 0.8 * wobY + 0.6 * who.White * 0.5 * G(); slow = 0.85 * slow + 0.53 * who.Slow * G(); shakeA = 0.9 * shakeA + 0.44 * G();
+        wobX = 0.8 * wobX + 0.6 * who.White * 0.5 * G(); wobY = 0.8 * wobY + 0.6 * who.White * 0.5 * G(); slow = 0.85 * slow + 0.53 * who.Slow * G(); shakeA = 0.9 * shakeA + 0.44 * G(); bendy = 0.96 * bendy + 0.018 * G();
         var shake = who.Tremor * shakeA * Math.Sin(2 * Math.PI * 9 * t); x += vx * dt; y += vy * dt;
         if (oddFor > 0) oddFor--; else if (Often(who.Misread * (1 + blur))) { oddFor = Often(0.7) ? 0 : 1; odd = U(0.02, 1.1); } else odd = double.NaN;
         if (lostFor > 0) lostFor--; else if (Often(who.Lost * (1 + blur))) lostFor = Often(0.7) ? 1 : 1 + r.Next(5);
-        double ox = x, oy = y; x += shake; y += 0.7 * shake; if (!pinching && !gone) { wander = Math.Max(0.95 * wander + 0.007 * G(), who.Touch + 0.07 - gap); }
-        var seen = double.IsNaN(odd) ? Math.Max(0.01, gap + slow + (pinching ? 0 : wander)) : odd; var points = gone || lostFor > 0 ? null : Points(seen); x = ox; y = oy;
+        double ox = x, oy = y; x += shake; y += 0.7 * shake; if (pinching) wander = 0.95 * wander + 0.0025 * G(); else if (!gone) { wander = Math.Max(0.95 * wander + 0.007 * G(), who.Touch + 0.07 - gap); }
+        var seen = double.IsNaN(odd) ? Math.Max(0.01, gap + slow + wander) : odd; var points = gone || lostFor > 0 ? null : Points(seen); x = ox; y = oy;
         if (points is not null) { var there = false; foreach (var o in points) if (o.X is >= -60 and <= 1340 && o.Y is >= -60 and <= 780) { there = true; break; } if (!there) points = null; }
         Record?.Invoke(points, dt, fist[1] > 0.5 || fist[2] > 0.5 ? (byte)2 : fist[1] > 0.15 || fist[2] > 0.15 ? (byte)255 : !pinching || squeeze < 0.3 ? (byte)0 : squeeze >= 0.9 ? (byte)1 : (byte)255);
         p.Cut = points is not null && (Edge(points[4]) || Edge(points[8]));
@@ -285,16 +299,17 @@ sealed class Sim
     {
         // Over buttons in a row, over an app that says nothing, or over an empty page.
         desk.Clear(); var over = r.NextDouble(); if (over < 0.45) for (var a = -8; a < 8; a++) for (var b = -5; b < 5; b++) desk.Buttons.Add(new(cursor.X + a * 130, cursor.Y + b * 46, 120, 38)); else if (over < 0.8) desk.Silent = true; else desk.Empty = true;
-        double lull = Math.Max(who.Touch + 0.13, Math.Min(who.Rest, U(0.32, 0.46)));
+        // Hands that mean nothing close just as quickly as hands that mean it. Only the touch is missing.
+        double lull = Math.Max(who.Touch + 0.1, Math.Min(who.Rest, U(0.32, 0.46)));
         acts.Clear(); switch (did)
         {
-            case Did.Relax: Gap(U(0.7, 1.05), 0.2); Hold(U(0.2, 1)); Gap(lull, U(0.1, 0.7)); if (Often(0.5)) Move(U(-0.6, 0.6), U(-0.4, 0.4), U(0.3, 0.8)); Hold(U(0.6, 2)); break;
-            case Did.Hover: { var g = Math.Max(who.Touch + 0.1, U(0.26, 0.42)); Gap(g, 0.3); for (var n = 2 + r.Next(4); n > 0; n--) { if (Often(0.6)) Move(U(-0.25, 0.25), U(-0.2, 0.2), U(0.2, 0.6)); Hold(U(0.2, 1)); g = Math.Clamp(g + 0.03 * G(), Math.Max(who.Touch + 0.09, 0.24), 0.46); Gap(g, U(0.2, 0.8)); } break; }
+            case Did.Relax: Gap(U(0.7, 1.05), 0.2); Hold(U(0.2, 1)); Gap(lull, L(0.06, 0.7)); if (Often(0.5)) Move(U(-0.6, 0.6), U(-0.4, 0.4), U(0.3, 0.8)); Hold(U(0.6, 2)); break;
+            case Did.Hover: { var g = Math.Max(who.Touch + 0.08, U(0.24, 0.42)); Gap(g, L(0.08, 0.5)); for (var n = 2 + r.Next(4); n > 0; n--) { if (Often(0.6)) Move(U(-0.25, 0.25), U(-0.2, 0.2), U(0.2, 0.6)); Hold(U(0.2, 1)); g = Math.Clamp(g + 0.03 * G(), Math.Max(who.Touch + 0.08, 0.24), 0.46); if (Often(0.3)) Gap(U(0.4, 0.8), L(0.08, 0.4)); Gap(g, L(0.07, 0.8)); } break; }
             case Did.Fist: { var way = r.NextDouble() * 6.28; Clutch(Math.Cos(way), Math.Sin(way)); break; }
             case Did.Wave: for (var n = 3 + r.Next(5); n > 0; n--) { var sp = U(0.4, 1.1) * (n % 2 == 0 ? 1 : -1); gap = Math.Max(who.Touch + 0.12, gap + 0.06 * G()); Move(sp, 0.1 * G(), U(0.13, 0.3)); } break;
             case Did.Leave: { double way = r.NextDouble() * 6.28; noisy = 3; Move(1.5 * Math.Cos(way), 1.5 * Math.Sin(way), 0.35); gone = true; Hold(U(0.1, 1.5)); gone = false; gap = Math.Max(who.Touch + 0.13, U(0.3, 0.9)); Move(-1.5 * Math.Cos(way), -1.5 * Math.Sin(way), U(0.3, 0.6)); noisy = 1; break; }
             case Did.Tilt: { double keep = Often(0.5) ? lull + 0.03 : gap, by = U(0.15, 0.4), e0 = q[Arm.Ext], up = (who.Desk ? 45 : 35) * (Often(0.5) || who.Desk ? 1 : -1); Gap(keep, 0.3); Ease(U(0.2, 0.5), u => { q[Arm.Ext] = e0 + up * u; gap = keep * (1 + by * u); }); Hold(U(0.2, 0.8)); Ease(U(0.15, 0.5), u => { q[Arm.Ext] = e0 + up * (1 - u); gap = keep * (1 + by * (1 - u)); }); break; }
-            default: for (var n = 3 + r.Next(5); n > 0; n--) { double g0 = gap, to = Math.Max(who.Touch + 0.14, U(0.3, 1.1)); double dx = U(-0.5, 0.5), dy = U(-0.4, 0.4), was = 0; var s = U(0.15, 0.4); Ease(s, u => { gap = g0 + (to - g0) * u; x += dx * (u - was); y += dy * (u - was); was = u; blur = 1; }); blur = 0; Hold(U(0, 0.25)); } break;
+            default: for (var n = 3 + r.Next(5); n > 0; n--) { double g0 = gap, to = Math.Max(who.Touch + 0.1, U(0.26, 1.1)); double dx = U(-0.5, 0.5), dy = U(-0.4, 0.4), was = 0; var s = L(0.08, 0.4); Ease(s, u => { gap = g0 + (to - g0) * u; x += dx * (u - was); y += dy * (u - was); was = u; blur = 1; }); blur = 0; Hold(U(0, 0.25)); } break;
         }
         Hold(0.5); Back(); Hold(0.2);
         var wrong = acts.Where(a => a.A.Kind is HandActKind.LeftDown or HandActKind.RightClick).ToList(); var scrolled = acts.Any(a => a.A.Kind == HandActKind.Wheel);

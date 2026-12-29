@@ -17,7 +17,10 @@ class Net(nn.Module):
     def forward(s, x): return s.o(s.g(torch.tanh(s.a(x)))[0])
 
 t0 = time.time(); files = [read(p) for p in lessons]; exam = read(test); inputs = exam[4]
-some = files[0][0][::97].float(); mean, scale = some.mean(0), some.std(0).clamp(min=1e-3); mean_, scale_ = mean.to(dev), scale.to(dev)
+some = files[0][0][::97].float(); mean, scale = some.mean(0), some.std(0).clamp(min=1e-3); # Only what every hand shows alike: the gap, the folds of the other fingers, the palm's proportions, movement and time. Where the joints lie is this
+# simulator's drawing of a hand, and a network that sees it learns the drawing: perfect here, useless on another hand.
+keep = [24, 27, 28, 29, 31, 32, 33, 34]; scale[[i for i in range(inputs) if i not in keep]] = 1e9
+mean_, scale_ = mean.to(dev), scale.to(dev)
 net = Net(inputs).to(dev); opt = torch.optim.AdamW(net.parameters(), lr=4e-3, weight_decay=1e-4); print(f'{dev}, {sum(len(f[1]) for f in files):,} pictures to learn from, {sum(p.numel() for p in net.parameters()):,} numbers in the network, loaded in {time.time() - t0:.0f} s', flush=True)
 
 def batch(d, size, gen=None):

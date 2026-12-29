@@ -114,10 +114,16 @@ sealed class Arm
     /// What the camera sees of it, in a picture of 1280 by 720. Gap: how far thumb and index finger are really apart, in hand sizes, such that a
     /// camera that looks straight at the hand measures it so. From the side it sees less of it. Below 0: as the joints have it.
     /// </summary>
+    public PointD Way { get; private set; }
     public PointD[] See(double[] q, double pinch, double[] fists, double along, double gap = -1)
     {
         var j = Joints(q, pinch, fists, along);
-        if (gap >= 0) { var d = j[8] - j[4]; if (d.Length() < 1) d = Knuckle[1] - Saddle; var mid = (j[4] + j[8]) * .5f; var half = d * ((float)gap / shown * (j[9] - j[0]).Length() / 2 / d.Length()); (j[4], j[8]) = (mid - half, mid + half); }
+        if (gap >= 0)
+        {
+            // The line from thumb to finger, also when they touch: a way that only changed at the touch would be a sign no real hand gives.
+            var d = j[8] - j[4]; var mid = (j[4] + j[8]) * .5f; if (d.Length() < .01f) d = up; var a = Eye(mid - d / d.Length()); var b = Eye(mid + d / d.Length()); var far = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y)); Way = new((b.X - a.X) / Math.Max(far, 1e-3), (b.Y - a.Y) / Math.Max(far, 1e-3));
+            var half = d * ((float)gap / shown * (j[9] - j[0]).Length() / 2 / d.Length()); (j[4], j[8]) = (mid - half, mid + half);
+        }
         var o = seen; for (var i = 0; i < 21; i++) o[i] = Eye(j[i]); return o;
     }
 }
