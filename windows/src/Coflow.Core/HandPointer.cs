@@ -64,6 +64,12 @@ public sealed class HandPointer
     public string Why { get; private set; } = "";
     private double Unfolded => folds.Count == 0 ? 1 : folds[^1].Out;
     private double Most(double now) { var most = 0.0; foreach (var f in folds) if (now - f.Time <= 0.5) most = Math.Max(most, f.Out); return most; }
+    /// <summary>
+    /// The other fingers became another shape while thumb and index finger came nearer: a hand that lets go of something, or becomes a claw. In a
+    /// pinch they stay as they are. Until the hand has settled in its new shape, where the fingers rested before says nothing.
+    /// </summary>
+    private double reshapedAt = double.NegativeInfinity;
+    private bool Reshaped(double now) { if (T.Reshape <= 0) return false; double least = double.PositiveInfinity, most = 0; foreach (var f in folds) if (now - f.Time <= 0.35) { least = Math.Min(least, f.Out); most = Math.Max(most, f.Out); } if (most - least > T.Reshape) reshapedAt = now; return now - reshapedAt < 0.6; }
     private bool FoldingNow(double now) => Unfolded < T.Kept * Most(now);
 
     private enum Pose { Rest, Move, Scroll }
@@ -312,7 +318,7 @@ public sealed class HandPointer
             if (g < T.Touching && g1 < T.Touching && g2 < T.Touching && Widest(now, 1) - g >= Math.Min(T.Fell, 0.2)) return true;
         }
         // Not a touch by its distance, but a clear and quick step down from where these fingers just rested.
-        if (g >= T.StepLimit || g1 >= T.StepLimit + 0.05 || n < 7 || T.StepStill > 0 && g >= closed && !Still(now)) return false;
+        if (g >= T.StepLimit || g1 >= T.StepLimit + 0.05 || n < 7 || g >= closed && (T.StepStill > 0 && !Still(now) || now - reshapedAt < 0.6)) return false;
         var some = Lately(now); if (some.Count < 4) return false;
         var common = some[some.Count / 2]; var fast = 0.0; for (var i = n - 1; i >= 2 && now - gaps[i].Time <= 0.25; i--) fast = Math.Max(fast, (gaps[i - 2].Left - gaps[i].Left) / Math.Max(0.02, gaps[i].Time - gaps[i - 2].Time));
         if (g >= T.StepPart * common || common - g < T.StepFell || fast < T.StepSpeed) return false;
@@ -477,7 +483,7 @@ public sealed class HandPointer
         next = pose;
         if (!left && count >= 3 && mode != next) { mode = next; wheel = 0; }
 
-        var lastFold = Unfolded; folds.Add((now, (D(p[12], p[9]) + D(p[16], p[13]) + D(p[20], p[17])) / 3 / Math.Max(scale, 1.6 * D(p[5], p[17])))); while (now - folds[0].Time > 0.8) folds.RemoveAt(0);
+        var lastFold = Unfolded; folds.Add((now, (D(p[12], p[9]) + D(p[16], p[13]) + D(p[20], p[17])) / 3 / Math.Max(scale, 1.6 * D(p[5], p[17])))); while (now - folds[0].Time > 0.8) folds.RemoveAt(0); Reshaped(now);
         double li = D(p[4], p[8]) / scale, ri = D(p[4], p[12]) / scale;
         var wasLeft = beforeLeft;
         beforeLeft = li;

@@ -106,6 +106,8 @@ public sealed class HandTuning
     public double LeapWhole { get; set; } = 0.101;
     /// <summary>1: the quick step down (StepLimit) counts only for a hand at rest. Hands that move while their owner talks open and close too.</summary>
     public double StepStill { get; set; } = 1;
+    /// <summary>A half closed pinch counts only while the other fingertips keep their distance from the palm, give or take this much (hand sizes). 0 is off.</summary>
+    public double Reshape { get; set; } = 0.12;
     /// <summary>A quick double click: the fingers part by this much and come back to where they touched. Neither has to wait for a wide opening. 0 is off.</summary>
     public double Again2 { get; set; } = 0.1;
     /// <summary>How much wider than the owner's own touch (learned from their clicks) still counts as touching, when that is stricter than the limit for everybody. 0 is off.</summary>

@@ -11,11 +11,11 @@ var given = arg.TryGetValue("set", out var file) ? JsonSerializer.Deserialize<Di
 double Pace(int i) => speed * (Desk(i) ? 1.5 : 1); double[]? Curve(int i) => Desk(i) ? null : curve;
 var par = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, (int)Arg("threads", Environment.ProcessorCount - 4)) };
 
-Sim.Stick = arg.ContainsKey("stick"); Sim.Lessons = arg.ContainsKey("export"); var brain = arg.TryGetValue("net", out var netFile) ? File.ReadAllText(netFile) : null;
+Sim.Hands = arg.GetValueOrDefault("hands", "bones"); Sim.Lessons = arg.ContainsKey("export"); var brain = arg.TryGetValue("net", out var netFile) ? File.ReadAllText(netFile) : null;
 // A set may also say how the network is used: Agree and Alone beside the rules, or Only 1 without them. Without any of these it is not asked.
 Sim With(Sim s, IReadOnlyDictionary<string, double> set) { if (brain is null) return s; if (set.ContainsKey("Only")) s.Sense = new HandSense(brain); else if (set.ContainsKey("Agree")) s.Second = (new HandSense(brain), set["Agree"], set.GetValueOrDefault("Alone", 2), set.GetValueOrDefault("Clear", 0)); return s; }
 
-if (arg.ContainsKey("shapes"))
+if (arg.ContainsKey("shapes") && !arg.ContainsKey("sweep"))
 {
     // What the rules measure of a hand that lies easy, one that curls, and one that closes into a fist, from every angle along the arm.
     foreach (var on in new[] { true, false }) foreach (var tilt in new[] { -45, -30, -15, 0, 15, 30, 45 })
@@ -70,6 +70,14 @@ if (arg.TryGetValue("export", out var lessons))
     var shown = new Half[people][]; var truth = new byte[people][]; Parallel.For(0, people, par, i => { var see = new List<Half>(200_000); var does = new List<byte>(6000); var look = new HandLook(); var s = new Sim(first + i, Make(given), i % 4 == 0 ? 1.4 : hard, Pace(first + i), Curve(first + i), Desk(first + i)) { Record = (p, dt, what) => { if (!look.Next(p, dt)) return; foreach (var v in look.Seen) see.Add((Half)v); does.Add(what); } }; s.Run(things); shown[i] = [.. see]; truth[i] = [.. does]; });
     using var f = new BinaryWriter(File.Create(lessons)); f.Write(people); f.Write(HandLook.Count); foreach (var t in truth) f.Write(t.Length); foreach (var v in shown) f.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(v.AsSpan())); foreach (var t in truth) f.Write(t);
     Console.WriteLine($"{people} people, {truth.Sum(t => (long)t.Length):#,0} pictures, {100.0 * truth.Sum(t => t.Count(x => x == 1)) / truth.Sum(t => t.Length):0.0}% pinched, {100.0 * truth.Sum(t => t.Count(x => x == 2)) / truth.Sum(t => t.Length):0.0}% folded"); return;
+}
+if (arg.ContainsKey("look")) { Sweep.Look(); return; }
+if (arg.TryGetValue("sweep", out var swept))
+{
+    // sweep=out.json joints=1|2|3 step=1 seconds=0.1,0.25,0.6 angles=0 (degrees of the camera, both ways): every joint at every degree, no chance.
+    Sweep.Net = brain is null ? null : new HandSense(brain); Sweep.Agree = Arg("agree", 0.2); Sweep.Clear = Arg("clear", 0);
+    var tilts = arg.GetValueOrDefault("angles", "0").Split(',').Select(double.Parse).ToArray(); if (arg.ContainsKey("shapes")) { Sweep.Whole((int)Arg("step", 1), arg.GetValueOrDefault("seconds", "0.1,0.25,0.6").Split(',').Select(double.Parse).ToArray(), (from u in tilts from v in tilts select (u, v)).ToArray(), Make(given), par, swept, way == "desk" ? [true] : way == "air" ? [false] : [true, false]); return; }
+    Sweep.Run((int)Arg("joints", 1), (int)Arg("step", 1), arg.GetValueOrDefault("seconds", "0.1,0.25,0.6").Split(',').Select(double.Parse).ToArray(), (from u in tilts from v in tilts select (u, v)).ToArray(), Make(given), par, swept, way == "desk" ? [true] : way == "air" ? [false] : [true, false], (int)Arg("part", 0), (int)Arg("parts", 1)); return;
 }
 if (arg.TryGetValue("map", out var chart)) { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; Map.Run((long)Arg("things", 1e6), 40, (long)Arg("first", 100_000_000), Person, par, chart, string.Join(' ', args)); return; }
 

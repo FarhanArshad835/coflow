@@ -24,6 +24,13 @@ public sealed class HandSense
         (x, z, r, u, n, state) = (new float[inputs], new float[hidden], new float[hidden], new float[hidden], new float[hidden], new float[hidden]);
     }
 
+    /// <summary>The same network for another hand: what it learned is shared, what it remembers is its own.</summary>
+    public HandSense(HandSense o)
+    {
+        (inputs, hidden, mean, scale, a, ab, ih, hh, bih, bhh, this.o, ob) = (o.inputs, o.hidden, o.mean, o.scale, o.a, o.ab, o.ih, o.hh, o.bih, o.bhh, o.o, o.ob);
+        (x, z, r, u, n, state) = (new float[inputs], new float[hidden], new float[hidden], new float[hidden], new float[hidden], new float[hidden]);
+    }
+
     /// <summary>Another hand, or none for a while.</summary>
     public void Reset() { Array.Clear(state); look.Reset(); (Open, Pinched, Folded) = (1, 0, 0); }
 

@@ -50,7 +50,7 @@ sealed class Sim
 
     public Sim(int seed, HandTuning tuning, double hard, double speed, double[]? curve, bool onDesk, string[]? without = null)
     {
-        this.seed = seed; this.speed = speed; who = new Person(new Dice(seed * 7919L + 13), hard, onDesk, without); gap = who.Rest; arm = new(onDesk, who.Tall, who.Camera, who.Roll, who.Left);
+        this.seed = seed; this.speed = speed; who = new Person(new Dice(seed * 7919L + 13), hard, onDesk, without); gap = who.Rest; drawn = Hands switch { "flat" => 1, "bent" => 2, "mix" => new Dice(seed * 101L + 7).NextDouble() is var part && part < 0.4 ? 0 : 2, _ => 0 }; arm = new(onDesk, who.Tall, who.Camera, who.Roll, who.Left);
         (low, high, rest, free) = onDesk ? (Arm.LowDesk, Arm.HighDesk, (double[])Arm.RestDesk.Clone(), new[] { 1, 0, 0.5, 0.3, 1 }) : (Arm.LowAir, Arm.HighAir, (double[])Arm.RestAir.Clone(), new[] { 1, 1, 0.5, 0.5, 0 }); rest[Arm.Curl] = who.Bent; q = (double[])rest.Clone();
         wide = Apart(arm.See(q, 0, fist, 0)); met = Apart(arm.See(q, 1, fist, 0));
         p = new(Whole, tuning) { Speed = speed, Place = desk.Place, Help = desk.Help, OnDesk = onDesk, Fingers = onDesk }; p.Gains.Load(curve);
@@ -73,17 +73,24 @@ sealed class Sim
     private double Bent(double g) => wide - met > 0.05 ? Math.Clamp(Math.Pow(Math.Clamp((wide - g) / (wide - met), 0, 1), who.Style) * who.Reach + bendy, 0, 1) : 0;
 
     /// <summary>The bones as the camera sees them, with thumb and index finger exactly as far apart as they should measure, and the model's own errors.</summary>
-    /// <summary>Another hand altogether: the flat one of the tests. Whoever only works with the bones learned the drawing and not the pinch.</summary>
-    public static bool Stick;
+    /// <summary>
+    /// How the hands are drawn. bones: the arm of this folder. flat: the one of the tests. bent: that one, stretched, slanted and with other fingers
+    /// for everybody. mix: bones and bent, for lessons; flat stays unseen for the exam. Whoever only works with one of them learned the drawing and not the pinch.
+    /// </summary>
+    public static string Hands = "bones";
+    private readonly int drawn;
     private PointD[] Flat(double g)
     {
-        var see = arm.See(q, 0, fist, 0); double size = D(see[0], see[9]), dx = x + wobX, dy = y + wobY, white = (who.White + blur * 0.004) * noisy; var mid = who.Desk ? arm.Steer(q) : new PointD((see[0].X + see[9].X) / 2, (see[0].Y + see[9].Y) / 2); var o = new PointD[21];
-        void Put(int i, double a, double b) => o[i] = new(mid.X + (a + dx + white * G()) * size, mid.Y + (b + (who.Desk ? 1.15 : 0.2) + dy + white * G()) * size); void Finger(int k, double a, double f) { f = 1 - f; Put(k, a, -0.3); Put(k + 1, a, -0.55 - 0.2 * f); Put(k + 2, a, -0.45 - 0.5 * f); Put(k + 3, a, -0.35 - 0.8 * f); }
-        var with = squeeze * who.Curl; Put(0, 0, 0.7); Finger(5, -0.25, fist[0]); Finger(9, 0, fist[1] + with); Finger(13, 0.2, fist[2] + with); Finger(17, 0.4, fist[2] + with); Put(1, -0.3, 0.45); Put(2, -0.5, 0.2); Put(3, -0.65, 0); var open = g / 1.118; Put(4, -0.4 - 0.35 * open, -0.7 + 0.55 * open); Put(8, -0.4 + 0.15 * open, -0.7 - 0.45 * open); return o;
+        var see = arm.See(q, 0, fist, 0); double size = D(see[0], see[9]), dx = x + wobX, dy = y + wobY, white = (who.White + blur * 0.004) * noisy, up = drawn == 2 ? who.Tallness : 1, slant = drawn == 2 ? who.Slant : 0, far = drawn == 2 ? who.Fingers : 1, home = who.Desk ? 1.15 * up : 0.2; var mid = who.Desk ? arm.Steer(q) : new PointD((see[0].X + see[9].X) / 2, (see[0].Y + see[9].Y) / 2); var o = new PointD[21];
+        void Put(int i, double a, double b) => o[i] = new(mid.X + (a + slant * b + dx + white * G()) * size, mid.Y + (b * up + home + dy + white * G()) * size);
+        void Finger(int k, double a, double f) { f = 1 - f; Put(k, a, -0.3); Put(k + 1, a, -0.3 - far * (0.25 + 0.2 * f)); Put(k + 2, a, -0.3 - far * (0.15 + 0.5 * f)); Put(k + 3, a, -0.3 - far * (0.05 + 0.8 * f)); }
+        var with = squeeze * who.Curl; Put(0, 0, 0.7); Finger(5, -0.25, fist[0]); Finger(9, 0, fist[1] + with); Finger(13, 0.2, fist[2] + with); Finger(17, 0.4, fist[2] + with); Put(1, -0.3, 0.45); Put(2, -0.5, 0.2); Put(3, -0.65, 0);
+        // Thumb and index finger exactly as far apart as they should measure, whatever the drawing does to the rest.
+        double palm = Math.Sqrt(slant * slant + up * up), ax = 0.5 - 0.0 * slant, ay = -1.0 * up, l = Math.Sqrt(ax * ax + ay * ay), cx = -0.4 - 0.7 * slant, cy = -0.7 * up; void Tip(int i, double t) => o[i] = new(mid.X + (cx + ax / l * t * g * palm + dx + white * G()) * size, mid.Y + (cy + ay / l * t * g * palm + home + dy + white * G()) * size); Tip(4, -0.55); Tip(8, 0.45); return o;
     }
     private PointD[] Points(double g)
     {
-        if (Stick) return Flat(g);
+        if (drawn > 0) return Flat(g);
         // Touching fingers do not measure zero: the model sees the tips a little apart, along the same line as when they are apart. A line that
         // turned at the touch would be a sign that no real hand gives, and a network would learn nothing else.
         double b = 0.9 * who.Touch, real = Math.Max(0, g - b), off = Math.Min(b, g);
@@ -120,8 +127,9 @@ sealed class Sim
 
     private void Hold(double s) { for (var end = t + s; t < end;) Tick(); }
     /// <summary>Something changes evenly from one value to another, the way muscles do it.</summary>
-    private void Ease(double s, Action<double> set) { double from = t, end = t + Math.Max(0.02, s); do { set(Smooth(Math.Clamp((t + 1 / who.Rate - from) / (end - from), 0, 1))); Tick(); } while (t < end - 0.5 / who.Rate); set(1); }
-    private void Gap(double to, double s) { var from = gap; Ease(s, u => gap = from + (to - from) * u); }
+    private double evenly;
+    private void Ease(double s, Action<double> set) { double from = t, end = t + Math.Max(0.02, s); do { var u = Math.Clamp((t + 1 / who.Rate - from) / (end - from), 0, 1); set(evenly * u + (1 - evenly) * Smooth(u)); Tick(); } while (t < end - 0.5 / who.Rate); set(1); }
+    private void Gap(double to, double s) { var from = gap; evenly = who.Evenly; Ease(s, u => gap = from + (to - from) * u); evenly = 0; }
 
     private double Gain(double v) { var k = Math.Clamp((v - 0.12) / 2.4, 0, 1); double far = 3300 * 0.6 * speed, near = 240 * Math.Sqrt(speed); return (near + (far - near) * Math.Pow(k, 1.3)) * p.Gains.At(v); }
     private double Travel(double h, double s) { double sum = 0; const int N = 10; for (var i = 0; i < N; i++) { var u = (i + 0.5) / N; var v = h / s * 30 * u * u * (1 - u) * (1 - u); sum += Gain(v) * v * s / N; } return sum; }
@@ -179,12 +187,12 @@ sealed class Sim
     {
         before = gap = gap + wander; wander = 0; pinching = true; whys.Clear(); began = t; near = to; double g0 = gap, was = 0, px = Math.Cos(who.PushWay) * who.Push, py = Math.Sin(who.PushWay) * who.Push, lead = U(0, 0.05);
         if (lead > 0.03) { x += px * 0.1; y += py * 0.1; Tick(); }
-        Ease(seconds, u => { gap = g0 + (to - g0) * u; x += px * (u - was); y += py * (u - was); was = u; squeeze = u; }); touched = t;
+        evenly = who.Evenly; Ease(seconds, u => { gap = g0 + (to - g0) * u; x += px * (u - was); y += py * (u - was); was = u; squeeze = u; }); evenly = 0; touched = t;
     }
     private void Part(double seconds, double to, double back = 0.7)
     {
         double g0 = gap, was = 0, px = -Math.Cos(who.PushWay) * who.Push * back, py = -Math.Sin(who.PushWay) * who.Push * back; parted = t;
-        Ease(seconds, u => { gap = g0 + (to - g0) * u; x += px * (u - was); y += py * (u - was); was = u; squeeze = 1 - u; }); pinching = false;
+        evenly = who.Evenly; Ease(seconds, u => { gap = g0 + (to - g0) * u; x += px * (u - was); y += py * (u - was); was = u; squeeze = 1 - u; }); evenly = 0; pinching = false;
     }
     /// <summary>A pinch that is meant touches, but some people are lazy: their fingers come close, quickly, and part again. The owner's own did, from 0.60 to 0.34.</summary>
     private double Near() { var touch = who.Touch + who.Depth * G(); var room = gap - touch; if (room > 0.2 && Often(who.Loose)) touch += U(0.02, Math.Min(0.16, room - 0.16)); return Math.Max(0.02, Math.Min(gap - 0.05, touch)); }

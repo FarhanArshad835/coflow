@@ -81,7 +81,8 @@ sealed class Arm
         for (var i = 0; i < 12; i++) { pitch = MathF.Asin((wz - 3.7f) / Fore) / Rad; wz += .6f * (Math.Max(least, 1.5f - 9.5f * MathF.Sin((pitch + ext) * Rad)) - wz); } (pitchFor, pitchRoll, pitchWas, pitchKnown) = (ext, roll, pitch, true); return pitch;
     }
     private static (Vector3 Wrist, Turn3 Hand) Lying(double[] q, float roll) { var f = Turn3.None.AroundZ(-(float)q[Sweep]).AroundX(Pitch((float)q[Ext], roll)); return (new Vector3(0, 0, 3.7f) + f.Y * Fore, f.AroundY(roll).AroundZ((float)q[Dev]).AroundX((float)q[Ext])); }
-    private (Vector3 Wrist, Turn3 Hand) Held(double[] q) { var (sa, ca) = MathF.SinCos((float)q[Sweep] * Rad); var (sl, cl) = MathF.SinCos((float)q[Lift] * Rad); return (new Vector3(sa, ca * cl, ca * sl) * Fore, Turn3.None.AroundY((float)q[Sweep]).AroundX((float)(q[Lift] + 28 + q[Ext])).AroundY(roll).AroundZ((float)q[Dev])); }
+    private (Vector3 Wrist, Turn3 Hand) Held(double[] q) => Held(q, roll);
+    private static (Vector3 Wrist, Turn3 Hand) Held(double[] q, float roll) { var (sa, ca) = MathF.SinCos((float)q[Sweep] * Rad); var (sl, cl) = MathF.SinCos((float)q[Lift] * Rad); return (new Vector3(sa, ca * cl, ca * sl) * Fore, Turn3.None.AroundY((float)q[Sweep]).AroundX((float)(q[Lift] + 28 + q[Ext])).AroundY(roll).AroundZ((float)q[Dev])); }
 
     /// <summary>How far a free finger bends at its knuckle and in the middle. On its edge the hand no longer lies on its fingertips: they hang in an easy bend.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -106,6 +107,26 @@ sealed class Arm
         }
         var saddle = h.To(ThumbBase); var root = w + h.To(Saddle); var t = new Bend(0, 4, 14, 16); if (desk && edge < 1) { var lies = Landed(saddle, root, Bone[0], 14, 16, .8f, -25, 40); t = t with { Cmc = lies + (4 - lies) * edge }; }
         t = t.Toward(Meet.T, pinched); if (fists[0] > 0) t = t.Toward(new(20, 15, 40, 50), (float)fists[0]); var th = Chain(saddle.AroundZ(t.Side), root, Bone[0], t.Cmc, t.Mcp, t.Ip); (o[1], o[2], o[3], o[4]) = (root, th.P2, th.P3, th.Tip); return o;
+    }
+
+    /// <summary>Every joint by itself, and how far it goes in a healthy hand. Knuckle: bends; middle: the middle joint, the last one follows it as its tendon makes it; side: spreads.</summary>
+    public static readonly (string Name, int Low, int High)[] Every = [("forearm sideways", -60, 40), ("forearm up", 18, 75), ("wrist sideways", -28, 19), ("wrist up and down", -74, 66), ("forearm rolls", -5, 85),
+        ("index knuckle", -20, 90), ("index middle", 0, 100), ("index side", -15, 15), ("middle knuckle", -20, 90), ("middle middle", 0, 100), ("middle side", -15, 15), ("ring knuckle", -20, 90), ("ring middle", 0, 100), ("ring side", -15, 15),
+        ("little knuckle", -20, 90), ("little middle", 0, 100), ("little side", -15, 15), ("thumb across", -20, 45), ("thumb root", -20, 40), ("thumb middle", 0, 55), ("thumb tip", 0, 70)];
+    /// <summary>The angles of a hand that lies or is held easy: where every movement starts.</summary>
+    public float[] Easily()
+    {
+        var q = desk ? RestDesk : RestAir; var a = new float[21]; (a[0], a[1], a[2], a[3], a[4]) = ((float)q[Sweep], (float)q[Lift], (float)q[Dev], (float)q[Ext], roll); var (w, h) = desk ? Lying(q, roll) : Held(q);
+        for (var f = 1; f < 5; f++) { var m = h.AroundZ(Fan[f]); (a[2 + f * 3], a[3 + f * 3]) = Easy(f, m, w + h.To(Knuckle[f]), (float)q[Curl]); } (a[17], a[18], a[19], a[20]) = (0, desk ? Landed(h.To(ThumbBase), w + h.To(Saddle), Bone[0], 14, 16, .8f, -25, 40) : 4, 14, 16); return a;
+    }
+    private readonly double[] turned = new double[5];
+    /// <summary>The hand with exactly these angles, as the camera sees it. Apart: centimetres between the tips of thumb and index finger; Through: how far a finger would have to go into the desk.</summary>
+    public PointD[] See(float[] a, out float apart, out float through)
+    {
+        (turned[0], turned[1], turned[2], turned[3]) = (a[0], a[1], a[2], a[3]); Vector3 w; Turn3 h; if (desk) (w, h) = Lying(turned, a[4]); else { (w, h) = Held(turned, a[4]); } var o = joints; o[0] = w; through = 0;
+        for (var f = 1; f < 5; f++) { var from = w + h.To(Knuckle[f]); var g = Chain(h.AroundZ(Fan[f] + a[4 + f * 3]), from, Bone[f], a[2 + f * 3], a[3 + f * 3], a[3 + f * 3] * .62f); (o[f * 4 + 1], o[f * 4 + 2], o[f * 4 + 3], o[f * 4 + 4]) = (from, g.P2, g.P3, g.Tip); if (desk) through = Math.Max(through, Pad - g.Tip.Z); }
+        var root = w + h.To(Saddle); var t = Chain(h.To(ThumbBase).AroundZ(a[17]), root, Bone[0], a[18], a[19], a[20]); (o[1], o[2], o[3], o[4]) = (root, t.P2, t.P3, t.Tip); if (desk) through = Math.Max(through, .8f - t.Tip.Z);
+        apart = (o[4] - o[8]).Length(); var s = seen; for (var i = 0; i < 21; i++) s[i] = Eye(o[i]); return s;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
