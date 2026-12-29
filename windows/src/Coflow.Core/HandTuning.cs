@@ -19,9 +19,9 @@ public sealed class HandTuning
     public double Slack { get; set; } = 0.006;
     public double DoubleClick { get; set; } = 0.6;
     public double RestStep { get; set; } = 2.5;
-    public double Fist { get; set; } = 0.95;
+    public double Fist { get; set; } = 0.85;
     public double Folding { get; set; } = 0.15;
-    public double Folded { get; set; } = 0.98;
+    public double Folded { get; set; } = 0.92;
     public double Kept { get; set; } = 0.6;
     public double LetGoRoom { get; set; } = 0.4164;
     public double Leap { get; set; } = 0.55;
@@ -32,6 +32,8 @@ public sealed class HandTuning
     public double Easier { get; set; } = 0.0575;
     public double TapNear { get; set; } = 0.32;
     public double TapFell { get; set; } = 0.25;
+    /// <summary>A tap is caught on its way: at least this share of it shows in the picture before the fingers met, or in the one after. Misread pictures leap the whole way, there and back.</summary>
+    public double TapShown { get; set; } = 0.2;
     public double SmallPart { get; set; } = 0.62;
     public double SmallFell { get; set; } = 0.1;
     public double AimPart { get; set; } = 0.72;
@@ -47,6 +49,8 @@ public sealed class HandTuning
     public double Vote { get; set; } = 0.4;
     public double NearMiss { get; set; } = 0.12;
     public double StillBy { get; set; } = 0.12;
+    /// <summary>Pictures it takes to call a hand still. A slow camera takes only three in a quarter second.</summary>
+    public double StillCount { get; set; } = 3;
     public double Touching { get; set; } = 0.14;
     /// <summary>Letting go without really opening: this share of the way apart, but never less than SoftLeast, and it has to last SoftTime. 9 is off.</summary>
     public double SoftShare { get; set; } = 0.1398;
@@ -94,6 +98,34 @@ public sealed class HandTuning
     /// <summary>Fingers that met for less than this, by a hand that went FlashFar hand sizes from just before until they parted, were misread and not pinched: people stop to click. A pinch only pushes the hand a little, and it comes back. 0 is off.</summary>
     public double FlashTime { get; set; } = 0.12;
     public double FlashFar { get; set; } = 0.3;
+    /// <summary>1: one single picture in which the fingers leapt together proves nothing yet, the next one has to agree. A real pinch shows its beginning or its end.</summary>
+    public double Lone { get; set; } = 1;
+    /// <summary>Fingers that leapt together within one picture have to stay for this long before it counts. 0 is off.</summary>
+    public double LeapTime { get; set; } = 0.03;
+    /// <summary>A leap goes nearly the whole way at once: this share of it at most may show in the picture before or after.</summary>
+    public double LeapWhole { get; set; } = 0.1;
+    /// <summary>1: the quick step down (StepLimit) counts only for a hand at rest. Hands that move while their owner talks open and close too.</summary>
+    public double StepStill { get; set; } = 1;
+    /// <summary>A quick double click: the fingers part by this much and come back to where they touched. Neither has to wait for a wide opening. 0 is off.</summary>
+    public double Again2 { get; set; } = 0.1;
+    /// <summary>How much wider than the owner's own touch (learned from their clicks) still counts as touching, when that is stricter than the limit for everybody. 0 is off.</summary>
+    public double OwnRoom { get; set; } = 0.12;
+    /// <summary>How long ago the other fingers may have been straighter before that counts as a closing fist. Fingers that steer curl too, but earlier.</summary>
+    public double FoldTime { get; set; } = 0.25;
+    /// <summary>How long after a fist a pinch still means the hand is only opening.</summary>
+    public double FistTime { get; set; } = 0.8;
+    /// <summary>1: where the pointer was before the pinch is looked for only as far back as the fingers were closing.</summary>
+    public double BackExact { get; set; } = 1;
+    /// <summary>1: after a fist the pointer goes back to where it was when the fingers began to fold fast, not to where they were straightest.</summary>
+    public double FoldExact { get; set; } = 1;
+    /// <summary>1: what a folded finger looks like is measured against this hand's own open fingers, because it changes with the angle of the camera. Never below AngleLeast of it; AngleOpen: this straight is no fist from any angle.</summary>
+    public double AngleKnown { get; set; } = 1;
+    public double AngleLeast { get; set; } = 0.8;
+    public double AngleOpen { get; set; } = 0.85;
+    /// <summary>Two fingers scroll when they look this much straighter than the two folded ones, from whatever angle.</summary>
+    public double TwoOut { get; set; } = 0.2;
+    /// <summary>1: on the desk the fingertips that steer also carry; the palm hardly moves there.</summary>
+    public double TipsCarry { get; set; } = 1;
     public double LongPress { get; set; } = 2.0;
     public double Drift { get; set; } = 0.2404;
     public double LeftTouch { get; set; } = 0.22;

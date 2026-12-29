@@ -43,7 +43,15 @@ public sealed class HandPointer
     /// In a fist the other fingers fold (by 0.3 and more) or are folded (below 0.95). In a pinch they stay as they are, and in
     /// real use that is often half bent, so bent alone is no reason to ignore a click. A hand that just was a fist is still opening.
     /// </summary>
-    private bool FingersOut => fists.Count > 0 && fists.Min(q => q.Straight) >= T.Fist && fists.Where(q => fists[^1].Time - q.Time <= 0.45).Max(q => q.Straight) - fists[^1].Straight < T.Folding;
+    private bool FingersOut
+    {
+        get
+        {
+            if (fists.Count == 0) return false; var end = fists[^1]; double least = double.PositiveInfinity, most = double.NegativeInfinity;
+            foreach (var q in fists) { if (end.Time - q.Time <= T.FistTime) least = Math.Min(least, q.Straight); if (end.Time - q.Time <= T.FoldTime) most = Math.Max(most, q.Straight); }
+            return least >= T.Fist * Seen && most - end.Straight < T.Folding;
+        }
+    }
 
     /// <summary>
     /// How far the other three fingertips are from their own knuckles, in hand sizes, over the last moment. Bent or straight, they stay
@@ -99,9 +107,17 @@ public sealed class HandPointer
     public Func<PointD, PointD?>? Help { get; set; }
     /// <summary>The network that tells pinch, open hand and fist apart by how they move. Null: the rules decide alone.</summary>
     public HandSense? Sense { get; set; }
+    /// <summary>
+    /// The same network beside the rules: they decide, and it is asked. Below Agree it does not believe a pinch, and until it does nothing is heard and
+    /// nothing clicks. Above Alone, twice, it is sure of one that the rules did not see.
+    /// </summary>
+    public HandSense? Second { get; set; }
+    public (double Agree, double Alone) SecondSure { get; set; } = (0.2, 0.9);
+    private bool doubted, apartSince; private int surely;
+    private bool SecondMet() { if (Second is not { } n) return false; if (n.Pinched < 0.3) apartSince = true; surely = n.Pinched >= SecondSure.Alone ? surely + 1 : 0; if (!apartSince || surely < 2) return false; tapped = unsure = dip = false; rested = 1; return true; }
     /// <summary>How sure the network must be that the fingers met: over a button, where nobody knows, and over nothing.</summary>
     public (double Button, double Unknown, double Nothing) Sureness { get; set; } = (0.5, 0.65, 0.8);
-    private bool wasOpen; private int sure;
+    private bool wasOpen; private int sure; private double shownAt = double.NaN;
 
     /// <summary>What is under the pointer. A pinch over a button means a click; the same fingers over nothing usually mean nothing.</summary>
     public Func<PointD, HandPlace>? Place { get; set; }
@@ -130,7 +146,7 @@ public sealed class HandPointer
     {
         var n = gaps.Count; if (n < 6) return;
         double g = gaps[n - 1].Left, g1 = gaps[n - 2].Left, g2 = gaps[n - 3].Left;
-        if (g1 <= g2 && g > g1 + 0.03 && g1 < closed + T.NearMiss && gaps.Where(q => now - q.Time <= 0.4).Max(q => q.Left) - g1 >= T.Fell) (triedAt, triedOn) = (now, at);
+        if (g1 <= g2 && g > g1 + 0.03 && g1 < closed + T.NearMiss && Widest(now, 0.4) - g1 >= T.Fell) (triedAt, triedOn) = (now, at);
     }
     private readonly List<HandGain.Moment> reach = new();
     private readonly List<(double Time, double Straight)> fists = new();
@@ -160,29 +176,55 @@ public sealed class HandPointer
     private PointD BeforeFold()
     {
         var i = fists.Count - 1; var top = i;
+        if (T.FoldExact > 0)
+        {
+            // Fingers that steer curl as well, only slower. Back over the quick part of the fold, and there it began.
+            var quickest = 0.0; for (var k = i; k > 0 && fists[i].Time - fists[k].Time <= 0.4; k--) quickest = Math.Max(quickest, Fold(k));
+            while (i > 0 && Fold(i) < 0.6 * quickest) i--; while (i > 0 && Fold(i) > 0.3 * quickest) i--; top = i;
+        }
+        else
         for (; i >= 0 && fists[i].Straight > fists[top].Straight - 0.06; i--) if (fists[i].Straight > fists[top].Straight + 0.02) top = i;
         var when = fists[top].Time; var best = at; var near = double.PositiveInfinity;
         foreach (var q in past) if (Math.Abs(q.Time - when) < near) { near = Math.Abs(q.Time - when); best = q.At; }
         return best;
     }
 
+    /// <summary>How fast the other fingers folded up to this picture.</summary>
+    private double Fold(int i) => (fists[i - 1].Straight - fists[i].Straight) / Math.Max(0.01, fists[i].Time - fists[i - 1].Time);
+
     /// <summary>The fingers still come out of a fist: that is no steering.</summary>
     private bool Unfolds(double now)
     {
         if (!unfolding) return false;
-        var then = fists.FindLast(q => now - q.Time >= 0.09);
+        (double Time, double Straight) then = default; for (var i = fists.Count - 1; i >= 0; i--) if (now - fists[i].Time >= 0.09) { then = fists[i]; break; }
         if (now - unfoldFrom > 0.6 || now - unfoldFrom > 0.05 && then.Time > 0 && Math.Abs(fists[^1].Straight - then.Straight) < 0.05) unfolding = false;
         return unfolding;
     }
 
+    /// <summary>
+    /// How straight this hand's open fingers look, as the camera sees them. From the front of the hand or from above the wrist they look half
+    /// folded when they are not, so what counts as a fist goes by this and not by one number for every angle.
+    /// </summary>
+    private double open = 1.2;
+    private double Seen => T.AngleKnown > 0 ? Math.Clamp(open / 1.2, Math.Min(1, T.AngleLeast), 1) : 1;
+
     /// <summary>The hand has the pointer.</summary>
     public bool Armed { get; private set; }
-    public bool Holding => left && !unsure;
+    public bool Holding => left && !unsure && !leapt && !doubted;
     /// <summary>The fingers may be pinching. Not shown: it may still be nothing.</summary>
-    public bool Maybe => left && unsure;
+    public bool Maybe => left && (unsure || leapt || doubted);
     /// <summary>How far a still pinch is on its way to a right-click: 0 to 1. Starts a moment after the pinch, so a plain click never shows it.</summary>
-    public double Hold => left && !unsure && !drag && last - pressedAt > HoldShows && deepest < LeftTouch + 0.13 ? Math.Clamp((last - pressedAt - HoldShows) / (LongPress - HoldShows), 0.01, 1) : 0;
+    public double Hold => left && !unsure && !drag && last - pressedAt > HoldShows && deepest < Together ? Math.Clamp((last - pressedAt - HoldShows) / (LongPress - HoldShows), 0.01, 1) : 0;
     private double HoldShows => LongPress - 0.46;
+    /// <summary>What a hold needs: fingers that really touch, as far as is known for this owner.</summary>
+    private double Together => T.OwnRoom > 0 && own.Count >= 5 ? Math.Min(LeftTouch + 0.13, Widely + T.OwnRoom + 0.03) : LeftTouch + 0.13;
+    /// <summary>How far apart the owner's fingers were in the widest of their usual touches.</summary>
+    private double Widely { get { Know(); return widely; } }
+    private double usually, widely, restly; private bool known;
+    private void Know() { if (known || own.Count == 0) return; var near = own.Select(q => q.Near).Order().ToArray(); (usually, widely) = (near[near.Length / 2], near[near.Length * 4 / 5]); restly = own.Select(q => q.Resting).Order().ElementAt(own.Count / 3); known = true; }
+    private void Learn(double near) { own.Enqueue((near, restGap)); if (own.Count > 15) own.Dequeue(); known = false; }
+    /// <summary>The furthest apart the fingers were in this last time.</summary>
+    private double Widest(double now, double seconds) { var most = double.NegativeInfinity; for (var i = gaps.Count - 1; i >= 0 && now - gaps[i].Time <= seconds; i--) most = Math.Max(most, gaps[i].Left); return most; }
 
     /// <summary>The owner typed or moved the real mouse: the hand gives way at once.</summary>
     public IReadOnlyList<HandAct> Yield(double now, double seconds = 0.8)
@@ -196,7 +238,7 @@ public sealed class HandPointer
         var acts = new List<HandAct>();
         if (left && sent) acts.Add(new(HandActKind.LeftUp, at));
         reach.Clear(); fists.Clear(); sent = false;
-        left = right = drag = Armed = tracked = false;
+        left = right = drag = Armed = tracked = leapt = doubted = false;
         calm = double.NaN; mode = next = Pose.Rest; count = 0; wheel = 0; ahead = went = default; missed = 0; jumped = false;
         beforeLeft = 9; maybe = double.NaN; folds.Clear();
         past.Clear(); gaps.Clear(); ways.Clear();
@@ -210,40 +252,52 @@ public sealed class HandPointer
     /// <summary>The hand is aiming, not travelling. Clicks are made at rest, so small signs count only then.</summary>
     private bool Still(double now)
     {
-        var from = ways.FindIndex(w => now - w.Time <= 0.25);
-        return from >= 0 && ways.Count - from >= 4 && ways[^1].Time - ways[from].Time > 0.12 && D(ways[from].At, ways[^1].At) < T.StillBy;
+        var from = 0; while (from < ways.Count && now - ways[from].Time > 0.25) from++; if (from == ways.Count) return false;
+        return ways.Count - from >= T.StillCount && ways[^1].Time - ways[from].Time > 0.12 && D(ways[from].At, ways[^1].At) < T.StillBy;
     }
 
     /// <summary>What the camera measures when this owner's fingers really touch: it is not zero, and it differs from hand to hand. Learned in the lesson.</summary>
     public double LeftTouch { get => T.LeftTouch; set => T.LeftTouch = value; }
 
+    /// <summary>How far apart the fingers were just now, before anything that may be a pinch began, from near to far. Asked by many rules for one picture, so it is kept.</summary>
+    private List<double> Lately(double now)
+    {
+        if (now == latelyAt && latelyOf == gaps.Count) return lately; lately.Clear(); foreach (var q in gaps) if (now - q.Time is > 0.12 and < 0.6) lately.Add(q.Left); lately.Sort(); (latelyAt, latelyOf) = (now, gaps.Count); return lately;
+    }
+    private readonly List<double> lately = new(); private double latelyAt = double.NaN; private int latelyOf;
+
     /// <summary>The fingers closed on purpose: near now, clearly wider a moment ago, and not just one odd picture.</summary>
-    private bool Pinched(double now, Func<(double Time, double Left, double Right), double> gap, double closed, double strict)
+    private bool Pinched(double now, double closed, double strict)
     {
         var n = gaps.Count;
         if (n < 3) return false;
         tapped = false; rested = 1; unsure = dip = false;
-        double g = gap(gaps[n - 1]), g1 = gap(gaps[n - 2]), g2 = gap(gaps[n - 3]);
+        double g = gaps[n - 1].Left, g1 = gaps[n - 2].Left, g2 = gaps[n - 3].Left;
         if (now - gaps[n - 3].Time > 0.25) return false;
-        double Widest(double s) => gaps.Where(q => now - q.Time <= s).Max(gap);
+        if (T.Lone > 0)
+        {
+            // The picture before still shows them where they rested: a leap within one picture. Most of those are misread.
+            var was = Lately(now);
+            if (was.Count >= 4 && was[was.Count / 2] is var level && level - g > 0.12 && g1 > level - 0.25 * (level - g)) return false;
+        }
         if (Still(now))
         {
             // How wide they were before the touch. Now does not count: fingers that only open are no tap.
-            var before = gaps.Take(n - 2).Where(q => now - q.Time <= 0.4).Select(gap).DefaultIfEmpty(0).Max();
+            var before = 0.0; for (var i = n - 3; i >= 0 && now - gaps[i].Time <= 0.4; i--) before = Math.Max(before, gaps[i].Left);
             // A quick tap: the fingers met between two pictures and part again already. They came from far, and in more than one step.
-            if (g1 < T.TapNear && g > g1 && g1 < g2 + 0.02 && n > 3 && g2 <= gap(gaps[n - 4]) + 0.08 && before - g1 >= T.TapFell && before - g2 >= 0.35 * (before - g1) && g - g1 >= T.Bounce)
+            if (g1 < T.TapNear && g > g1 && g1 < g2 + 0.02 && n > 3 && g2 <= gaps[n - 4].Left + 0.08 && before - g1 >= T.TapFell && (before - g2 >= T.TapShown * (before - g1) || T.TapShown < 0.3 && before - g >= T.TapShown * (before - g1)) && g - g1 >= T.Bounce)
             {
                 // Points that jump about everywhere are a hand the model cannot read, not a tap.
                 double rough = 0;
-                for (var i = Math.Max(1, n - 11); i < n; i++) rough += Math.Abs(gap(gaps[i]) - gap(gaps[i - 1]));
+                for (var i = Math.Max(1, n - 11); i < n; i++) rough += Math.Abs(gaps[i].Left - gaps[i - 1].Left);
                 if (rough <= 3 * (before - g1) + 0.15) { tapped = true; return true; }
             }
             // A small pinch from a relaxed hand: much closer than the fingers were resting just now, twice.
-            var rest = gaps.Where(q => now - q.Time is > 0.12 and < 0.6).Select(gap).Order().ToList();
+            var rest = Lately(now);
             if (rest.Count >= 4 && n >= 7)
             {
                 // While aiming, the fingers rest nearly closed, so a real pinch is a small step down to where they touch: quick, and seen twice.
-                var usual = rest[rest.Count / 2]; var wide = gaps.Skip(n - 7).Take(4).Select(gap).Order().ElementAt(1);
+                var usual = rest[rest.Count / 2]; var wide = NextLeast(gaps[n - 7].Left, gaps[n - 6].Left, gaps[n - 5].Left, gaps[n - 4].Left);
                 // People move, stop and click. Just after a movement a small sign is enough; a hand that rests for long only drifts.
                 var (limit, part, fell, quick) = now - travelled < T.AimTime ? (closed, T.AimPart, T.AimFell, T.AimQuick) : (closed - 0.07, T.SmallPart, T.SmallFell, T.Quick);
                 if (g < limit && g1 < limit + 0.03 && g < part * usual && usual - g >= fell && wide - (g + g1) / 2 >= quick) { rested = Math.Max(usual, wide); return true; }
@@ -252,17 +306,20 @@ public sealed class HandPointer
         if (g < strict)
         {
             var closing = g < g1 && g1 < g2 && g1 < strict + 0.25;
-            if ((closing || g1 < strict + 0.03) && Widest(0.3) - g >= T.Fell) return true;
+            if ((closing || g1 < strict + 0.03) && Widest(now, 0.3) - g >= T.Fell) return true;
             // A slow, careful pinch: the fingers really touch, and stay.
-            if (g < T.Touching && g1 < T.Touching && g2 < T.Touching && Widest(1) - g >= Math.Min(T.Fell, 0.2)) return true;
+            if (g < T.Touching && g1 < T.Touching && g2 < T.Touching && Widest(now, 1) - g >= Math.Min(T.Fell, 0.2)) return true;
         }
         // Not a touch by its distance, but a clear and quick step down from where these fingers just rested.
-        if (g >= T.StepLimit || g1 >= T.StepLimit + 0.05 || n < 7) return false;
-        var lately = gaps.Where(q => now - q.Time is > 0.12 and < 0.6).Select(gap).Order().ToList(); if (lately.Count < 4) return false;
-        var common = lately[lately.Count / 2]; var fast = 0.0; for (var i = n - 1; i >= 2 && now - gaps[i].Time <= 0.25; i--) fast = Math.Max(fast, (gap(gaps[i - 2]) - gap(gaps[i])) / Math.Max(0.02, gaps[i].Time - gaps[i - 2].Time));
+        if (g >= T.StepLimit || g1 >= T.StepLimit + 0.05 || n < 7 || T.StepStill > 0 && g >= closed && !Still(now)) return false;
+        var some = Lately(now); if (some.Count < 4) return false;
+        var common = some[some.Count / 2]; var fast = 0.0; for (var i = n - 1; i >= 2 && now - gaps[i].Time <= 0.25; i--) fast = Math.Max(fast, (gaps[i - 2].Left - gaps[i].Left) / Math.Max(0.02, gaps[i].Time - gaps[i - 2].Time));
         if (g >= T.StepPart * common || common - g < T.StepFell || fast < T.StepSpeed) return false;
         rested = common; unsure = g >= closed; return true;
     }
+
+    /// <summary>The second smallest of four.</summary>
+    private static double NextLeast(double a, double b, double c, double d) { double lo = Math.Min(a, b), hi = Math.Max(a, b), lo2 = Math.Min(c, d), hi2 = Math.Max(c, d); return Math.Min(Math.Max(lo, lo2), Math.Min(hi, hi2)); }
 
     /// <summary>How near the fingers must come right now: to where the rules compare with their resting gap, and by plain distance.</summary>
     private (double Closed, double Strict) Limits(double now, IReadOnlyList<PointD> p, double scale)
@@ -273,8 +330,10 @@ public sealed class HandPointer
         // where the same fingers rest, or a relaxed hand would hold the button.
         if (T.Personal > 0 && own.Count >= 5)
         {
-            double touch = own.Select(q => q.Near).Order().ElementAt(own.Count / 2), resting = own.Select(q => q.Resting).Order().ElementAt(own.Count / 3);
+            Know(); double touch = usually, resting = restly;
             closed = Math.Max(closed, Math.Min(closed + T.Personal * Math.Clamp(touch - Usual, 0, 0.1), 0.62 * resting));
+            // Fingers that come much nearer when they touch do not touch yet where others already do. They only rest there.
+            if (T.OwnRoom > 0) closed = Math.Min(closed, Math.Max(Widely + T.OwnRoom, 0.16));
         }
         if (T.SwiftEasier > 0 && gaps.Count > 3 && (gaps[^3].Left - li) / Math.Max(0.02, now - gaps[^3].Time) > T.SwiftSpeed) closed += T.SwiftEasier;
         // Doubt makes the plain distance rule stricter, not the rules that compare with where these fingers just rested.
@@ -293,7 +352,7 @@ public sealed class HandPointer
     {
         var n = gaps.Count; if (T.DipPart <= 0 || n < 9 || !Still(now)) return false;
         double g = gaps[n - 1].Left, g1 = gaps[n - 2].Left; if (g >= T.DipNear || g1 >= T.DipNear) return false;
-        var rest = gaps.Where(q => now - q.Time is > 0.12 and < 0.6).Select(q => q.Left).Order().ToList(); if (rest.Count < 8) return false;
+        var rest = Lately(now); if (rest.Count < 8) return false;
         var usual = rest[rest.Count / 2];
         if (Math.Max(g, g1) > T.DipPart * usual || usual - Math.Max(g, g1) < T.DipFell) return false;
         tapped = false; dip = unsure = true; rested = dipRest = usual; backUp = 0; return true;
@@ -307,7 +366,7 @@ public sealed class HandPointer
         double g = gaps[n - 1].Left, g1 = gaps[n - 2].Left;
         // Two pictures, and no longer closing: this is as near as they come.
         if (g >= closed + T.Readier || g1 >= closed + T.Readier + 0.04 || g1 - g > 0.05) return false;
-        var wide = gaps.Where(q => now - q.Time <= 0.35).Max(q => q.Left);
+        var wide = Widest(now, 0.35);
         tapped = unsure = false; rested = Math.Max(0.4, wide);
         return wide - g >= T.Decisive * wide;
     }
@@ -327,6 +386,21 @@ public sealed class HandPointer
         return (near + (far - near) * Math.Pow(t, 1.3)) * Gains.At(speed);
     }
 
+    /// <summary>
+    /// The fingers were where they rest in one picture and together in the next. A quick pinch can look like that, and so do one or two misread
+    /// pictures. Until it has lasted, nothing is heard and nothing moves, and when they leap back before that, it was nothing.
+    /// </summary>
+    private bool leapt; private double leapRest, firstApart;
+    private bool Leapt(double now)
+    {
+        if (T.LeapTime <= 0) return false; var some = Lately(now); if (some.Count < 4) return false; var level = some[some.Count / 2]; var i = gaps.Count - 1; var near = gaps[i].Left; if (level - near < 0.12) return false;
+        while (i > 0 && gaps[i].Left < (level + near) / 2) i--; leapRest = level - T.LeapWhole * (level - near); return gaps[i].Left > leapRest;
+    }
+
+    /// <summary>For the quick double click: how far apart the fingers were since they met, and for how many pictures clearly so.</summary>
+    private double peak, lastDeep = 9; private int peaks;
+    private void Press2() { lastDownAt = pressedAt = lastTogether = last; loose = peaks = 0; softly = double.NaN; peak = 0; held = default; heldPace = 0; }
+
     /// <summary>A whole click, on the button if one is right beside.</summary>
     private void Click(List<HandAct> acts)
     {
@@ -341,9 +415,10 @@ public sealed class HandPointer
     {
         var now = frame.Time;
         Why = "";
-        Sense?.Next(frame.Points is { Count: 21 } ? frame.Points : null);
+        if ((Sense ?? Second) is { } network) { network.Next(frame.Points is { Count: 21 } ? frame.Points as PointD[] ?? [.. frame.Points] : null, double.IsNaN(shownAt) ? 0.033 : now - shownAt); shownAt = now; }
         if (now < quiet) return LetGo();
-        if (frame.Points is not { Count: 21 } p || p.Any(q => !double.IsFinite(q.X) || !double.IsFinite(q.Y)))
+        var p = frame.Points as PointD[] ?? frame.Points?.ToArray() ?? []; var whole = p.Length == 21; for (var i = 0; whole && i < 21; i++) whole = double.IsFinite(p[i].X) && double.IsFinite(p[i].Y);
+        if (!whole)
         {
             // One lost picture must not drop a file that is being dragged.
             if (now - seen > T.LostGrace) return LetGo();
@@ -387,7 +462,9 @@ public sealed class HandPointer
         bool Up(int tip, int mid, double by) => D(p[0], p[tip]) > by * D(p[0], p[mid]);
         bool index = Up(8, 6, 1.12), middle = Up(12, 10, 1.12), ring = Up(16, 14, 1.12);
         // A relaxed hand is half bent and still points. Only fingers that are really folded let go, or scroll with the other two out.
-        var pose = Up(16, 14, T.Folded) || Up(20, 18, T.Folded) ? Pose.Move : index && middle ? Pose.Scroll : Pose.Rest;
+        double Long(int tip, int mid) => D(p[0], p[tip]) / Math.Max(1, D(p[0], p[mid])); var straight = Math.Max(Long(16, 14), Long(20, 18));
+        if (T.AngleKnown > 0 && Armed && mode == Pose.Move) open += (straight > open ? 0.3 : Math.Min(1, dt / 5)) * (straight - open);
+        var pose = straight > T.Folded * Seen ? Pose.Move : (T.AngleKnown > 0 ? Math.Min(Long(8, 6), Long(12, 10)) > Math.Max(0.9, straight + T.TwoOut) : index && middle) ? Pose.Scroll : Pose.Rest;
         // The call sign. The three middle fingers are folded, so it is no pointing hand, and the pointer stays where it is.
         var calling = !left && !Up(8, 6, 1.0) && !Up(12, 10, 1.0) && !Up(16, 14, 1.0) && Up(20, 18, 1.15) && D(p[4], p[5]) > 0.55 * scale;
         if (calling) pose = Pose.Rest;
@@ -399,26 +476,28 @@ public sealed class HandPointer
         next = pose;
         if (!left && count >= 3 && mode != next) { mode = next; wheel = 0; }
 
-        var lastFold = Unfolded; folds.Add((now, (D(p[12], p[9]) + D(p[16], p[13]) + D(p[20], p[17])) / 3 / Math.Max(scale, 1.6 * D(p[5], p[17])))); folds.RemoveAll(q => now - q.Time > 0.8);
+        var lastFold = Unfolded; folds.Add((now, (D(p[12], p[9]) + D(p[16], p[13]) + D(p[20], p[17])) / 3 / Math.Max(scale, 1.6 * D(p[5], p[17])))); while (now - folds[0].Time > 0.8) folds.RemoveAt(0);
         double li = D(p[4], p[8]) / scale, ri = D(p[4], p[12]) / scale;
         var wasLeft = beforeLeft;
         beforeLeft = li;
         // Fingers do not leap apart and back within one picture. Only between steady pictures: near another misread one nobody knows which is right.
         if (T.Spike > 0 && gaps.Count > 2 && now - gaps[^3].Time < 0.18 && Math.Abs(gaps[^3].Left - gaps[^2].Left) < 0.12 && Math.Abs(li - gaps[^2].Left) < 0.12 && gaps[^1].Left - Math.Max(gaps[^2].Left, li) > T.Spike) gaps[^1] = gaps[^1] with { Left = Math.Max(gaps[^2].Left, li) };
-        gaps.Add((now, li, ri)); gaps.RemoveAll(q => now - q.Time > 1);
-        ways.Add((now, rest)); ways.RemoveAll(q => now - q.Time > 0.5);
+        gaps.Add((now, li, ri)); while (now - gaps[0].Time > 1) gaps.RemoveAt(0);
+        ways.Add((now, rest)); while (now - ways[0].Time > 0.5) ways.RemoveAt(0);
         if (ways.Count > 4 && !Still(now)) travelled = now;
         double Out(int tip, int mid) => D(p[0], p[tip]) / Math.Max(1, D(p[0], p[mid]));
-        fists.Add((now, (Out(12, 10) + Out(16, 14) + Out(20, 18)) / 3)); fists.RemoveAll(q => now - q.Time > 0.8);
+        fists.Add((now, (Out(12, 10) + Out(16, 14) + Out(20, 18)) / 3)); while (now - fists[0].Time > 0.8) fists.RemoveAt(0);
 
         if (!Armed)
         {
-            var open = OnDesk ? pose == Pose.Move && Up(8, 6, 1.0) && Up(12, 10, 1.0) && li > T.Relaxed : index && middle && ring && li > T.Relaxed && ri > T.Relaxed;
+            // Before the pointer is there nobody knows the angle, so on the desk a hand counts as open as soon as it cannot be a fist.
+            var least = T.AngleKnown > 0 ? T.AngleOpen : 1.0;
+            var ready = OnDesk ? (T.AngleKnown > 0 ? straight > T.AngleOpen : pose == Pose.Move) && Up(8, 6, least) && Up(12, 10, least) && li > T.Relaxed : index && middle && ring && li > T.Relaxed && ri > T.Relaxed;
             var speed = Math.Sqrt(ax * ax + ay * ay) / dt;
-            if (!open || speed > T.ArmSpeed) { calm = double.NaN; return []; }
+            if (!ready || speed > T.ArmSpeed) { calm = double.NaN; return []; }
             if (double.IsNaN(calm)) calm = now;
             if (now - calm < (OnDesk ? 0.2 : T.ArmTime)) return [];
-            Armed = true; mode = was = Pose.Move; at = Clamp(cursor); slacked = smooth; palmSlacked = rest; unfolding = Fingers; unfoldFrom = now;
+            Armed = true; open = Math.Max(0.8, straight); mode = was = Pose.Move; at = Clamp(cursor); slacked = smooth; palmSlacked = rest; unfolding = Fingers; unfoldFrom = now;
             past.Clear();
         }
         // Something else moved the pointer.
@@ -455,45 +534,60 @@ public sealed class HandPointer
             // One odd picture does not let go: the fingers must have parted in two.
             // Letting go has a limit of its own, well above where these fingers touch: halfway to how far apart they were before.
             var part = deepest + Math.Clamp(T.LetGoShare * (apart - deepest), T.LetGoLeast, T.LetGoRoom);
-            loose = (Sense is { } g ? g.Pinched < 0.35 : li > part) ? loose + 1 : 0; if (loose == 0) lastTogether = now;
+            loose = (Sense is { } g ? g.Pinched < 0.35 : li > part) ? loose + 1 : 0; if (loose == 0) lastTogether = now; else if (loose == 1) firstApart = li;
             // Many people part them only a little, and then rest. Not far, but it lasts: that is letting go too.
             if (Sense is null && li > deepest + Math.Max(T.SoftLeast, T.SoftShare * (apart - deepest))) { if (double.IsNaN(softly)) softly = now; } else softly = double.NaN;
             if (!double.IsNaN(softly) && now - softly >= T.SoftTime) loose = 9;
+            if (doubted && Second is { } later && later.Pinched >= SecondSure.Agree) { doubted = false; if (!unsure && !leapt) { Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } }
+            if (leapt && now - pressedAt >= T.LeapTime && loose == 0) { leapt = false; if (!unsure && !doubted) { Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } }
             // The steadied gap decides: one shaky picture must not turn a resting hand into a held button.
-            if (unsure && (dip ? li < T.Touching && wasLeft < T.Touching : deepest < sureBelow - 0.02)) { unsure = dip = false; Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); }
+            if (unsure && !leapt && !doubted && (dip ? li < T.Touching && wasLeft < T.Touching : deepest < sureBelow - 0.02)) { unsure = dip = false; Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); }
             // It turned out to be a plain pinch: then it is heard now, and ends like one.
             if (dip)
             {
-                var (rest0, limits) = (rested, Limits(now, p, scale)); var clear = Pinched(now, q => q.Left, limits.Closed, limits.Strict) && !unsure; tapped = false;
-                if (clear) { apart = Math.Max(apart, gaps.Where(q => now - q.Time <= 0.6).Max(q => q.Left)); Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } else { dip = unsure = true; rested = rest0; }
+                var (rest0, limits) = (rested, Limits(now, p, scale)); var clear = Pinched(now, limits.Closed, limits.Strict) && !unsure; tapped = false;
+                if (clear) { apart = Math.Max(apart, Widest(now, 0.6)); Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } else { dip = unsure = true; rested = rest0; }
             }
             // The small squeeze is over when they are back where they rested, twice.
             if (dip) { backUp = li >= dipRest - 0.01 ? backUp + 1 : 0; loose = backUp >= 2 ? 9 : 0; }
             // They stay where they went, and that is not touching: a hand that relaxed. Nothing was sent, so nothing happened.
             if (unsure && loose == 0 && (now - pressedAt > (dip ? T.DipTime : T.StepTime) || dip && !Still(now))) { left = drag = unsure = dip = false; rested = 1; var after = pressedAt + 0.12; gaps.RemoveAll(q => q.Time < after); past.Clear(); reach.Clear(); return acts; }
+            // A quick double click: they parted, not far, and are together again as near as before. The first click is over and the second one begins.
+            if (T.Again2 > 0 && !drag && !unsure && !dip && !leapt && !doubted)
+            {
+                if (li > peak) { peak = li; peaks = 0; } if (li > deepest + T.Again2) peaks++;
+                if (peaks >= 2 && li < deepest + 0.05 && li < peak - T.Again2)
+                {
+                    Click(acts); Learn(deepest); Press2(); acts.Add(new(HandActKind.Pressed, at)); return acts;
+                }
+                // Together again: single loose pictures now and then do not add up.
+                if (li < deepest + 0.05) (peak, peaks) = (0, 0);
+            }
             // Something is being carried: fingers that only flicker keep it, fingers that really open are far apart at once or stay apart.
             if (now - pressedAt < T.Glitch && loose < 3) { }
             else if (Sense is { } y ? loose >= (drag ? 3 : 2) || y.Pinched < 0.12 : loose >= (drag ? 3 : 2) || li > part + T.LetGoFlick && wasLeft > part - 0.02)
             {
                 if (drag) { Go(Before(now, q => q.Left, opening: true)); acts.Add(new(HandActKind.LeftUp, at)); reach.Clear(); }
+                // Together for a picture or two, and it leapt both ways: misread. A real tap, however quick, is caught halfway on one of them.
+                else if (doubted || leapt && firstApart > leapRest) { reach.Clear(); unsure = dip = leapt = doubted = false; rested = 1; left = sent = false; gaps.RemoveRange(0, gaps.Count - 1); past.Clear(); return acts; }
                 else if (loose < 9 && lastTogether - pressedAt < T.FlashTime && ways.Find(w => w.Time >= pressedAt - 0.15) is var from && D(from.At, rest) > T.FlashFar) reach.Clear();
-                else { if (unsure) { unsure = dip = false; Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } Click(acts); }
+                else { if (unsure || leapt) { unsure = dip = leapt = false; Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } Click(acts); }
                 // Fingers wobble as they part. Only what they do from here on can be the next click.
                 gaps.RemoveRange(0, gaps.Count - 1);
-                left = drag = sent = false; mode = Pose.Move; next = Pose.Move; count = 0; letGoAt = now; since = li; own.Enqueue((deepest, restGap)); if (own.Count > 15) own.Dequeue();
+                left = drag = sent = false; mode = Pose.Move; next = Pose.Move; count = 0; letGoAt = now; since = li; lastDeep = deepest; peaks = Math.Max(peaks, Math.Min(loose, 2)); Learn(deepest);
                 past.Clear();
                 return acts;
             }
             // The first moment is the pinch itself, which pushes the hand. A drag is what the hand does after it.
-            if (now - pressedAt > 0.2) { heldPace += 0.3 * (Math.Sqrt(nx * nx + ny * ny) / dt - heldPace); var keep = drag ? 1 : Math.Exp(-dt / Drift * Math.Clamp((T.Drifting - heldPace) / 0.2, 0, 1)); held = new(held.X * keep + nx, held.Y * keep + ny); }
+            if (now - pressedAt > 0.2) { heldPace += 0.3 * (Math.Sqrt(Fingers && T.TipsCarry > 0 ? Math.Max(mx * mx + my * my, nx * nx + ny * ny) : nx * nx + ny * ny) / dt - heldPace); var keep = drag ? 1 : Math.Exp(-dt / Drift * Math.Clamp((T.Drifting - heldPace) / 0.2, 0, 1)); var (cx, cy) = Fingers && T.TipsCarry > 0 && mx * mx + my * my > nx * nx + ny * ny ? (mx, my) : (nx, ny); held = new(held.X * keep + cx, held.Y * keep + cy); }
             // How close the fingers stay on average: a single loose picture must not end a hold.
             deepest += (li < deepest ? 0.4 : li < part && double.IsNaN(softly) ? 0.12 : 0) * (li - deepest);
             var moved = Math.Sqrt(held.X * held.X + held.Y * held.Y);
             // A quick click with a moving hand is still a click.
-            if (!drag && !unsure && moved > T.DragStart) { drag = sent = true; acts.Add(new(HandActKind.LeftDown, at)); }
+            if (!drag && !unsure && !leapt && !doubted && moved > T.DragStart) { drag = sent = true; acts.Add(new(HandActKind.LeftDown, at)); }
             else if (drag) Glide(mx * gain, my * gain);
             // Held still, with the fingers really together all along.
-            else if (now - pressedAt >= LongPress && (Sense is { } w ? w.Pinched > 0.6 : deepest < LeftTouch + 0.13))
+            else if (!doubted && now - pressedAt >= LongPress && (Sense is { } w ? w.Pinched > 0.6 : deepest < Together))
             {
                 acts.Add(new(HandActKind.RightClick, at)); left = false; right = true; reach.Clear();
             }
@@ -519,15 +613,16 @@ public sealed class HandPointer
             var (closed, strict) = Limits(now, p, scale);
             IReadOnlyList<HandAct> Press(PointD aim)
             {
-                if (now - lastDownAt < T.DoubleClick && D(aim, lastDown) < 8) aim = lastDown;
-                if (place != HandPlace.Target && Voted(now) is { } meant) aim = meant;
+                // The second click of a double click goes exactly where the first one went: Windows allows two pixels between them.
+                if (now - lastDownAt < T.DoubleClick && D(aim, lastDown) < 12) aim = lastDown;
+                else if (place != HandPlace.Target && Voted(now) is { } meant) aim = meant;
                 // On a button now, and on none back there: the owner just steered onto it. Going back would undo that and miss it.
                 else if (place == HandPlace.Target && aim != at && past.FindLast(q => q.At == aim).On != HandPlace.Target) aim = at;
                 triedAt = double.NegativeInfinity; if (tapped) unsure = false; if (!unsure) dip = false;
-                if (unsure) meantAt = aim; else { Go(aim); acts.Add(new(HandActKind.Pressed, at)); }
+                leapt = !tapped && Leapt(now); doubted = Second is { } asked && asked.Pinched < SecondSure.Agree; apartSince = false; surely = 0; if (doubted && tapped) { tapped = false; doubted = false; past.Clear(); return acts; } if (unsure || leapt || doubted) meantAt = aim; else { Go(aim); acts.Add(new(HandActKind.Pressed, at)); }
                 lastDown = Clamp(aim); lastDownAt = pressedAt = now; maybe = double.NaN;
                 if (tapped) { Click(acts); gaps.RemoveRange(0, gaps.Count - 1); }
-                else { var calm = gaps.Where(q => now - q.Time is > 0.12 and < 0.6).Select(q => q.Left).Order().ToList(); restGap = calm.Count > 0 ? calm[calm.Count / 2] : 1; left = true; sureBelow = closed; loose = 0; softly = double.NaN; deepest = li; lastTogether = now; apart = gaps.Where(q => now - q.Time <= 0.6).Select(q => q.Left).DefaultIfEmpty(1).Max(); drag = sent = false; held = default; if (place != HandPlace.Nothing) before = Most(now); }
+                else { var calm = Lately(now); restGap = calm.Count > 0 ? calm[calm.Count / 2] : 1; left = true; peak = 0; peaks = 0; sureBelow = closed; loose = 0; softly = double.NaN; deepest = li; lastTogether = now; apart = Widest(now, 0.6); drag = sent = false; held = default; if (place != HandPlace.Nothing) before = Most(now); }
                 past.Clear();
                 return acts;
             }
@@ -542,7 +637,10 @@ public sealed class HandPointer
             var easier = place == HandPlace.Target && now - triedAt > 0.1 && now - triedAt < T.Again && D(at, triedOn) < 80 ? T.Easier : 0;
             since = Math.Max(since, T.WobbleTwice > 0 ? Math.Min(li, wasLeft) : li); var wobble = now - letGoAt < T.WobbleTime && since - li < T.WobbleWide;
             if (li < closed) Why = Cut ? "edge" : wobble ? "wobble" : !FingersOut ? "other fingers" : FoldingNow(now) ? "folding" : "gap";
-            if (!Cut && !wobble && (Sense is not null ? Met() : FingersOut && !FoldingNow(now) && (Pinched(now, q => q.Left, closed + easier, strict + easier) || place == HandPlace.Target && (Meaning(now, closed) || Dipped(now)))))
+            // The second pinch of a double click: right after the first, and as near again. Fingers that only wobble as they part do not come back that far.
+            if (li > lastDeep + T.Again2) peaks++;
+            if (T.Again2 > 0 && Sense is null && !Cut && now - letGoAt < T.WobbleTime && peaks >= 2 && li < lastDeep + 0.05 && li < since - T.Again2 && wasLeft < since - 0.02 && FingersOut) return Press(lastDown);
+            if (!Cut && !wobble && (Sense is not null ? Met() : FingersOut && !FoldingNow(now) && (Pinched(now, closed + easier, strict + easier) || place == HandPlace.Target && (Meaning(now, closed) || Dipped(now)) || SecondMet())))
             {
                 // Pinching pushes the hand, so the click goes where the pointer was before the fingers moved.
                 var aim = Before(now, q => q.Left, opening: false);
@@ -571,7 +669,7 @@ public sealed class HandPointer
         }
         else reach.Clear();
         past.Add(new(now, at, li, ri, under, where));
-        past.RemoveAll(q => now - q.Time > 0.75);
+        while (now - past[0].Time > 0.75) past.RemoveAt(0);
         return acts;
     }
 
@@ -581,7 +679,16 @@ public sealed class HandPointer
         var best = at; var began = past.Count - 1;
         var edge = opening ? double.PositiveInfinity : double.NegativeInfinity;
         double first = past.Count > 0 ? gap(past[^1]) : 0; var level = 0;
-        for (var i = past.Count - 1; i >= 0; i--)
+        if (T.BackExact > 0 && !opening)
+        {
+            // Back over the pictures in which the fingers came closer. A resting gap wavers, and whoever looks further back for a wider one
+            // undoes the owner's last correction.
+            for (var i = past.Count - 1; i >= 0; i--)
+            {
+                var g = gap(past[i]); if (g > edge + 0.015) { edge = g; best = past[i].At; began = i; level = 0; } else if (++level >= (edge - first > 0.05 ? 2 : 4)) break;
+            }
+        }
+        else for (var i = past.Count - 1; i >= 0; i--)
         {
             var g = gap(past[i]);
             // Going back in time the gap grows until the pinch began. A small wobble does not end the search.
