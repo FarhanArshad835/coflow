@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Coflow.Core.Tests" />
+    <InternalsVisibleTo Include="handsim" />
   </ItemGroup>
 
 </Project>

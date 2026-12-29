@@ -99,7 +99,7 @@ static class Sweep
     // ---- all 21 joints at once, evenly spread ----
 
     /// <summary>Tendons tie neighbouring fingers together: one can not be a fist while the next one is straight, unless somebody holds it.</summary>
-    private static bool Natural(float[] a) { for (var f = 1; f < 3; f++) if (Math.Abs(a[5 + f * 3] - a[8 + f * 3]) > 60 || Math.Abs(a[6 + f * 3] - a[9 + f * 3]) > 70) return false; return Math.Abs(a[5] - a[8]) <= 85; }
+    public static bool Natural(float[] a) { for (var f = 1; f < 3; f++) if (Math.Abs(a[5 + f * 3] - a[8 + f * 3]) > 60 || Math.Abs(a[6 + f * 3] - a[9 + f * 3]) > 70) return false; return Math.Abs(a[5] - a[8]) <= 85; }
 
     /// <summary>What Coflow sees of a pose: eight measures. Two poses that agree in all of them within the tolerance are the same to it.</summary>
     private static uint Alike(PointD[] o, double tolerance)
@@ -122,15 +122,17 @@ static class Sweep
     /// </summary>
     public static void Spread(long from, long count, int more, HandTuning tuning, ParallelOptions par, string file, (double, double) cam)
     {
-        const int Block = 4096; const uint Mask = (1u << 28) - 1; double[] tolerances = [0.1, 0.15, 0.2]; var seen = tolerances.Select(_ => new byte[Mask + 1]).ToArray(); var all = new Tally(); var clock = Stopwatch.StartNew(); var told = 0.0; var stages = new List<object>();
-        void Report(string stage)
+        const int Block = 4096; const uint Mask = (1u << 28) - 1; double[] tolerances = [0.1, 0.15, 0.2]; var seen = tolerances.Select(_ => new byte[Mask + 1]).ToArray(); var all = new Tally(); var clock = Stopwatch.StartNew(); var stages = new List<object>(); long tried = 0, could = 0, apart = 0, wrong = 0, before = 0; var stage = 1; var coveredNow = 0.0; var over = false;
+        // For a progress bar: twice a second, how far it is. Written beside and put in place at once, so nobody ever reads half of it.
+        var live = new Thread(() => { while (true) { var end = over; try { File.WriteAllText(file + ".live.part", JsonSerializer.Serialize(new { stage, done = Interlocked.Read(ref tried), total = count, possible = Interlocked.Read(ref could), apart = Interlocked.Read(ref apart), wrong = Interlocked.Read(ref wrong), covered = coveredNow, seconds = clock.Elapsed.TotalSeconds, stageSeconds = clock.Elapsed.TotalSeconds - before / 1000.0, finished = end })); File.Move(file + ".live.part", file + ".live", true); } catch (IOException) { } catch (UnauthorizedAccessException) { } if (end) return; Thread.Sleep(500); } }) { IsBackground = true }; live.Start();
+        void Report(string name)
         {
             // The exam: fresh poses from much later in the sequence, which nobody tried. How many are of a kind that was tried already, and how many of a kind next to one?
             const int Fresh = 1 << 20; var known = new long[3]; var possible = 0L; Parallel.For(0, Fresh / Block, par, () => new long[4], (k, state, m) => { var arm = new Arm(1, new(55, cam.Item1, cam.Item2)); var easy = arm.Easily(); var g = new Sobol((1L << 31) + k * Block); var u = new float[21]; var a = new float[21]; for (var q = 0; q < Block; q++) { g.Next(u); for (var i = 0; i < 21; i++) a[i] = Arm.Every[i].Low + u[i] * (Arm.Every[i].High - Arm.Every[i].Low); arm.See(a, out _); if (!arm.Exists()) continue; m[3]++; for (var i = 0; i < 3; i++) if (seen[i][Alike(arm.Last, tolerances[i]) & Mask] > 0) m[i]++; } return m; }, m => { lock (stages) { for (var i = 0; i < 3; i++) known[i] += m[i]; possible += m[3]; } });
             var cover = tolerances.Select((t, i) => new { tolerance = t, kinds = Kinds(seen[i]), covered = Math.Round(100 * True(known[i] / (double)Math.Max(1, possible), Kinds(seen[i]) / (Mask + 1.0)), 3) }).ToArray();
             // Two kinds may share a place in the table. The fuller it is, the more fresh poses look known that are not: that is taken off.
             static double True(double known, double full) => Math.Max(0, (known - full) / (1 - full));
-            stages.Add(new { stage, seconds = Math.Round(clock.Elapsed.TotalSeconds), points = all.Points, valid = all.Valid, cover }); Console.WriteLine($"{clock.Elapsed.TotalMinutes,6:0.0} min {stage}: {all.Points:#,0} points, {all.Valid:#,0} possible, clicked {all.Clicks + all.Menus:#,0} of {all.Moves:#,0} natural ones apart; covered " + string.Join(", ", cover.Select(c => $"{c.covered:0.00}% within {c.tolerance}")));
+            coveredNow = cover[2].covered; stages.Add(new { stage = name, seconds = Math.Round(clock.Elapsed.TotalSeconds), points = all.Points, valid = all.Valid, cover }); Console.WriteLine($"{clock.Elapsed.TotalMinutes,6:0.0} min {name}: {all.Points:#,0} points, {all.Valid:#,0} possible, clicked {all.Clicks + all.Menus:#,0} of {all.Moves:#,0} natural ones apart; covered " + string.Join(", ", cover.Select(c => $"{c.covered:0.00}% within {c.tolerance}")));
             File.WriteAllText(file, JsonSerializer.Serialize(new { from, count, more, stages, all.Points, all.Overlap, all.Valid, all.Unnatural, all.Touch, all.Near, all.Moves, all.Clicks, all.Menus, all.Scrolls, all.OddMoves, all.OddClicks, all.Refined, all.RefinedMoves, all.RefinedClicks, all.Far, all.FarClicks, by = Enumerable.Range(0, 21).Select(j => new { joint = Arm.Every[j].Name, low = Arm.Every[j].Low, high = Arm.Every[j].High, moves = Enumerable.Range(0, 6).Select(k => all.By[j, k]), clicks = Enumerable.Range(6, 6).Select(k => all.By[j, k]) }) }));
         }
         void Pass(bool again)
@@ -138,7 +140,7 @@ static class Sweep
             // Powers of two, so that every report stands at a point where the spread is even.
             for (long a = 0, b = Math.Min(count, 1 << 21); a < count; a = b, b = Math.Min(count, b * 2))
             {
-                long start = a; Parallel.For(a / Block, (b + Block - 1) / Block, par, () => new Tally(), (k, _, mine) => { Whole(k * Block, (int)Math.Min(Block, count - k * Block), again, mine); return mine; }, mine => { lock (all) all.Add(mine); }); if (!again) Report("spread"); else if (b >= count) Report("refined");
+                long start = a; Parallel.For(a / Block, (b + Block - 1) / Block, par, () => new Tally(), (k, _, mine) => { long v = mine.Valid, a1 = mine.Moves, w = mine.Clicks + mine.Menus; Whole(k * Block, (int)Math.Min(Block, count - k * Block), again, mine); Interlocked.Add(ref tried, Math.Min(Block, count - k * Block)); Interlocked.Add(ref could, mine.Valid - v); Interlocked.Add(ref apart, mine.Moves - a1); Interlocked.Add(ref wrong, mine.Clicks + mine.Menus - w); return mine; }, mine => { lock (all) all.Add(mine); }); if (!again) Report("spread"); else if (b >= count) Report("refined");
             }
         }
         void Whole(long first, int n, bool again, Tally m)
@@ -164,6 +166,21 @@ static class Sweep
                 }
             }
         }
-        Pass(false); if (more > 0) Pass(true); Console.WriteLine("DONE");
+        Pass(false); if (more > 0) { before = clock.ElapsedMilliseconds; Interlocked.Exchange(ref tried, 0); stage = 2; Pass(true); } over = true; live.Join(); Console.WriteLine("DONE");
+    }
+
+    /// <summary>Some of the poses, evenly picked from the sequence, for looking at: the points, how far away they are, and what Coflow made of the movement there and back.</summary>
+    public static void Poses(int count, HandTuning tuning, string file)
+    {
+        var arm = new Arm(1, new(55)); var easy = arm.Easily(); var list = new List<object>(); var u = new float[21]; var goal = new float[21];
+        for (var k = 0; k < count; k++)
+        {
+            var at = (1L << 28) / count * k + 1; var g = new Sobol(at); do { g.Next(u); at++; for (var i = 0; i < 21; i++) goal[i] = Arm.Every[i].Low + u[i] * (Arm.Every[i].High - Arm.Every[i].Low); arm.See(goal, out _); } while (!arm.Exists() || !Natural(goal));
+            var see = arm.See(goal, out var apart).ToArray(); var (away, elbow) = arm.Depth(); var p = new HandPointer(new(0, 0, 1920, 1080), tuning) { Place = _ => HandPlace.Target }; PointD c = new(960, 540); double t = 0; var did = new List<string>(); var now = (float[])easy.Clone(); var least = 99f;
+            void Tick() { t += Picture; foreach (var e in p.Step(new HandFrame(t, arm.See(now, out var a)), c)) { c = e.At; if (e.Kind is HandActKind.LeftDown or HandActKind.RightClick or HandActKind.Wheel) did.Add(e.Kind.ToString()); } arm.See(now, out var b); least = Math.Min(least, b); }
+            for (var i = 0; i < 24; i++) Tick(); did.Clear(); least = 99; for (var w = 1; w <= 8; w++) { var q = w / 8f; q = q * q * q * (10 - 15 * q + 6 * q * q); for (var i = 0; i < 21; i++) now[i] = easy[i] + (goal[i] - easy[i]) * q; Tick(); } for (var i = 0; i < 5; i++) Tick(); for (var w = 7; w >= 0; w--) { var q = w / 8f; q = q * q * q * (10 - 15 * q + 6 * q * q); for (var i = 0; i < 21; i++) now[i] = easy[i] + (goal[i] - easy[i]) * q; Tick(); } for (var i = 0; i < 13; i++) Tick();
+            list.Add(new { number = at - 1, points = see.Select(o => new[] { Math.Round(o.X, 1), Math.Round(o.Y, 1) }), away = away.Select(a => Math.Round(a, 2)), elbow = new[] { elbow.X, elbow.Y }, gap = Math.Round(apart - Skin, 1), least = Math.Round(least - Skin, 1), did, angles = goal.Select(a => Math.Round(a)) });
+        }
+        File.WriteAllText(file, JsonSerializer.Serialize(list)); Console.WriteLine($"{list.Count} poses");
     }
 }

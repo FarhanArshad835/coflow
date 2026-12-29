@@ -106,6 +106,10 @@ sealed class Arm
     {
         var a = new float[21]; (a[0], a[1], a[2], a[3], a[4]) = ((float)Rest[Sweep], (float)Rest[Lift], (float)Rest[Dev], (float)Rest[Ext], roll); for (var f = 1; f < 5; f++) (a[2 + f * 3], a[3 + f * 3]) = Easy(f, (float)Rest[Curl]); (a[17], a[18], a[19], a[20]) = (0, 4, 14, 16); return a;
     }
+    /// <summary>How far from the camera each point of it is, and where the elbow lies in the picture. For drawing.</summary>
+    public (float[] Away, PointD Elbow) Depth() => ([.. joints.Select(j => Vector3.Dot(j * scale - eye, ahead))], Eye(default));
+    /// <summary>Thumb and index finger where they meet; every other joint stays as it is.</summary>
+    public static void Pinch(float[] a) { (a[5], a[6], a[7]) = (Meet.Mcp, Meet.Pip, Meet.Side); (a[17], a[18], a[19], a[20]) = (Meet.T.Side, Meet.T.Cmc, Meet.T.Mcp, Meet.T.Ip); }
     /// <summary>The picture last seen.</summary>
     public PointD[] Last => seen;
     private readonly double[] turned = new double[5];

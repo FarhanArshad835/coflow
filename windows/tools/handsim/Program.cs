@@ -74,6 +74,10 @@ if (arg.TryGetValue("spread", out var wide))
     // spread=out.json points=2^27: whole hands, all 21 joints at once, evenly spread over everything a hand can do. more: how many to try around a pose that was the only one of its kind.
     if (brain is not null) { Sweep.Net = new HandSense(brain); Sweep.Agree = Arg("agree", 0.2); Sweep.Clear = Arg("clear", 0); } Sweep.Spread((long)Arg("first", 0), (long)Arg("points", 1 << 22), (int)Arg("more", 4), Make(given), par, wide, (Arg("along", 0), Arg("across", 0))); return;
 }
+if (arg.TryGetValue("kinds", out var kinds3)) { Actions.Kinds((int)Arg("count", 200000), kinds3); return; }
+if (arg.ContainsKey("whynot")) { Actions.Why((int)Arg("points", 1 << 18), Make(given)); return; }
+if (arg.TryGetValue("actions", out var acted)) { Actions.Run((long)Arg("points", 1 << 20), Make(given), par, acted); return; }
+if (arg.TryGetValue("poses", out var some)) { Sweep.Poses((int)Arg("count", 20), Make(given), some); return; }
 if (arg.TryGetValue("sobolcheck", out var points))
 {
     // The first points for comparing with another program, and the promise: every combination of lower and upper halves exactly once.

@@ -68,8 +68,13 @@ public sealed class HandPointer
     /// The other fingers became another shape while thumb and index finger came nearer: a hand that lets go of something, or becomes a claw. In a
     /// pinch they stay as they are. Until the hand has settled in its new shape, where the fingers rested before says nothing.
     /// </summary>
-    private double reshapedAt = double.NegativeInfinity;
-    private bool Reshaped(double now) { if (T.Reshape <= 0) return false; double least = double.PositiveInfinity, most = 0; foreach (var f in folds) if (now - f.Time <= 0.35) { least = Math.Min(least, f.Out); most = Math.Max(most, f.Out); } if (most - least > T.Reshape) reshapedAt = now; return now - reshapedAt < 0.6; }
+    /// <summary>
+    /// A hand that leans toward the camera looks folded and is not. What tells: its shape stays the same, and thumb and index finger are far apart
+    /// before they meet. A fist forms quickly, and its thumb lies on the fingers.
+    /// </summary>
+    private bool Settled(double now) { if (T.Settled <= 0 || now - stirredAt < 0.6 || reaches < T.NoFist) return false; var some = Lately(now); return some.Count >= 4 && some[some.Count / 2] >= T.Settled; }
+    private double reshapedAt = double.NegativeInfinity, stirredAt = double.NegativeInfinity;
+    private bool Reshaped(double now) { double least = double.PositiveInfinity, most = 0; foreach (var f in folds) if (now - f.Time <= 0.35) { least = Math.Min(least, f.Out); most = Math.Max(most, f.Out); } if (T.Reshape > 0 && most - least > T.Reshape) reshapedAt = now; if (most - least > T.SettledBy) stirredAt = now; return now - reshapedAt < 0.6; }
     private bool FoldingNow(double now) => Unfolded < T.Kept * Most(now);
 
     private enum Pose { Rest, Move, Scroll }
@@ -173,11 +178,13 @@ public sealed class HandPointer
     /// How straight this hand's open fingers look, as the camera sees them. From the front of the hand or from above the wrist they look half
     /// folded when they are not, so what counts as a fist goes by this and not by one number for every angle.
     /// </summary>
-    private double open = 1.2;
+    private double open = 1.2, reaches;
     private double Seen => T.AngleKnown > 0 ? Math.Clamp(open / 1.2, Math.Min(1, T.AngleLeast), 1) : 1;
 
     /// <summary>The hand has the pointer.</summary>
     public bool Armed { get; private set; }
+    /// <summary>An open hand that points: no fist, and no two fingers. For the checks.</summary>
+    internal bool Pointing => Armed && mode == Pose.Move;
     public bool Holding => left && !unsure && !leapt && !doubted;
     /// <summary>The fingers may be pinching. Not shown: it may still be nothing.</summary>
     public bool Maybe => left && (unsure || leapt || doubted);
@@ -403,7 +410,8 @@ public sealed class HandPointer
         var dt = Math.Clamp(now - last, 0.005, 0.1);
         last = seen = now;
 
-        var scale = D(p[0], p[9]);
+        // A hand that leans toward the camera shows a short palm, and every distance measured by it comes out too long. Then its width is the better measure.
+        var scale = Math.Max(D(p[0], p[9]), T.PalmWide * D(p[5], p[17]));
         if (scale < 1) return [];
         size = size == 0 || !Armed ? scale : size + 0.1 * (scale - size);
         PointD palm = new((p[0].X + p[5].X + p[9].X + p[13].X + p[17].X) / 5, (p[0].Y + p[5].Y + p[9].Y + p[13].Y + p[17].Y) / 5);
@@ -426,7 +434,7 @@ public sealed class HandPointer
         bool Up(int tip, int mid, double by) => D(p[0], p[tip]) > by * D(p[0], p[mid]);
         bool index = Up(8, 6, 1.12), middle = Up(12, 10, 1.12), ring = Up(16, 14, 1.12);
         // A relaxed hand is half bent and still points. Only fingers that are really folded let go, or scroll with the other two out.
-        double Long(int tip, int mid) => D(p[0], p[tip]) / Math.Max(1, D(p[0], p[mid])); var straight = Math.Max(Long(16, 14), Long(20, 18));
+        double Long(int tip, int mid) => D(p[0], p[tip]) / Math.Max(1, D(p[0], p[mid])); var straight = reaches = Math.Max(Long(16, 14), Long(20, 18));
         if (T.AngleKnown > 0 && Armed && mode == Pose.Move) open += (straight > open ? 0.3 : Math.Min(1, dt / 5)) * (straight - open);
         var pose = straight > T.Folded * Seen ? Pose.Move : (T.AngleKnown > 0 ? Math.Min(Long(8, 6), Long(12, 10)) > Math.Max(0.9, straight + T.TwoOut) : index && middle) ? Pose.Scroll : Pose.Rest;
         // The call sign. The three middle fingers are folded, so it is no pointing hand, and the pointer stays where it is.
@@ -550,7 +558,7 @@ public sealed class HandPointer
             // The menu is open. Nothing moves until the fingers part, so it opens under a quiet pointer.
             if (Sense is { } c ? c.Pinched < 0.3 : li > Math.Max(T.Relaxed, LeftTouch + T.Part) && wasLeft > T.Relaxed) { right = false; past.Clear(); gaps.RemoveRange(0, gaps.Count - 1); }
         }
-        else if (mode == Pose.Move)
+        else if (mode == Pose.Move || mode == Pose.Rest && Settled(now))
         {
             where = at; var place = under = Place?.Invoke(at) ?? HandPlace.Unknown;
             // The fingers met, says the network, and they were apart since the last time.
@@ -589,11 +597,11 @@ public sealed class HandPointer
             // A closing fist also brings the thumb to the index finger, and so does one that opens. The other fingers tell.
             var easier = place == HandPlace.Target && now - triedAt > 0.1 && now - triedAt < T.Again && D(at, triedOn) < 80 ? T.Easier : 0;
             since = Math.Max(since, T.WobbleTwice > 0 ? Math.Min(li, wasLeft) : li); var wobble = now - letGoAt < T.WobbleTime && since - li < T.WobbleWide;
-            if (li < closed) Why = Cut ? "edge" : wobble ? "wobble" : !FingersOut ? "other fingers" : FoldingNow(now) ? "folding" : "gap";
+            if (li < closed) Why = Cut ? "edge" : wobble ? "wobble" : !FingersOut && !Settled(now) ? "other fingers" : FoldingNow(now) ? "folding" : "gap";
             // The second pinch of a double click: right after the first, and as near again. Fingers that only wobble as they part do not come back that far.
             if (li > lastDeep + T.Again2) peaks++;
             if (T.Again2 > 0 && Sense is null && !Cut && now - letGoAt < T.WobbleTime && peaks >= 2 && li < lastDeep + 0.05 && li < since - T.Again2 && wasLeft < since - 0.02 && FingersOut) return Press(lastDown);
-            if (!Cut && !wobble && (Sense is not null ? Met() : FingersOut && !FoldingNow(now) && (Pinched(now, closed + easier, strict + easier) || place == HandPlace.Target && (Meaning(now, closed) || Dipped(now)) || SecondMet())))
+            if (!Cut && !wobble && (Sense is not null ? Met() : (FingersOut || Settled(now)) && !FoldingNow(now) && (Pinched(now, closed + easier, strict + easier) || place == HandPlace.Target && (Meaning(now, closed) || Dipped(now)) || SecondMet())))
             {
                 // Pinching pushes the hand, so the click goes where the pointer was before the fingers moved.
                 var aim = Before(now, q => q.Left, opening: false);

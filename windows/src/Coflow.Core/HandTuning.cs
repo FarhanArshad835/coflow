@@ -106,6 +106,14 @@ public sealed class HandTuning
     public double LeapWhole { get; set; } = 0.101;
     /// <summary>1: the quick step down (StepLimit) counts only for a hand at rest. Hands that move while their owner talks open and close too.</summary>
     public double StepStill { get; set; } = 1;
+    /// <summary>A hand that looks folded still pinches when its shape is steady and its thumb and index finger were at least this far apart. 0 is off.</summary>
+    public double Settled { get; set; } = 0.45;
+    /// <summary>And steady means: the other fingertips have not moved more than this against the palm for the last 0.6 seconds.</summary>
+    public double SettledBy { get; set; } = 0.04;
+    /// <summary>A real fist never reaches this far, however it is turned: it does not pinch.</summary>
+    public double NoFist { get; set; } = 0.74;
+    /// <summary>A palm is longer than this many times its width. When it looks shorter, its width measures the hand. 0 is off.</summary>
+    public double PalmWide { get; set; } = 0.9;
     /// <summary>A half closed pinch counts only while the other fingertips keep their distance from the palm, give or take this much (hand sizes). 0 is off.</summary>
     public double Reshape { get; set; } = 0.12;
     /// <summary>A quick double click: the fingers part by this much and come back to where they touched. Neither has to wait for a wide opening. 0 is off.</summary>
