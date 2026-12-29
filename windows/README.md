@@ -79,6 +79,8 @@ Rest your elbow on the desk or on the chair's armrest, 40 to 70 cm from the came
 | Fist | Lets go, so you can move your hand back. |
 | Thumb and little finger out, like a phone | Coflow listens. |
 
+How the rules were found, with millions of simulated hands and then a real one: [docs/hand-mouse-research.md](docs/hand-mouse-research.md).
+
 Your real mouse and keyboard always take over. The hand mouse learns how you move and how closely your fingers touch. If the camera stops (lid closed, another app), it comes back by itself.
 
 ## Install and update
