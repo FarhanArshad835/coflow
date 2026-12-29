@@ -11,9 +11,9 @@ var given = arg.TryGetValue("set", out var file) ? JsonSerializer.Deserialize<Di
 double Pace(int i) => speed * (Desk(i) ? 1.5 : 1); double[]? Curve(int i) => Desk(i) ? null : curve;
 var par = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, (int)Arg("threads", Environment.ProcessorCount - 4)) };
 
-Sim.Stick = arg.ContainsKey("stick"); var brain = arg.TryGetValue("net", out var netFile) ? File.ReadAllText(netFile) : null;
+Sim.Stick = arg.ContainsKey("stick"); Sim.Lessons = arg.ContainsKey("export"); var brain = arg.TryGetValue("net", out var netFile) ? File.ReadAllText(netFile) : null;
 // A set may also say how the network is used: Agree and Alone beside the rules, or Only 1 without them. Without any of these it is not asked.
-Sim With(Sim s, IReadOnlyDictionary<string, double> set) { if (brain is null) return s; if (set.ContainsKey("Only")) s.Sense = new HandSense(brain); else if (set.ContainsKey("Agree")) s.Second = (new HandSense(brain), set["Agree"], set["Alone"]); return s; }
+Sim With(Sim s, IReadOnlyDictionary<string, double> set) { if (brain is null) return s; if (set.ContainsKey("Only")) s.Sense = new HandSense(brain); else if (set.ContainsKey("Agree")) s.Second = (new HandSense(brain), set["Agree"], set.GetValueOrDefault("Alone", 2), set.GetValueOrDefault("Clear", 0)); return s; }
 
 if (arg.ContainsKey("shapes"))
 {

@@ -4,7 +4,7 @@ import json, sys, time
 import numpy as np, torch, torch.nn as nn
 
 out, seconds, hidden, test, lessons = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5:]
-dev = 'cuda' if torch.cuda.is_available() else 'cpu'; torch.manual_seed(1); torch.backends.cudnn.benchmark = True; LONG, SKIP, BATCH = 320, 24, 768
+dev = 'cuda' if torch.cuda.is_available() else 'cpu'; torch.manual_seed(1); torch.backends.cudnn.benchmark = True; LONG, SKIP, BATCH = 640, 24, 448
 
 def read(path):
     with open(path, 'rb') as f:

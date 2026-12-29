@@ -112,8 +112,9 @@ public sealed class HandPointer
     /// nothing clicks. Above Alone, twice, it is sure of one that the rules did not see.
     /// </summary>
     public HandSense? Second { get; set; }
-    public (double Agree, double Alone) SecondSure { get; set; } = (0.2, 0.9);
-    private bool doubted, apartSince; private int surely;
+    // Clear is the same as Agree for a hand at rest: there the rules know better how loosely this owner pinches.
+    public (double Agree, double Alone, double Clear) SecondSure { get; set; } = (0.2, 2, 0);
+    private double doubtLimit; private bool doubted, apartSince; private int surely;
     private bool SecondMet() { if (Second is not { } n) return false; if (n.Pinched < 0.3) apartSince = true; surely = n.Pinched >= SecondSure.Alone ? surely + 1 : 0; if (!apartSince || surely < 2) return false; tapped = unsure = dip = false; rested = 1; return true; }
     /// <summary>How sure the network must be that the fingers met: over a button, where nobody knows, and over nothing.</summary>
     public (double Button, double Unknown, double Nothing) Sureness { get; set; } = (0.5, 0.65, 0.8);
@@ -538,7 +539,7 @@ public sealed class HandPointer
             // Many people part them only a little, and then rest. Not far, but it lasts: that is letting go too.
             if (Sense is null && li > deepest + Math.Max(T.SoftLeast, T.SoftShare * (apart - deepest))) { if (double.IsNaN(softly)) softly = now; } else softly = double.NaN;
             if (!double.IsNaN(softly) && now - softly >= T.SoftTime) loose = 9;
-            if (doubted && Second is { } later && later.Pinched >= SecondSure.Agree) { doubted = false; if (!unsure && !leapt) { Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } }
+            if (doubted && Second is { } later && later.Pinched >= doubtLimit) { doubted = false; if (!unsure && !leapt) { Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } }
             if (leapt && now - pressedAt >= T.LeapTime && loose == 0) { leapt = false; if (!unsure && !doubted) { Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } }
             // The steadied gap decides: one shaky picture must not turn a resting hand into a held button.
             if (unsure && !leapt && !doubted && (dip ? li < T.Touching && wasLeft < T.Touching : deepest < sureBelow - 0.02)) { unsure = dip = false; Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); }
@@ -619,7 +620,7 @@ public sealed class HandPointer
                 // On a button now, and on none back there: the owner just steered onto it. Going back would undo that and miss it.
                 else if (place == HandPlace.Target && aim != at && past.FindLast(q => q.At == aim).On != HandPlace.Target) aim = at;
                 triedAt = double.NegativeInfinity; if (tapped) unsure = false; if (!unsure) dip = false;
-                leapt = !tapped && Leapt(now); doubted = Second is { } asked && asked.Pinched < SecondSure.Agree; apartSince = false; surely = 0; if (doubted && tapped) { tapped = false; doubted = false; past.Clear(); return acts; } if (unsure || leapt || doubted) meantAt = aim; else { Go(aim); acts.Add(new(HandActKind.Pressed, at)); }
+                leapt = !tapped && Leapt(now); doubted = Second is { } asked && asked.Pinched < (!Still(now) ? SecondSure.Agree : SecondSure.Clear); doubtLimit = !Still(now) ? SecondSure.Agree : SecondSure.Clear; apartSince = false; surely = 0; if (doubted && tapped) { tapped = false; doubted = false; past.Clear(); return acts; } if (unsure || leapt || doubted) meantAt = aim; else { Go(aim); acts.Add(new(HandActKind.Pressed, at)); }
                 lastDown = Clamp(aim); lastDownAt = pressedAt = now; maybe = double.NaN;
                 if (tapped) { Click(acts); gaps.RemoveRange(0, gaps.Count - 1); }
                 else { var calm = Lately(now); restGap = calm.Count > 0 ? calm[calm.Count / 2] : 1; left = true; peak = 0; peaks = 0; sureBelow = closed; loose = 0; softly = double.NaN; deepest = li; lastTogether = now; apart = Widest(now, 0.6); drag = sent = false; held = default; if (place != HandPlace.Nothing) before = Most(now); }

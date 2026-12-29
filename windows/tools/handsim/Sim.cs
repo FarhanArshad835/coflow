@@ -55,10 +55,12 @@ sealed class Sim
         wide = Apart(arm.See(q, 0, fist, 0)); met = Apart(arm.See(q, 1, fist, 0));
         p = new(Whole, tuning) { Speed = speed, Place = desk.Place, Help = desk.Help, OnDesk = onDesk, Fingers = onDesk }; p.Gains.Load(curve);
     }
+    /// <summary>For teaching: more quick taps, double clicks and resting fingers than people really have.</summary>
+    public static bool Lessons;
     public Person Who => who;
     /// <summary>For teaching: every picture, and what the hand really did in it. 0 open, 1 pinched, 2 folded, 255 on the way.</summary>
     public Action<PointD[]?, double, byte>? Record;
-    public HandSense? Sense { set => p.Sense = value; } public (HandSense? Net, double Agree, double Alone) Second { set { p.Second = value.Net; p.SecondSure = (value.Agree, value.Alone); } }
+    public HandSense? Sense { set => p.Sense = value; } public (HandSense? Net, double Agree, double Alone, double Clear) Second { set { p.Second = value.Net; p.SecondSure = (value.Agree, value.Alone, value.Clear); } }
     private double G() => r.Gauss(); private double U(double a, double b) => a + (b - a) * r.NextDouble(); private double L(double a, double b) => a * Math.Pow(b / a, r.NextDouble()); private bool Often(double share) => r.NextDouble() < share;
     private static double D(PointD a, PointD b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
     private static double Apart(PointD[] o) => D(o[4], o[8]) / D(o[0], o[9]);
@@ -106,7 +108,7 @@ sealed class Sim
         double ox = x, oy = y; x += shake; y += 0.7 * shake; if (pinching) wander = 0.95 * wander + 0.0025 * G(); else if (!gone) { wander = Math.Max(0.95 * wander + 0.007 * G(), who.Touch + 0.07 - gap); }
         var seen = double.IsNaN(odd) ? Math.Max(0.01, gap + slow + wander) : odd; var points = gone || lostFor > 0 ? null : Points(seen); x = ox; y = oy;
         if (points is not null) { var there = false; foreach (var o in points) if (o.X is >= -60 and <= 1340 && o.Y is >= -60 and <= 780) { there = true; break; } if (!there) points = null; }
-        Record?.Invoke(points, dt, fist[1] > 0.5 || fist[2] > 0.5 ? (byte)2 : fist[1] > 0.15 || fist[2] > 0.15 ? (byte)255 : !pinching || squeeze < 0.3 ? (byte)0 : squeeze >= 0.9 ? (byte)1 : (byte)255);
+        Record?.Invoke(points, dt, fist[1] > 0.5 || fist[2] > 0.5 ? (byte)2 : fist[1] > 0.15 || fist[2] > 0.15 ? (byte)255 : !pinching || squeeze < 0.25 ? (byte)0 : squeeze >= 0.7 ? (byte)1 : (byte)255);
         p.Cut = points is not null && (Edge(points[4]) || Edge(points[8]));
         desk.Watch(t, steering ? cursor : null, r);
         foreach (var a in p.Step(new HandFrame(t, points), cursor)) { cursor = a.At; if (a.Kind != HandActKind.Move) acts.Add((t, a)); }
@@ -184,8 +186,8 @@ sealed class Sim
         double g0 = gap, was = 0, px = -Math.Cos(who.PushWay) * who.Push * back, py = -Math.Sin(who.PushWay) * who.Push * back; parted = t;
         Ease(seconds, u => { gap = g0 + (to - g0) * u; x += px * (u - was); y += py * (u - was); was = u; squeeze = 1 - u; }); pinching = false;
     }
-    /// <summary>A pinch that is meant touches. What the camera measures then differs a little each time.</summary>
-    private double Near() => Math.Max(0.02, Math.Min(gap - 0.05, who.Touch + who.Depth * G()));
+    /// <summary>A pinch that is meant touches, but some people are lazy: their fingers come close, quickly, and part again. The owner's own did, from 0.60 to 0.34.</summary>
+    private double Near() { var touch = who.Touch + who.Depth * G(); var room = gap - touch; if (room > 0.2 && Often(who.Loose)) touch += U(0.02, Math.Min(0.16, room - 0.16)); return Math.Max(0.02, Math.Min(gap - 0.05, touch)); }
     /// <summary>How far apart the fingers go afterwards.</summary>
     private double Opens(double shut) => Often(who.Shy) ? Math.Max(shut + 0.1, Math.Min(who.Rest, shut + U(0.12, 0.22))) : Math.Max(shut + 0.1, who.Rest * U(0.95, 1.3));
     private double Held() => Often(who.Long) ? U(0.6, 1.8) : Math.Clamp(0.13 * Math.Exp(0.5 * G()), 0.03, 0.5);
@@ -216,7 +218,7 @@ sealed class Sim
         {
             // Each thing has chances of its own, so another set of limits meets the same hand doing the same.
             r = new Dice(seed * 1000003L + i * 101); acts.Clear(); Ready(); if (!p.Armed) { all.Add(new(Did.Steer, "no pointer", 1, 0, [], i)); continue; }
-            acts.Clear(); Trace?.Add((t, -2, cursor, $"#{i}")); var z = r.NextDouble();
+            acts.Clear(); Trace?.Add((t, -2, cursor, $"#{i}")); var z = r.NextDouble(); if (Lessons && Often(0.3)) z = Often(0.4) ? 0.5 + 0.049 * z : Often(0.4) ? 0.55 + 0.069 * z : 0.82 + 0.039 * z;
             all.Add(z < 0.40 ? Click(i, Did.Click) : z < 0.49 ? Click(i, Did.Unknown) : z < 0.55 ? Click(i, Did.Tap) : z < 0.62 ? Twice(i) : z < 0.66 ? Menu(i) : z < 0.74 ? Carry(i) : z < 0.78 ? Wheel(i) : Nothing(i, z < 0.82 ? Did.Relax : z < 0.86 ? Did.Hover : z < 0.90 ? Did.Fist : z < 0.925 ? Did.Wave : z < 0.95 ? Did.Leave : z < 0.975 ? Did.Tilt : Did.Talk));
         }
         return all;
@@ -304,7 +306,7 @@ sealed class Sim
         acts.Clear(); switch (did)
         {
             case Did.Relax: Gap(U(0.7, 1.05), 0.2); Hold(U(0.2, 1)); Gap(lull, L(0.06, 0.7)); if (Often(0.5)) Move(U(-0.6, 0.6), U(-0.4, 0.4), U(0.3, 0.8)); Hold(U(0.6, 2)); break;
-            case Did.Hover: { var g = Math.Max(who.Touch + 0.08, U(0.24, 0.42)); Gap(g, L(0.08, 0.5)); for (var n = 2 + r.Next(4); n > 0; n--) { if (Often(0.6)) Move(U(-0.25, 0.25), U(-0.2, 0.2), U(0.2, 0.6)); Hold(U(0.2, 1)); g = Math.Clamp(g + 0.03 * G(), Math.Max(who.Touch + 0.08, 0.24), 0.46); if (Often(0.3)) Gap(U(0.4, 0.8), L(0.08, 0.4)); Gap(g, L(0.07, 0.8)); } break; }
+            case Did.Hover: { if (Often(0.12)) { Gap(Math.Max(who.Touch + 0.06, U(0.25, 0.4)), 0.4); for (var n = 6 + r.Next(10); n > 0; n--) { if (Often(0.5)) Move(U(-0.3, 0.3), U(-0.2, 0.2), U(0.3, 0.8)); Hold(U(0.5, 1.5)); } } var g = Math.Max(who.Touch + 0.08, U(0.24, 0.42)); Gap(g, L(0.08, 0.5)); for (var n = 2 + r.Next(4); n > 0; n--) { if (Often(0.6)) Move(U(-0.25, 0.25), U(-0.2, 0.2), U(0.2, 0.6)); Hold(U(0.2, 1)); g = Math.Clamp(g + 0.03 * G(), Math.Max(who.Touch + 0.08, 0.24), 0.46); if (Often(0.3)) Gap(U(0.4, 0.8), L(0.08, 0.4)); Gap(g, L(0.07, 0.8)); } break; }
             case Did.Fist: { var way = r.NextDouble() * 6.28; Clutch(Math.Cos(way), Math.Sin(way)); break; }
             case Did.Wave: for (var n = 3 + r.Next(5); n > 0; n--) { var sp = U(0.4, 1.1) * (n % 2 == 0 ? 1 : -1); gap = Math.Max(who.Touch + 0.12, gap + 0.06 * G()); Move(sp, 0.1 * G(), U(0.13, 0.3)); } break;
             case Did.Leave: { double way = r.NextDouble() * 6.28; noisy = 3; Move(1.5 * Math.Cos(way), 1.5 * Math.Sin(way), 0.35); gone = true; Hold(U(0.1, 1.5)); gone = false; gap = Math.Max(who.Touch + 0.13, U(0.3, 0.9)); Move(-1.5 * Math.Cos(way), -1.5 * Math.Sin(way), U(0.3, 0.6)); noisy = 1; break; }
