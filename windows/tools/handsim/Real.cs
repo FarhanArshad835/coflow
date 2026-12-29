@@ -46,6 +46,19 @@ static class Real
         }
     }
 
+    /// <summary>The last recording from a moment on, picture by picture: the gap, and why a near pinch does not count.</summary>
+    public static void Why(string folder, HandTuning tuning, double from, double seconds, int every)
+    {
+        var t = Load(folder)[^1]; var p = new HandPointer(new(0, 0, 1920, 1080), tuning); var place = HandPlace.Unknown; p.Place = _ => place; var owner = 0; var zero = t.Shots[0].Time; var n = 0; double D(PointD a, PointD b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+        foreach (var s in t.Shots)
+        {
+            while (owner < t.Owner.Count && t.Owner[owner].Time <= s.Time) p.Yield(t.Owner[owner++].Time, 0.8);
+            place = s.Place; p.Cut = s.Points is not null && HandWatch.Cut(s.Points, s.Width, s.Height); var acts = p.Step(new HandFrame(s.Time, s.Points), s.At); var at = s.Time - zero; if (at < from || at > from + seconds || s.Points is not { } q) continue;
+            var did = string.Join(",", acts.Where(a => a.Kind != HandActKind.Move).Select(a => a.Kind)); if (n++ % every != 0 && did == "") continue; var size = Math.Max(D(q[0], q[9]), tuning.PalmWide * D(q[5], q[17])); double L(int a, int b) => D(q[0], q[a]) / D(q[0], q[b]);
+            Console.WriteLine($"{at,7:0.00} gap {D(q[4], q[8]) / size:0.00} {new string('#', (int)Math.Min(24, 24 * D(q[4], q[8]) / size)),-24} straight: index {L(8, 6):0.00} middle {L(12, 10):0.00} ring {L(16, 14):0.00} little {L(20, 18):0.00}  {(p.Armed ? "pointer" : "-      ")} {(p.Cut ? "CUT " : "")}{place,-7} {p.Why,-13} {did}");
+        }
+    }
+
     /// <summary>What the small view in the corner would have said, how long, and how often it changed.</summary>
     public static void Watch(string folder)
     {

@@ -76,7 +76,7 @@ if (arg.TryGetValue("spread", out var wide))
 }
 if (arg.TryGetValue("kinds", out var kinds3)) { Actions.Kinds((int)Arg("count", 200000), kinds3); return; }
 // real=folder: the owner's own recordings. watch: what the small view in the corner would have said.
-if (arg.TryGetValue("real", out var own)) { var kept0 = own == "" ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Coflow", "hand", "recordings") : own; if (arg.ContainsKey("replay")) Real.Replay(kept0, Make(given)); else Real.Watch(kept0); return; }
+if (arg.TryGetValue("real", out var own)) { var kept0 = own == "" ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Coflow", "hand", "recordings") : own; if (arg.ContainsKey("why")) Real.Why(kept0, Make(given), Arg("why", 0), Arg("for", 10), (int)Arg("every", 5)); else if (arg.ContainsKey("replay")) Real.Replay(kept0, Make(given)); else Real.Watch(kept0); return; }
 if (arg.ContainsKey("hour")) { Day.Report((int)Arg("people", 1000), first, Make(given), brain is null ? null : new HandSense(brain), Arg("agree", 0.2), Arg("clear", 0), par, arg.GetValueOrDefault("out"), arg.GetValueOrDefault("name", "an hour at the computer")); return; }
 if (arg.ContainsKey("whynot")) { Actions.Why((int)Arg("points", 1 << 18), Make(given)); return; }
 if (arg.TryGetValue("actions", out var acted)) { Actions.Run((long)Arg("points", 1 << 20), Make(given), par, acted); return; }
