@@ -41,9 +41,10 @@ public sealed class HandWatch
     /// what it cannot see. In the owner's first recording the gap between the fingers jumped nine times more while the wrist was below the picture,
     /// and that made 8 clicks in 5 seconds which nobody meant. Tips count a little earlier: a guess likes to stop just inside.
     /// </summary>
-    public static bool Cut(IReadOnlyList<PointD> p, double w, double h)
+    /// <param name="last">8: what a pinch with the index finger needs. 12: with the middle finger too.</param>
+    public static bool Cut(IReadOnlyList<PointD> p, double w, double h, int last = 8)
     {
-        for (var i = 0; i <= 8; i++) { double x = p[i].X / w, y = p[i].Y / h, room = i is 4 or 8 ? 0.01 : 0; if (x < room || x > 1 - room || y < room || y > 1 - room) return true; }
+        for (var i = 0; i <= last; i++) { double x = p[i].X / w, y = p[i].Y / h, room = i is 4 or 8 or 12 ? 0.01 : 0; if (x < room || x > 1 - room || y < room || y > 1 - room) return true; }
         return false;
     }
 

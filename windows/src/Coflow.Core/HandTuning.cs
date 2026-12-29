@@ -132,6 +132,14 @@ public sealed class HandTuning
     /// <summary>Two fingers scroll when they look this much straighter than the two folded ones, from whatever angle.</summary>
     public double TwoOut { get; set; } = 0.28;
     public double LongPress { get; set; } = 2.0;
+    /// <summary>
+    /// Thumb and middle finger this close, and the index finger this much further from the thumb: a right-click. From ten the owner made on
+    /// purpose: 0.03 to 0.21, with the index finger at 0.4 to 0.5. In 8 other minutes of their real use it never came to that. 0 is off.
+    /// </summary>
+    public double Middle { get; set; } = 0.22;
+    public double MiddleLead { get; set; } = 0.16;
+    /// <summary>The fingers are apart again this much further. Between two pinches the owner opens them only to 0.28.</summary>
+    public double MiddleBack { get; set; } = 0.05;
     public double Drift { get; set; } = 0.1839;
     public double LeftTouch { get; set; } = 0.22;
 }

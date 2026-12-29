@@ -331,7 +331,7 @@ internal sealed class HandMouse : IDisposable
                 var at = was && Math.Abs(real.X - sent.X) + Math.Abs(real.Y - sent.Y) <= 3 ? glide.At(double.MaxValue) : real;
                 if (HandOther.Touch is { } touch) pointer.LeftTouch = touch;
                 // At the edge of the picture the model guesses the fingertips it cannot see, and guessed ones like to touch.
-                pointer.Cut = points is not null && HandWatch.Cut(points, p.Value.Width, p.Value.Height);
+                pointer.Cut = points is not null && HandWatch.Cut(points, p.Value.Width, p.Value.Height); pointer.CutMiddle = points is not null && HandWatch.Cut(points, p.Value.Width, p.Value.Height, 12);
                 from = at; var acts = pointer.Step(new HandFrame(p.Value.Time, points), at);
                 if (pointer.Armed && !was || at == real) { glide.Reset(real); sent = real; }
                 Do(acts);

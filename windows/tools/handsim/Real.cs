@@ -33,15 +33,15 @@ static class Real
             var zero = t.Shots[0].Time; var real = t.Deeds.Where(d => d.Kind == "LeftDown").Select(d => d.Time).ToList(); Console.WriteLine($"{t.Name}: {t.Shots.Count(s => s.Points is not null) / 1800.0:0.0} min with a hand; clicked then: {real.Count}");
             foreach (var (name, cut) in new (string, Func<Shot, bool>)[] { ("as recorded", s => (s.Flags & 4) != 0), ("nothing cut off", s => HandWatch.Cut(s.Points!, s.Width, s.Height)) })
             {
-                var desk = new RectD(0, 0, 1920, 1080); var p = new HandPointer(desk, tuning); var place = HandPlace.Unknown; p.Place = _ => place; var clicks = new List<double>(); var pressed = 0; var steered = 0; var owner = 0;
+                var desk = new RectD(0, 0, 1920, 1080); var p = new HandPointer(desk, tuning); var place = HandPlace.Unknown; p.Place = _ => place; var clicks = new List<double>(); var menus = new List<double>(); var pressed = 0; var steered = 0; var owner = 0;
                 foreach (var s in t.Shots)
                 {
                     while (owner < t.Owner.Count && t.Owner[owner].Time <= s.Time) p.Yield(t.Owner[owner++].Time, 0.8);
-                    place = s.Place; p.Cut = s.Points is not null && cut(s); foreach (var a in p.Step(new HandFrame(s.Time, s.Points), s.At)) { if (a.Kind == HandActKind.LeftDown) clicks.Add(s.Time); if (a.Kind == HandActKind.Pressed) pressed++; }
+                    place = s.Place; p.Cut = s.Points is not null && cut(s); p.CutMiddle = s.Points is not null && HandWatch.Cut(s.Points, s.Width, s.Height, 12); foreach (var a in p.Step(new HandFrame(s.Time, s.Points), s.At)) { if (a.Kind == HandActKind.LeftDown) clicks.Add(s.Time); if (a.Kind == HandActKind.Pressed) pressed++; if (a.Kind == HandActKind.RightClick) menus.Add(s.Time); }
                     if (p.Armed) steered++;
                 }
                 var same = clicks.Count(c => real.Any(r => Math.Abs(r - c) < 0.2)); var gone = real.Where(r => !clicks.Any(c => Math.Abs(r - c) < 0.2)).ToList(); var extra = clicks.Where(c => !real.Any(r => Math.Abs(r - c) < 0.2)).ToList();
-                Console.WriteLine($"   {name,-16} {clicks.Count} clicks, {same} at the same moments; hand has the pointer {100.0 * steered / t.Shots.Count:0}%\n      gone: {string.Join(" ", gone.Select(g => $"{g - zero:0.0}"))}\n      new:  {string.Join(" ", extra.Select(g => $"{g - zero:0.0}"))}");
+                Console.WriteLine($"   {name,-16} {clicks.Count} clicks, {same} at the same moments; hand has the pointer {100.0 * steered / t.Shots.Count:0}%\n      gone: {string.Join(" ", gone.Select(g => $"{g - zero:0.0}"))}\n      new:  {string.Join(" ", extra.Select(g => $"{g - zero:0.0}"))}\n      right-clicks: {string.Join(" ", menus.Select(g => $"{g - zero:0.0}"))}");
             }
         }
     }
@@ -53,7 +53,7 @@ static class Real
         foreach (var s in t.Shots)
         {
             while (owner < t.Owner.Count && t.Owner[owner].Time <= s.Time) p.Yield(t.Owner[owner++].Time, 0.8);
-            place = s.Place; p.Cut = s.Points is not null && HandWatch.Cut(s.Points, s.Width, s.Height); var acts = p.Step(new HandFrame(s.Time, s.Points), s.At); var at = s.Time - zero; if (at < from || at > from + seconds || s.Points is not { } q) continue;
+            place = s.Place; p.Cut = s.Points is not null && HandWatch.Cut(s.Points, s.Width, s.Height); p.CutMiddle = s.Points is not null && HandWatch.Cut(s.Points, s.Width, s.Height, 12); var acts = p.Step(new HandFrame(s.Time, s.Points), s.At); var at = s.Time - zero; if (at < from || at > from + seconds || s.Points is not { } q) continue;
             var did = string.Join(",", acts.Where(a => a.Kind != HandActKind.Move).Select(a => a.Kind)); if (n++ % every != 0 && did == "") continue; var size = Math.Max(D(q[0], q[9]), tuning.PalmWide * D(q[5], q[17])); double L(int a, int b) => D(q[0], q[a]) / D(q[0], q[b]);
             Console.WriteLine($"{at,7:0.00} gap {D(q[4], q[8]) / size:0.00} {new string('#', (int)Math.Min(24, 24 * D(q[4], q[8]) / size)),-24} straight: index {L(8, 6):0.00} middle {L(12, 10):0.00} ring {L(16, 14):0.00} little {L(20, 18):0.00}  {(p.Armed ? "pointer" : "-      ")} {(p.Cut ? "CUT " : "")}{place,-7} {p.Why,-13} {did}");
         }

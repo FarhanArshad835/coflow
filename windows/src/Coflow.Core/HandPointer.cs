@@ -138,6 +138,9 @@ public sealed class HandPointer
     private double maybe = double.NaN; private PointD maybeAim;
     /// <summary>A fingertip is outside the picture and only guessed: no new pinch from that. One that is held goes on.</summary>
     public bool Cut { get; set; }
+    /// <summary>The same for the middle finger.</summary>
+    public bool CutMiddle { get; set; }
+    private int middles; private bool byMiddle;
 
     /// <summary>
     /// Closing the fingers moves the hand, and most missed clicks are made in that moment. So the last 0.4 seconds vote: if the pointer
@@ -213,7 +216,7 @@ public sealed class HandPointer
         var acts = new List<HandAct>();
         if (left && sent) acts.Add(new(HandActKind.LeftUp, at));
         reach.Clear(); fists.Clear(); sent = false;
-        left = right = drag = Armed = tracked = leapt = doubted = false;
+        left = right = byMiddle = drag = Armed = tracked = leapt = doubted = false; middles = 0;
         calm = double.NaN; mode = next = Pose.Rest; count = 0; wheel = 0; ahead = went = default; missed = 0; jumped = false;
         beforeLeft = 9; maybe = double.NaN; folds.Clear();
         past.Clear(); gaps.Clear(); ways.Clear();
@@ -488,6 +491,14 @@ public sealed class HandPointer
         void Go(PointD to) { to = Clamp(to); if (to != at) { at = to; acts.Add(new(HandActKind.Move, at)); } }
         void Glide(double gx, double gy) { went = new(gx, gy); Go(new(at.X + gx - ahead.X, at.Y + gy - ahead.Y)); ahead = default; }
 
+        // Thumb and middle finger: a right-click, at once. The index finger comes along a little, so it only has to stay clearly further away.
+        middles = T.Middle > 0 && !CutMiddle && !right && !sent && !calling && mode != Pose.Scroll && ri < T.Middle && li - ri > T.MiddleLead && Math.Min(Long(16, 14), Long(20, 18)) > 1 ? middles + 1 : 0;
+        if (middles >= 3)
+        {
+            Go(left ? lastDown : Before(now, q => q.Right, opening: false)); acts.Add(new(HandActKind.RightClick, at));
+            left = drag = unsure = dip = leapt = doubted = false; right = byMiddle = true; middles = 0; rested = 1; maybe = double.NaN; gaps.RemoveRange(0, gaps.Count - 1); past.Clear(); reach.Clear(); return acts;
+        }
+
         // It was a hand on its way into a fist, not a pinch. Nothing was sent yet, so nothing happened.
         if (left && !sent && (Sense is { } f ? f.Folded > 0.6 : Unfolded < T.Kept * before && lastFold < (T.Kept + 0.05) * before)) { left = drag = false; rested = 1; gaps.RemoveRange(0, gaps.Count - 1); past.Clear(); reach.Clear(); return acts; }
         if (left)
@@ -550,8 +561,13 @@ public sealed class HandPointer
             // Held still, with the fingers really together all along.
             else if (!doubted && now - pressedAt >= LongPress && (Sense is { } w ? w.Pinched > 0.6 : deepest < Together))
             {
-                acts.Add(new(HandActKind.RightClick, at)); left = false; right = true; reach.Clear();
+                acts.Add(new(HandActKind.RightClick, at)); left = byMiddle = false; right = true; reach.Clear();
             }
+        }
+        else if (right && byMiddle)
+        {
+            // Apart again. The index finger may still be near: only a pinch from here on is a new one.
+            if (ri > T.Middle + T.MiddleBack || li < ri) { right = byMiddle = false; letGoAt = now; since = li; past.Clear(); gaps.RemoveRange(0, gaps.Count - 1); }
         }
         else if (right)
         {
@@ -601,6 +617,8 @@ public sealed class HandPointer
             // The second pinch of a double click: right after the first, and as near again. Fingers that only wobble as they part do not come back that far.
             if (li > lastDeep + T.Again2) peaks++;
             if (T.Again2 > 0 && Sense is null && !Cut && now - letGoAt < T.WobbleTime && peaks >= 2 && li < lastDeep + 0.05 && li < since - T.Again2 && wasLeft < since - 0.02 && FingersOut) return Press(lastDown);
+            // The middle finger is the one that comes to the thumb: no left click, whatever the index finger does beside it.
+            if (T.Middle > 0 && ri < T.Middle + T.MiddleBack && li - ri > T.MiddleLead / 2) return acts;
             if (!Cut && !wobble && (Sense is not null ? Met() : (FingersOut || Settled(now)) && !FoldingNow(now) && (Pinched(now, closed + easier, strict + easier) || place == HandPlace.Target && (Meaning(now, closed) || Dipped(now)) || SecondMet())))
             {
                 // Pinching pushes the hand, so the click goes where the pointer was before the fingers moved.
