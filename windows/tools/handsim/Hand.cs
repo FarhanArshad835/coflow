@@ -119,6 +119,8 @@ sealed class Arm
         var q = desk ? RestDesk : RestAir; var a = new float[21]; (a[0], a[1], a[2], a[3], a[4]) = ((float)q[Sweep], (float)q[Lift], (float)q[Dev], (float)q[Ext], roll); var (w, h) = desk ? Lying(q, roll) : Held(q);
         for (var f = 1; f < 5; f++) { var m = h.AroundZ(Fan[f]); (a[2 + f * 3], a[3 + f * 3]) = Easy(f, m, w + h.To(Knuckle[f]), (float)q[Curl]); } (a[17], a[18], a[19], a[20]) = (0, desk ? Landed(h.To(ThumbBase), w + h.To(Saddle), Bone[0], 14, 16, .8f, -25, 40) : 4, 14, 16); return a;
     }
+    /// <summary>The picture last seen.</summary>
+    public PointD[] Last => seen;
     private readonly double[] turned = new double[5];
     /// <summary>The hand with exactly these angles, as the camera sees it. Apart: centimetres between the tips of thumb and index finger; Through: how far a finger would have to go into the desk.</summary>
     public PointD[] See(float[] a, out float apart, out float through)
@@ -127,6 +129,24 @@ sealed class Arm
         for (var f = 1; f < 5; f++) { var from = w + h.To(Knuckle[f]); var g = Chain(h.AroundZ(Fan[f] + a[4 + f * 3]), from, Bone[f], a[2 + f * 3], a[3 + f * 3], a[3 + f * 3] * .62f); (o[f * 4 + 1], o[f * 4 + 2], o[f * 4 + 3], o[f * 4 + 4]) = (from, g.P2, g.P3, g.Tip); if (desk) through = Math.Max(through, Pad - g.Tip.Z); }
         var root = w + h.To(Saddle); var t = Chain(h.To(ThumbBase).AroundZ(a[17]), root, Bone[0], a[18], a[19], a[20]); (o[1], o[2], o[3], o[4]) = (root, t.P2, t.P3, t.Tip); if (desk) through = Math.Max(through, .8f - t.Tip.Z);
         apart = (o[4] - o[8]).Length(); var s = seen; for (var i = 0; i < 21; i++) s[i] = Eye(o[i]); return s;
+    }
+
+    /// <summary>How near two bones come to each other.</summary>
+    private static float Between(Vector3 p1, Vector3 q1, Vector3 p2, Vector3 q2)
+    {
+        Vector3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2; float a = d1.LengthSquared(), e = d2.LengthSquared(), f = Vector3.Dot(d2, r), c = Vector3.Dot(d1, r), b = Vector3.Dot(d1, d2), den = a * e - b * b, s = den > 1e-6f ? Math.Clamp((b * f - c * e) / den, 0, 1) : 0, t = (b * s + f) / e;
+        if (t < 0) { t = 0; s = Math.Clamp(-c / a, 0, 1); } else if (t > 1) { t = 1; s = Math.Clamp((b - c) / a, 0, 1); } return (p1 + d1 * s - p2 - d2 * t).Length();
+    }
+    /// <summary>
+    /// Whether the hand last seen can exist: no finger goes through another one, through the palm or through the thumb. Skin gives way a little, so they
+    /// may come nearer than their thickness.
+    /// </summary>
+    public bool Exists()
+    {
+        var o = joints; for (var f = 1; f < 4; f++) for (var i = 1; i < 4; i++) for (var k = 1; k < 4; k++) if (Between(o[f * 4 + i], o[f * 4 + i + 1], o[f * 4 + 4 + i], o[f * 4 + 5 + i]) < 1.0f) return false;
+        for (var i = 2; i < 4; i++) for (var f = 1; f < 5; f++) { for (var k = 1; k < 4; k++) if (Between(o[i], o[i + 1], o[f * 4 + k], o[f * 4 + k + 1]) < 1.0f) return false; }
+        // The bones of the palm run from the wrist to the knuckles. The start of a finger belongs to its own knuckle.
+        for (var f = 1; f < 5; f++) { for (var g = 1; g < 5; g++) if (Between(o[f * 4 + 3], o[f * 4 + 4], o[0], o[g * 4 + 1]) < 1.0f) return false; if (Between(o[3], o[4], o[0], o[f * 4 + 1]) < 1.1f) return false; } return true;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

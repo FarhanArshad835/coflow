@@ -99,4 +99,75 @@ static class Sweep
             var q = desk ? Arm.RestDesk : Arm.RestAir; foreach (var pinch in new[] { 0, .5, .8, 1 }) Show($"real pinch {100 * pinch:0}%", arm.See(q, pinch, Arm.Open, 0), 0);
         }
     }
+
+    // ---- all 21 joints at once, evenly spread ----
+
+    /// <summary>Tendons tie neighbouring fingers together: one can not be a fist while the next one is straight, unless somebody holds it.</summary>
+    private static bool Natural(float[] a) { for (var f = 1; f < 3; f++) if (Math.Abs(a[5 + f * 3] - a[8 + f * 3]) > 60 || Math.Abs(a[6 + f * 3] - a[9 + f * 3]) > 70) return false; return Math.Abs(a[5] - a[8]) <= 85; }
+
+    /// <summary>What Coflow sees of a pose: eight measures. Two poses that agree in all of them within the tolerance are the same to it.</summary>
+    private static uint Alike(PointD[] o, double tolerance)
+    {
+        double L(int a, int b) => Math.Sqrt((o[a].X - o[b].X) * (o[a].X - o[b].X) + (o[a].Y - o[b].Y) * (o[a].Y - o[b].Y)); var z = Math.Max(1, L(0, 9)); ulong h = 1469598103934665603; void Add(double v) { h ^= (ulong)(long)Math.Floor(v / tolerance) & 0xFFFF; h *= 1099511628211; h ^= h >> 29; }
+        Add(Math.Min(L(4, 8) / z, 2)); Add(Math.Min(L(5, 8) / z, 2)); Add(Math.Min(L(0, 8) / Math.Max(1, L(0, 6)), 2)); Add(Math.Min(L(12, 9) / z, 2)); Add(Math.Min(L(16, 13) / z, 2)); Add(Math.Min(L(20, 17) / z, 2)); Add(Math.Min(L(3, 7) / z, 2)); Add(Math.Min(L(5, 17) / z, 3)); return (uint)(h ^ (h >> 32));
+    }
+
+    public sealed class Tally
+    {
+        public long Points, Desk, Overlap, Valid, Unnatural, Touch, Near, Moves, Clicks, Menus, Scrolls, OddMoves, OddClicks, Refined, RefinedMoves, RefinedClicks; public readonly long[,] By = new long[21, 12]; public readonly long[] Far = new long[8], FarClicks = new long[8];
+        public void Add(Tally o) { Points += o.Points; Desk += o.Desk; Overlap += o.Overlap; Valid += o.Valid; Unnatural += o.Unnatural; Touch += o.Touch; Near += o.Near; Moves += o.Moves; Clicks += o.Clicks; Menus += o.Menus; Scrolls += o.Scrolls; OddMoves += o.OddMoves; OddClicks += o.OddClicks; Refined += o.Refined; RefinedMoves += o.RefinedMoves; RefinedClicks += o.RefinedClicks; for (var j = 0; j < 21; j++) for (var k = 0; k < 12; k++) By[j, k] += o.By[j, k]; for (var k = 0; k < 8; k++) { Far[k] += o.Far[k]; FarClicks[k] += o.FarClicks[k]; } }
+    }
+
+    private static long Kinds(byte[] seen) { long all = 0; var part = seen.Length / 64; Parallel.For(0, 64, k => { long n = 0; foreach (var b in seen.AsSpan(k * part, part)) if (b > 0) n++; Interlocked.Add(ref all, n); }); return all; }
+
+    /// <summary>
+    /// The first so many points of the sequence, each a whole hand: impossible ones are left out, the hand goes there and back. Then once more over the
+    /// same points: where only one pose of a kind was tried, some more are tried around it.
+    /// </summary>
+    public static void Spread(bool desk, long from, long count, int more, HandTuning tuning, ParallelOptions par, string file, (double, double) cam)
+    {
+        const int Block = 4096; const uint Mask = (1u << 28) - 1; double[] tolerances = [0.1, 0.15, 0.2]; var seen = tolerances.Select(_ => new byte[Mask + 1]).ToArray(); var all = new Tally(); var clock = Stopwatch.StartNew(); var told = 0.0; var stages = new List<object>();
+        void Report(string stage)
+        {
+            // The exam: fresh poses from much later in the sequence, which nobody tried. How many are of a kind that was tried already, and how many of a kind next to one?
+            const int Fresh = 1 << 20; var known = new long[3]; var possible = 0L; Parallel.For(0, Fresh / Block, par, () => new long[4], (k, state, m) => { var arm = new Arm(desk, 1, new(desk ? 75 : 55, cam.Item1, cam.Item2)); var easy = arm.Easily(); var g = new Sobol((1L << 31) + k * Block); var u = new float[21]; var a = new float[21]; for (var q = 0; q < Block; q++) { g.Next(u); for (var i = 0; i < 21; i++) a[i] = Arm.Every[i].Low + u[i] * (Arm.Every[i].High - Arm.Every[i].Low); if (desk) a[1] = easy[1]; arm.See(a, out _, out var through); if (through > 0.25f || !arm.Exists()) continue; m[3]++; for (var i = 0; i < 3; i++) if (seen[i][Alike(arm.Last, tolerances[i]) & Mask] > 0) m[i]++; } return m; }, m => { lock (stages) { for (var i = 0; i < 3; i++) known[i] += m[i]; possible += m[3]; } });
+            var cover = tolerances.Select((t, i) => new { tolerance = t, kinds = Kinds(seen[i]), covered = Math.Round(100 * True(known[i] / (double)Math.Max(1, possible), Kinds(seen[i]) / (Mask + 1.0)), 3) }).ToArray();
+            // Two kinds may share a place in the table. The fuller it is, the more fresh poses look known that are not: that is taken off.
+            static double True(double known, double full) => Math.Max(0, (known - full) / (1 - full));
+            stages.Add(new { stage, seconds = Math.Round(clock.Elapsed.TotalSeconds), points = all.Points, valid = all.Valid, cover }); Console.WriteLine($"{clock.Elapsed.TotalMinutes,6:0.0} min {stage}: {all.Points:#,0} points, {all.Valid:#,0} possible, clicked {all.Clicks + all.Menus:#,0} of {all.Moves:#,0} natural ones apart; covered " + string.Join(", ", cover.Select(c => $"{c.covered:0.00}% within {c.tolerance}")));
+            File.WriteAllText(file, JsonSerializer.Serialize(new { desk, from, count, more, stages, all.Points, all.Desk, all.Overlap, all.Valid, all.Unnatural, all.Touch, all.Near, all.Moves, all.Clicks, all.Menus, all.Scrolls, all.OddMoves, all.OddClicks, all.Refined, all.RefinedMoves, all.RefinedClicks, all.Far, all.FarClicks, by = Enumerable.Range(0, 21).Select(j => new { joint = Arm.Every[j].Name, low = Arm.Every[j].Low, high = Arm.Every[j].High, moves = Enumerable.Range(0, 6).Select(k => all.By[j, k]), clicks = Enumerable.Range(6, 6).Select(k => all.By[j, k]) }) }));
+        }
+        void Pass(bool again)
+        {
+            // Powers of two, so that every report stands at a point where the spread is even.
+            for (long a = 0, b = Math.Min(count, 1 << 21); a < count; a = b, b = Math.Min(count, b * 2))
+            {
+                long start = a; Parallel.For(a / Block, (b + Block - 1) / Block, par, () => new Tally(), (k, _, mine) => { Whole(k * Block, (int)Math.Min(Block, count - k * Block), again, mine); return mine; }, mine => { lock (all) all.Add(mine); }); if (!again) Report("spread"); else if (b >= count) Report("refined");
+            }
+        }
+        void Whole(long first, int n, bool again, Tally m)
+        {
+            var arm = new Arm(desk, 1, new(desk ? 75 : 55, cam.Item1, cam.Item2)); var easy = arm.Easily(); var now = (float[])easy.Clone(); var goal = new float[21]; var there = new float[21]; var u = new float[21]; var v = new float[21]; PointD cursor = new(960, 540); double t = 0; float least = 99; int clicks = 0, menus = 0, scrolls = 0; HandPointer? p = null; var g = new Sobol(from + first); var near = new Sobol(1);
+            void Tick() { t += Picture; var see = arm.See(now, out var apart, out _); least = Math.Min(least, apart); foreach (var e in p!.Step(new HandFrame(t, see), cursor)) { cursor = e.At; if (e.Kind == HandActKind.LeftDown) clicks++; else if (e.Kind == HandActKind.RightClick) menus++; else if (e.Kind == HandActKind.Wheel) scrolls++; } }
+            void Fresh() { p = Asked(new(new(0, 0, 1920, 1080), tuning) { OnDesk = desk, Fingers = desk, Speed = desk ? 1.5 : 1, Place = _ => HandPlace.Target }); easy.CopyTo(now, 0); for (var i = 0; i < 24; i++) Tick(); }
+            bool Can(float[] a, bool count2) { arm.See(a, out _, out var through); if (through > 0.25f) { if (count2) m.Desk++; return false; } if (!arm.Exists()) { if (count2) m.Overlap++; return false; } return true; }
+            // Eight pictures there, five staying, eight back, and a rest.
+            bool Go(float[] to) { if (p is null || !p.Armed) Fresh(); cursor = new(960, 540); clicks = menus = scrolls = 0; least = 99; for (var k = 1; k <= 8; k++) { var w = k / 8f; w = w * w * w * (10 - 15 * w + 6 * w * w); for (var i = 0; i < 21; i++) now[i] = easy[i] + (to[i] - easy[i]) * w; Tick(); } for (var k = 0; k < 5; k++) Tick(); for (var k = 7; k >= 0; k--) { var w = k / 8f; w = w * w * w * (10 - 15 * w + 6 * w * w); for (var i = 0; i < 21; i++) now[i] = easy[i] + (to[i] - easy[i]) * w; Tick(); } for (var k = 0; k < 13; k++) Tick(); return clicks + menus > 0; }
+            for (var q = 0; q < n; q++)
+            {
+                g.Next(u); for (var i = 0; i < 21; i++) goal[i] = Arm.Every[i].Low + u[i] * (Arm.Every[i].High - Arm.Every[i].Low); if (desk) goal[1] = easy[1]; if (!again) m.Points++; if (!Can(goal, !again)) continue; arm.See(goal, out _, out _); var kinds = (stackalloc uint[3]); for (var i = 0; i < 3; i++) kinds[i] = Alike(arm.Last, tolerances[i]) & Mask;
+                if (!again)
+                {
+                    m.Valid++; for (var i = 0; i < 3; i++) if (seen[i][kinds[i]] < 255) seen[i][kinds[i]]++; var natural = Natural(goal); if (!natural) m.Unnatural++; var bad = Go(goal); if (least < Skin) { m.Touch++; continue; } if (least < Close) { m.Near++; continue; } if (!natural) { m.OddMoves++; if (bad) m.OddClicks++; continue; }
+                    m.Moves++; if (menus > 0) m.Menus++; else if (clicks > 0) m.Clicks++; if (scrolls > 0) m.Scrolls++; var far = Math.Min(7, (int)(least - Close)); m.Far[far]++; if (bad) m.FarClicks[far]++; for (var i = 0; i < 21; i++) { var k = Math.Min(5, (int)(u[i] * 6)); m.By[i, k]++; if (bad) m.By[i, 6 + k]++; }
+                }
+                else if (seen[1][kinds[1]] == 1)
+                {
+                    // The only one of its kind: look around it, up to an eighth of every joint's way.
+                    m.Refined++; near.Next(v); for (var r = 0; r < more; r++) { near.Next(v); for (var i = 0; i < 21; i++) there[i] = Math.Clamp(goal[i] + (v[i] - 0.5f) * 0.25f * (Arm.Every[i].High - Arm.Every[i].Low), Arm.Every[i].Low, Arm.Every[i].High); if (desk) there[1] = easy[1]; if (!Can(there, false)) continue; arm.See(there, out _, out _); for (var i = 0; i < 3; i++) { var k = Alike(arm.Last, tolerances[i]) & Mask; if (seen[i][k] < 255) seen[i][k]++; } var natural = Natural(there); var bad = Go(there); if (least < Close || !natural) { m.RefinedMoves++; continue; } m.RefinedMoves++; if (bad) m.RefinedClicks++; }
+                }
+            }
+        }
+        Pass(false); if (more > 0) Pass(true); Console.WriteLine("DONE");
+    }
 }

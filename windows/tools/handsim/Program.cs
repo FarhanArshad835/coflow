@@ -71,6 +71,18 @@ if (arg.TryGetValue("export", out var lessons))
     using var f = new BinaryWriter(File.Create(lessons)); f.Write(people); f.Write(HandLook.Count); foreach (var t in truth) f.Write(t.Length); foreach (var v in shown) f.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(v.AsSpan())); foreach (var t in truth) f.Write(t);
     Console.WriteLine($"{people} people, {truth.Sum(t => (long)t.Length):#,0} pictures, {100.0 * truth.Sum(t => t.Count(x => x == 1)) / truth.Sum(t => t.Length):0.0}% pinched, {100.0 * truth.Sum(t => t.Count(x => x == 2)) / truth.Sum(t => t.Length):0.0}% folded"); return;
 }
+if (arg.TryGetValue("spread", out var wide))
+{
+    // spread=out.json way=air|desk points=2^27: whole hands, all 21 joints at once, evenly spread over everything a hand can do. more: how many to try around a pose that was the only one of its kind.
+    if (brain is not null) { Sweep.Net = new HandSense(brain); Sweep.Agree = Arg("agree", 0.2); Sweep.Clear = Arg("clear", 0); } Sweep.Spread(way == "desk", (long)Arg("first", 0), (long)Arg("points", 1 << 22), (int)Arg("more", 4), Make(given), par, wide, (Arg("along", 0), Arg("across", 0))); return;
+}
+if (arg.TryGetValue("sobolcheck", out var points))
+{
+    // The first points for comparing with another program, and the promise: every combination of lower and upper halves exactly once.
+    var g = new Sobol(0); var v = new float[Sobol.Dims]; File.WriteAllLines(points, Enumerable.Range(0, 5000).Select(_ => { g.Next(v); return string.Join(',', v.Select(z => z.ToString("R"))); }));
+    var late = new Sobol(4321); var seq = new Sobol(0); var w = new float[Sobol.Dims]; for (var i = 0; i < 4321; i++) seq.Next(w); late.Next(v); seq.Next(w); Console.WriteLine($"starting in the middle gives the same point: {v.AsSpan().SequenceEqual(w)}");
+    var hit = new byte[1 << 21]; g = new Sobol(0); for (var i = 0; i < 1 << 21; i++) { g.Next(v); var c = 0; for (var d = 0; d < 21; d++) if (v[d] >= 0.5f) c |= 1 << d; hit[c]++; } Console.WriteLine($"{hit.Length:#,0} combinations of halves: hit once {hit.Count(h => h == 1):#,0}, never {hit.Count(h => h == 0):#,0}, more often {hit.Count(h => h > 1):#,0}"); return;
+}
 if (arg.ContainsKey("look")) { Sweep.Look(); return; }
 if (arg.TryGetValue("sweep", out var swept))
 {
