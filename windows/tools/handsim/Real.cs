@@ -25,6 +25,27 @@ static class Real
         return t;
     }
 
+    /// <summary>The recorded movements through the click rules as they are now, next to what really happened then.</summary>
+    public static void Replay(string folder, HandTuning tuning)
+    {
+        foreach (var t in Load(folder))
+        {
+            var zero = t.Shots[0].Time; var real = t.Deeds.Where(d => d.Kind == "LeftDown").Select(d => d.Time).ToList(); Console.WriteLine($"{t.Name}: {t.Shots.Count(s => s.Points is not null) / 1800.0:0.0} min with a hand; clicked then: {real.Count}");
+            foreach (var (name, cut) in new (string, Func<Shot, bool>)[] { ("as recorded", s => (s.Flags & 4) != 0), ("nothing cut off", s => HandWatch.Cut(s.Points!, s.Width, s.Height)) })
+            {
+                var desk = new RectD(0, 0, 1920, 1080); var p = new HandPointer(desk, tuning); var place = HandPlace.Unknown; p.Place = _ => place; var clicks = new List<double>(); var pressed = 0; var steered = 0; var owner = 0;
+                foreach (var s in t.Shots)
+                {
+                    while (owner < t.Owner.Count && t.Owner[owner].Time <= s.Time) p.Yield(t.Owner[owner++].Time, 0.8);
+                    place = s.Place; p.Cut = s.Points is not null && cut(s); foreach (var a in p.Step(new HandFrame(s.Time, s.Points), s.At)) { if (a.Kind == HandActKind.LeftDown) clicks.Add(s.Time); if (a.Kind == HandActKind.Pressed) pressed++; }
+                    if (p.Armed) steered++;
+                }
+                var same = clicks.Count(c => real.Any(r => Math.Abs(r - c) < 0.2)); var gone = real.Where(r => !clicks.Any(c => Math.Abs(r - c) < 0.2)).ToList(); var extra = clicks.Where(c => !real.Any(r => Math.Abs(r - c) < 0.2)).ToList();
+                Console.WriteLine($"   {name,-16} {clicks.Count} clicks, {same} at the same moments; hand has the pointer {100.0 * steered / t.Shots.Count:0}%\n      gone: {string.Join(" ", gone.Select(g => $"{g - zero:0.0}"))}\n      new:  {string.Join(" ", extra.Select(g => $"{g - zero:0.0}"))}");
+            }
+        }
+    }
+
     /// <summary>What the small view in the corner would have said, how long, and how often it changed.</summary>
     public static void Watch(string folder)
     {

@@ -54,6 +54,18 @@ public class HandWatchTests
         Assert.Equal("Too close: move back", e.See(Hand(0.5, 0.45, 0.6, w, h), 1, true, w, h));
     }
 
+    /// <summary>From the owner's first recording: the wrist below the picture made 8 clicks nobody meant.</summary>
+    [Fact]
+    public void AHandThatIsCutOffIsNotTrustedForAPinch()
+    {
+        Assert.False(HandWatch.Cut(Hand(0.5, 0.5), W, H)); Assert.False(HandWatch.Cut(Hand(0.5, 0.745), W, H));
+        var wrist = Hand(0.5, 0.5); wrist[0] = new(960, 1.02 * H); Assert.True(HandWatch.Cut(wrist, W, H));
+        var thumb = Hand(0.5, 0.5); thumb[2] = new(960, 1.001 * H); Assert.True(HandWatch.Cut(thumb, W, H));
+        var tip = Hand(0.5, 0.5); tip[8] = new(0.995 * W, 500); Assert.True(HandWatch.Cut(tip, W, H));
+        // The little finger does not click.
+        var little = Hand(0.5, 0.5); little[20] = new(1.05 * W, 500); Assert.False(HandWatch.Cut(little, W, H));
+    }
+
     [Fact]
     public void NothingFlickers()
     {

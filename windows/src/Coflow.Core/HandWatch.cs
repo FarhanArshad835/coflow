@@ -36,6 +36,17 @@ public sealed class HandWatch
         (Sight, Side, since, any) = (sight, side, double.NaN, true); Matters = time - armed < 4 && sight is not (HandSight.Good or HandSight.Ready);
     }
 
+    /// <summary>
+    /// Whether the picture cuts off a part of the hand that a pinch is measured with: the wrist, the thumb or the index finger. The model guesses
+    /// what it cannot see. In the owner's first recording the gap between the fingers jumped nine times more while the wrist was below the picture,
+    /// and that made 8 clicks in 5 seconds which nobody meant. Tips count a little earlier: a guess likes to stop just inside.
+    /// </summary>
+    public static bool Cut(IReadOnlyList<PointD> p, double w, double h)
+    {
+        for (var i = 0; i <= 8; i++) { double x = p[i].X / w, y = p[i].Y / h, room = i is 4 or 8 ? 0.01 : 0; if (x < room || x > 1 - room || y < room || y > 1 - room) return true; }
+        return false;
+    }
+
     private static double Least(HandSight s) => s switch { HandSight.Edge => 0.15, HandSight.NoHand => 0.3, HandSight.Far or HandSight.Near => 0.4, _ => 0.25 };
 
     private (HandSight, HandSide) Judge(IReadOnlyList<PointD> p, double w, double h, bool steering)
