@@ -147,12 +147,15 @@ internal sealed class HandPractice : Window
 
     private readonly CheckBox desk = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0), Visibility = Visibility.Collapsed };
 
-    /// <summary>A second camera is there: offer to put it above the desk. The window opens again with the other camera.</summary>
+    /// <summary>
+    /// Offers to put a camera above the desk: the second one, or the only one, which on a PC without a camera of its own is the owner's phone.
+    /// The window opens again with that camera.
+    /// </summary>
     private async Task Offer()
     {
         try
         {
-            var name = settings.DeskCamera ?? (await HandCamera.Names()).Skip(1).FirstOrDefault(); if (name is null || mine is null) return;
+            var all = await HandCamera.Names(); var name = settings.DeskCamera ?? all.Skip(1).FirstOrDefault() ?? all.FirstOrDefault(); if (name is null || mine is null) return;
             desk.Content = $"Hand on the desk ({name})"; desk.IsChecked = settings.DeskCamera is not null; desk.Visibility = Visibility.Visible;
             desk.Click += (_, _) => { Keep(); settings.DeskCamera = desk.IsChecked == true ? name : null; settings.Save(); Hide(); var again = new HandPractice(null, settings, wait: true); again.Show(); Close(); };
         }
