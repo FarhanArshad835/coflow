@@ -26,6 +26,7 @@ Coflow was called OsmoDive. It is a fork of [OsmoDive](https://github.com/shreyv
 - A pill at the bottom of the screen shows what it does. It stays on one screen for a whole request and is left out of screenshots and screen recordings.
 - Problems are written to `%LOCALAPPDATA%\Coflow\logs\app.log` (what failed and where, never what you said or typed). The tray menu has Open logs.
 - Timings of each request (speech, screen reads, Claude, first action), never your words, are written to `timings.jsonl` in the same folder.
+- The hand mouse can keep recordings to improve it with your real movements, only if you turn on "Record my hand" in settings: where the 21 points of your hand were, where the pointer was, and what it did (click, drag, scroll, or that your real mouse or a key took over). Never pictures, sound, window names or which keys. They stay in `%LOCALAPPDATA%\Coflow\hand\recordings` and are deleted after 7 days.
 - Anonymous usage data (timings, errors, which features are used) goes to PostHog (the original author's project) only if you turn it on. It is off by default. Never your words, speech, screen, app names or files. The switch is in settings under "Share anonymous usage data"; to block it for good, set `COFLOW_NO_ANALYTICS=1` or `DO_NOT_TRACK=1`. Every event and property is listed in the main README under [Privacy and analytics](../README.md#privacy-and-analytics). The queue and the random install ID live in `%LOCALAPPDATA%\Coflow\analytics`. CI runs set `COFLOW_NO_ANALYTICS=1`.
 
 ## Watching a video
@@ -127,7 +128,7 @@ The functional check runs on Windows only and takes over the keyboard for a minu
 
 ```
 dotnet publish tests/Coflow.WindowsCheck -c Release -r win-x64 --self-contained false -o out/check-bin
-out/check-bin/Coflow.WindowsCheck.exe --out out/check
+out/check-bin/Coflow.WindowsCheck.exe --out out/check --full   # opens Notepad and types into it: close your own notes first
 ```
 
 To run the checks with the real AI on an invisible desktop (the browser extension, video watching, the shop traps and more), see [tests/run](tests/run/README.md).

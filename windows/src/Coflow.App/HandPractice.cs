@@ -95,6 +95,9 @@ internal sealed class HandPractice : Window
     }
 
     private readonly Settings settings; private readonly HandTalk? talk;
+    /// <summary>The recorder was turned on or off in settings.</summary>
+    public void Record(bool on) => mouse.Recording = on;
+
     private void Keep() { settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
 
     private RectD? Dot(PointD at)

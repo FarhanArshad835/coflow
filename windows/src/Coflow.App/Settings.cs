@@ -39,6 +39,8 @@ internal sealed class Settings
     [JsonPropertyName("handCurve")] public double[]? HandGains { get; set; }
     /// <summary>How far the pointer goes when the hand mouse moves. 1 is normal.</summary>
     [JsonPropertyName("handReach")] public double HandSpeed { get; set; } = 1;
+    /// <summary>Keep the points of the hand and what the hand mouse did, for a week, on this PC. Off by default. No pictures.</summary>
+    [JsonPropertyName("handRecord")] public bool HandRecord { get; set; }
     /// <summary>Ask GitHub once a day for a newer Coflow. On by default.</summary>
     [JsonPropertyName("checkUpdates")] public bool CheckUpdates { get; set; } = true;
     /// <summary>Share anonymous usage data (off by default). See <see cref="Usage"/> and the README's privacy section.</summary>

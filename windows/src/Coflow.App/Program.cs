@@ -116,6 +116,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
             speech = new Speech { DeviceId = Settings.MicDevice };
         });
         speech ??= new Speech();
+        tidy = new Timer(_ => { try { HandRecord.Clean(HandMouse.Recordings, DateTime.UtcNow); } catch (Exception e) { Log("hand recordings", e); } }, null, TimeSpan.FromSeconds(20), TimeSpan.FromHours(6));
         Screen.EnableAppAccessibility();
         // The tray comes first: whatever fails after it, the owner can still open settings, read the log or quit.
         Try("tray", () => tray = new Tray(() => ui.BeginInvoke(OpenAsk, DispatcherPriority.ApplicationIdle), OpenSettings, OpenLogs, () => Application.Current.Shutdown(), ToggleHand, PracticeHand));
@@ -405,6 +406,32 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         tray?.SetHand(true);
     }
 
+    // Old recordings go even when nobody uses the hand mouse any more.
+    private Timer? tidy;
+
+    /// <summary>The owner turned the recorder on or off. It counts at once.</summary>
+    public void SetHandRecord(bool on)
+    {
+        Settings.HandRecord = on; Settings.Save();
+        if (hand is not null) hand.Recording = on;
+        practice?.Record(on);
+    }
+
+    public void OpenHandRecordings()
+    {
+        try { System.IO.Directory.CreateDirectory(HandMouse.Recordings); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{HandMouse.Recordings}\"") { UseShellExecute = true })?.Dispose(); }
+        catch (Exception e) { Log("hand recordings", e); }
+    }
+
+    /// <summary>Deletes every recording, also the one being made: it starts anew. Says how it went, for the button.</summary>
+    public string ClearHandRecordings()
+    {
+        var on = Settings.HandRecord; if (hand is not null) hand.Recording = false; practice?.Record(false);
+        var gone = HandRecord.Clean(HandMouse.Recordings, DateTime.UtcNow, 0);
+        if (hand is not null) hand.Recording = on; practice?.Record(on);
+        return gone == 0 ? "Nothing to delete" : "Deleted";
+    }
+
     private void StopHand()
     {
         practice?.Close();
@@ -430,6 +457,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     public void Dispose()
     {
         try { StopHand(); } catch (Exception e) { Log("hand mouse", e); }
+        tidy?.Dispose();
         SpeechSetup.Cancel();
         Updater?.Dispose();
         Screen.RestoreAppAccessibility();

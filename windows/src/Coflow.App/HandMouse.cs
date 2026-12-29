@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using Coflow.Core;
 using static Coflow.App.Native;
@@ -82,8 +83,25 @@ internal sealed class HandMouse : IDisposable
     /// <summary>With everything the owner chose and taught.</summary>
     public HandMouse(Settings s) : this(s.HandSpeed, s.HandGains)
     {
-        Sounds = s.HandSound; SoundStyle = s.HandSoundStyle;
+        Sounds = s.HandSound; SoundStyle = s.HandSoundStyle; Recording = s.HandRecord;
     }
+
+    // ---- the recorder: only when the owner turned it on ----
+
+    private volatile HandRecord? record;
+    public static string Recordings => Path.Combine(Settings.LocalFolder, "hand", "recordings");
+    /// <summary>Keeps the points of the hand and what the hand mouse did, for a week, on this PC.</summary>
+    public bool Recording
+    {
+        get => record is not null;
+        set
+        {
+            if (value == Recording) return;
+            if (!value) { var old = record; record = null; old?.Dispose(); return; }
+            record = new HandRecord(Recordings, About, e => Log("hand recorder", e));
+        }
+    }
+    private string About() => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"version={typeof(HandMouse).Assembly.GetName().Version} at={DateTime.Now:yyyy-MM-ddTHH:mm:ss.fff} clock={HandCamera.Now:0.0000} speed={Speed:0.000} touch={pointer.LeftTouch:0.0000} desk={desk.X:0},{desk.Y:0},{desk.Width:0},{desk.Height:0} gains=") + string.Join(',', Learned.Select(g => g.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture)));
 
     /// <summary>The hand that has the pointer is the right one. Null: not sure.</summary>
     public bool? RightHand { get; private set; }
@@ -103,7 +121,7 @@ internal sealed class HandMouse : IDisposable
     // ---- the owner's real mouse and keys, from the hook thread ----
 
     /// <summary>A real key, click or wheel turn: the hand gives way.</summary>
-    public static void Owner() => live?.Yield(0.8);
+    public static void Owner() => live?.Yield(0.8, false);
 
     /// <summary>The real mouse moved. A nudge of the desk is not a hand on the mouse.</summary>
     public static void OwnerMoved(int x, int y)
@@ -111,13 +129,13 @@ internal sealed class HandMouse : IDisposable
         // Measured from where the pointer is now, not from where the real mouse left it: the hand has moved it since, and then the
         // smallest shake of the desk looked like a leap across the screen. In five minutes of real use that took the pointer away 13 times.
         if (live is not { } h || !GetCursorPos(out var p)) return;
-        if (h.nudge.Moved(HandCamera.Now, x - p.X, y - p.Y)) h.Yield(0.8);
+        if (h.nudge.Moved(HandCamera.Now, x - p.X, y - p.Y)) h.Yield(0.8, true);
     }
 
-    private void Yield(double seconds)
+    private void Yield(double seconds, bool moved)
     {
         // Never on the hook thread itself: input sent there comes back into the hook.
-        ThreadPool.UnsafeQueueUserWorkItem(_ => { lock (door) { Do(pointer.Yield(HandCamera.Now, seconds)); steering = false; } }, null);
+        ThreadPool.UnsafeQueueUserWorkItem(_ => { lock (door) { if (steering) record?.Owner(HandCamera.Now, moved); Do(pointer.Yield(HandCamera.Now, seconds)); steering = false; } }, null);
     }
 
     // ---- the pointer ----
@@ -142,6 +160,7 @@ internal sealed class HandMouse : IDisposable
         foreach (var a in acts)
         {
             if (a.Kind == HandActKind.Move) { glide.Aim(a.At, HandCamera.Now); continue; }
+            record?.Act(HandCamera.Now, a, Under(a.At), Clicks && !Talking);
             if (a.Kind == HandActKind.Call)
             {
                 Happened = (HandActKind.RightClick, HandCamera.Now); if (sounds) sound.Menu(Side(a.At));
@@ -303,7 +322,7 @@ internal sealed class HandMouse : IDisposable
             }
             else if (now - hand > 0.4) { sides.Clear(); RightHand = null; }
             if (points is not null) hand = now;
-            bool armed, holding;
+            bool armed, holding; PointD from;
             lock (door)
             {
                 var was = steering;
@@ -313,7 +332,7 @@ internal sealed class HandMouse : IDisposable
                 if (HandOther.Touch is { } touch) pointer.LeftTouch = touch;
                 // At the edge of the picture the model guesses the fingertips it cannot see, and guessed ones like to touch.
                 pointer.Cut = points is { } tips && new[] { tips[4], tips[8] }.Any(q => q.X < 0.01 * p.Value.Width || q.X > 0.99 * p.Value.Width || q.Y < 0.01 * p.Value.Height || q.Y > 0.99 * p.Value.Height);
-                var acts = pointer.Step(new HandFrame(p.Value.Time, points), at);
+                from = at; var acts = pointer.Step(new HandFrame(p.Value.Time, points), at);
                 if (pointer.Armed && !was || at == real) { glide.Reset(real); sent = real; }
                 Do(acts);
                 steering = armed = pointer.Armed; holding = pointer.Holding;
@@ -322,6 +341,7 @@ internal sealed class HandMouse : IDisposable
                 else if (filling == 0 && Hold > 0) sound.HoldOff();
                 Hold = filling;
             }
+            record?.Picture(new(p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, from, Under(from), armed, holding, pointer.Cut, p.Value.Width, p.Value.Height, model.Sure, points, points is null ? null : model.World));
             Seen?.Invoke(new(points, p.Value.Width, p.Value.Height, armed, holding, p.Value.Time, (HandCamera.Now - p.Value.Time) * 1000, model.Reach, Cursor, model.Sure, points is null ? null : model.World));
         }
     }
@@ -331,7 +351,7 @@ internal sealed class HandMouse : IDisposable
         lock (door)
         {
             steering = false;
-            if (down) { Send(MOUSEEVENTF_LEFTUP, sent); down = false; }
+            if (down) { Send(MOUSEEVENTF_LEFTUP, sent); down = false; record?.Act(HandCamera.Now, new(HandActKind.LeftUp, sent), HandPlace.Unknown, true); }
         }
     }
 
@@ -339,7 +359,7 @@ internal sealed class HandMouse : IDisposable
     {
         if (live == this) live = null;
         stop.Cancel();
-        Release();
+        Release(); Recording = false;
         sound.Dispose(); targets.Dispose();
     }
 }

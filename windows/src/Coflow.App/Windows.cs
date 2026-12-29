@@ -542,6 +542,15 @@ internal sealed class SettingsWindow : Window
             }));
             seeCard.Children.Add(Note("Live sends a picture of the window in front to Claude at every step, so it sees what you see. Password apps are blacked out and nothing is saved."));
             s.Children.Add(seeCard.Parent as UIElement);
+
+            var handCard = Card("Record my hand");
+            handCard.Children.Add(Chips("handrecord", new[] { "On", "Off" }, settings.HandRecord ? 0 : 1, i => main.SetHandRecord(i == 0)));
+            handCard.Children.Add(Note("While the hand mouse runs, Coflow keeps where the 21 points of your hand were and what it did: move, click, drag, scroll. No pictures, no sound, not which keys you press. The files stay on this PC and go after 7 days."));
+            var kept = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            var open = new Button { Content = "Open the recordings" }; open.Click += (_, _) => main.OpenHandRecordings();
+            var clear = new Button { Content = "Delete them now", Margin = new Thickness(8, 0, 0, 0) }; clear.Click += (_, _) => clear.Content = main.ClearHandRecordings();
+            kept.Children.Add(open); kept.Children.Add(clear); handCard.Children.Add(kept);
+            s.Children.Add(handCard.Parent as UIElement);
         }
 
         if (!welcome) s.Children.Add(UpdateCard.Build(main.Updater));

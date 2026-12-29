@@ -18,7 +18,7 @@ namespace Coflow.WindowsCheck;
 // The checks read results back on their own, through a separate UI Automation client, so a wrong app answer cannot
 // pass itself. Prints one PASS, FAIL or SKIP line per check with its timings and exits 1 on any FAIL.
 //
-//   Coflow.WindowsCheck.exe --out <folder> [--no-speech] [--no-whisper]
+//   Coflow.WindowsCheck.exe --out <folder> [--no-speech] [--no-whisper]   (on a PC in use also --full: it types into Notepad)
 //   Coflow.WindowsCheck.exe --out <folder> --open   (only opening apps; types nothing)
 //
 // The folder gets check.log, results.json, desktop-after-input.png and the test sentence as speech.wav.
@@ -31,6 +31,7 @@ internal static class Program
     {
         // Started by the browser in the bridge check: this program is the extension's host, as Coflow.exe is.
         if (Bridge.Started(Environment.GetCommandLineArgs())) return Bridge.Relay();
+        if (args.Contains("--hand-record")) return HandCheck.Record();
         if (args.Contains("--hand-places")) return HandCheck.Places(48);
         if (Arg(args, "--hand-replay") is { } again) return HandFilms.Replay(again);
         if (Arg(args, "--hand-tune") is { } job) return HandFilms.Tune(job, Arg(args, "--out")!);
@@ -47,6 +48,10 @@ internal static class Program
         if (args.Contains("--hand-camera-back")) return HandCheck.CameraBack();
         if (Arg(args, "--hand") is { } hand) return await HandCheck.Probe(int.Parse(hand));
         if (Arg(args, "--target") is { } target) return EyesCheck.Target(target);
+        // The full check types into Notepad, which brings back the owner's own notes. Once a misspelt option started it on a PC in use.
+        // So it only runs on a build machine, or when asked for by name.
+        string[] known = ["--shop", "--edges", "--behind", "--serve", "--video", "--bridge", "--frame", "--games", "--find", "--names", "--runner", "--eyes", "--open", "--full"];
+        if (!args.Any(known.Contains) && Environment.GetEnvironmentVariable("CI") != "true") { Console.WriteLine("Nothing done. The full check opens Notepad and types into it: add --full to run it on this PC."); return 2; }
         var outDir = Arg(args, "--out") ?? Path.Combine("out", "check");
         Directory.CreateDirectory(outDir);
         if (args.Contains("--shop") || args.Contains("--edges") || args.Contains("--behind") || args.Contains("--serve") || args.Contains("--video") || args.Contains("--bridge") || args.Contains("--frame")) Settings.CheckFolder = Path.GetFullPath(Path.Combine(outDir, "data"));

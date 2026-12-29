@@ -1,3 +1,5 @@
+using System.IO;
+using System.Text.Json;
 using Coflow.App;
 using Coflow.Core;
 
@@ -106,6 +108,30 @@ internal static class HandCheck
         {
             bool right = mouse.Under(new(108, 108)) == HandPlace.Target && mouse.Under(new(88, 100)) == HandPlace.Target && mouse.Under(new(400, 400)) != HandPlace.Target; ok &= right; Console.WriteLine($"{(right ? "ok" : "BAD")}: the middle of a target counts as a target");
         }
+        return ok ? 0 : 1;
+    }
+
+    /// <summary>The recorder in the running hand mouse: on and off, a real file, and nothing kept while it is off. No camera, no clicks.</summary>
+    public static int Record()
+    {
+        var ok = true; void Say(string what, bool good) { ok &= good; Console.WriteLine($"{(good ? "ok" : "BAD")}: {what}"); }
+        var folder = Path.Combine(Path.GetTempPath(), "coflow-record-check-" + Guid.NewGuid()); Settings.CheckFolder = folder; HandCamera.Broken = 2;
+        string[] Files() => Directory.Exists(HandMouse.Recordings) ? Directory.GetFiles(HandMouse.Recordings) : [];
+        try
+        {
+            Say("off unless the owner turns it on", !new Settings().HandRecord && !JsonSerializer.Deserialize<Settings>("{}")!.HandRecord);
+            using (var mouse = new HandMouse(new Settings { HandSound = false }) { Clicks = false }) mouse.Do([new(HandActKind.LeftDown, new(10, 20))]);
+            Say("off: no file", Files().Length == 0);
+            using (var mouse = new HandMouse(new Settings { HandSound = false, HandRecord = true, HandSpeed = 1.5 }) { Clicks = false })
+            {
+                mouse.Do([new(HandActKind.Move, new(5, 5)), new(HandActKind.LeftDown, new(10, 20)), new(HandActKind.LeftUp, new(10, 20))]); mouse.Recording = false;
+                mouse.Do([new(HandActKind.RightClick, new(30, 40))]);
+            }
+            var files = Files(); Say("on: one file", files.Length == 1); if (files.Length != 1) return 1;
+            var lines = HandRecord.Read(files[0]); foreach (var l in lines) Console.WriteLine("    " + l);
+            Say("what it ran with, then the press and the release", lines.Count == 3 && lines[0].StartsWith("# version=") && lines[0].Contains("speed=1.500") && lines[1].Contains(",LeftDown,10,20,") && lines[1].EndsWith(",0") && lines[2].Contains(",LeftUp,"));
+        }
+        finally { HandCamera.Broken = 0; Settings.CheckFolder = null; try { Directory.Delete(folder, true); } catch (IOException) { } }
         return ok ? 0 : 1;
     }
 
