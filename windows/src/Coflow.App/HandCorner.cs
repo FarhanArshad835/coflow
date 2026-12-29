@@ -93,8 +93,8 @@ internal sealed class HandCorner : Window
                 Point At(int i) => new(view.X + p[i].X * k, view.Y + p[i].Y * k);
                 var pen = new Pen(ink, 2.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
                 foreach (var b in Bones) for (var i = 1; i < b.Length; i++) d.DrawLine(pen, At(b[i - 1]), At(b[i]));
-                // The two that click.
-                d.DrawEllipse(Look.Ink, null, At(4), 2.6, 2.6); d.DrawEllipse(Look.Ink, null, At(8), 2.6, 2.6);
+                // The three that click: the thumb with the index finger, or with the middle finger for a right-click.
+                foreach (var tip in new[] { 4, 8, 12 }) d.DrawEllipse(Look.Ink, null, At(tip), 2.6, 2.6);
             }
             // The edge it leaves over.
             if (s.Sight is HandSight.Edge or HandSight.NoHand && s.Side != HandSide.None)

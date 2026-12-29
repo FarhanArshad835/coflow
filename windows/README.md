@@ -74,7 +74,8 @@ Rest your elbow on the desk or on the chair's armrest, 40 to 70 cm from the came
 | Move your hand, fingers relaxed | The pointer moves. A blue frame shows the button a pinch will click. |
 | Touch thumb and index finger, then open | Click. Twice: double-click. |
 | Pinch, keep together and move, then open | Drag and drop. |
-| Pinch and hold still for 2 seconds | Right-click. |
+| Touch thumb and middle finger, with the index finger away from them | Right-click. |
+| Or pinch with the index finger and hold still for 2 seconds | Right-click. |
 | Index and middle finger up, the other two folded, move up or down | Scroll. |
 | Fist | Lets go, so you can move your hand back. |
 | Thumb and little finger out, like a phone | Coflow listens. |

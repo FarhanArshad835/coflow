@@ -188,7 +188,7 @@ internal sealed class HandPractice : Window
 
     private void Welcome() => Say("Hand mouse practice",
         "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n" +
-        "Open hand: moves the pointer. Hold it still for a moment first.\nA blue frame around a button: pinch now, it will be clicked. No need to aim better.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still for 2 seconds: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: Coflow listens. Then just talk. It stops when you are done, or when you make the sign again.\n\n" +
+        "Open hand: moves the pointer. Hold it still for a moment first.\nA blue frame around a button: pinch now, it will be clicked. No need to aim better.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nTouch thumb and middle finger: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: Coflow listens. Then just talk. It stops when you are done, or when you make the sign again.\n\n" +
         "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start.",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
 

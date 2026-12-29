@@ -170,6 +170,10 @@ The simulator shows only the cost of this rule, about 2 in 100 clicks near the e
 
 Two short recordings do not prove that the view caused this.
 
+**Ten right-clicks made on purpose.** Asked to touch thumb and middle finger ten times, the person did so while it was recorded. The gap to the middle finger fell to 0.03 to 0.21, with the index finger still 0.4 to 0.5 away. The rule (`Middle`, `MiddleLead`) opens the menu once for each of them and never in the other minutes of real use. Two things went against what we expected:
+- The model's guess of depth was wrong here. It put the index finger nearer to the thumb. Seen flat, the pinch was unmistakable. A rule built on depth would have failed.
+- Holding a pinch for 2 seconds, the old way to right-click, had opened one menu in about 20 long pinches: fingers that hold drift apart.
+
 ## What changed in the app
 
 Kept:
