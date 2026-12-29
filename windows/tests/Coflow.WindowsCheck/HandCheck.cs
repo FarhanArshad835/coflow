@@ -131,7 +131,8 @@ internal static class HandCheck
             var lines = HandRecord.Read(files[0]); foreach (var l in lines) Console.WriteLine("    " + l);
             Say("what it ran with, then the press and the release", lines.Count == 3 && lines[0].StartsWith("# version=") && lines[0].Contains("speed=1.500") && lines[1].Contains(",LeftDown,10,20,") && lines[1].EndsWith(",0") && lines[2].Contains(",LeftUp,"));
         }
-        finally { HandCamera.Broken = 0; Settings.CheckFolder = null; try { Directory.Delete(folder, true); } catch (IOException) { } }
+        // The camera stays off until this program ends: the hand mouse may still be loading, and would open it.
+        finally { try { Directory.Delete(folder, true); } catch (IOException) { } }
         return ok ? 0 : 1;
     }
 
