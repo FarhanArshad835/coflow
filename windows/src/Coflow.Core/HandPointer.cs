@@ -436,7 +436,7 @@ public sealed class HandPointer
         // A relaxed hand is half bent and still points. Only fingers that are really folded let go, or scroll with the other two out.
         double Long(int tip, int mid) => D(p[0], p[tip]) / Math.Max(1, D(p[0], p[mid])); var straight = reaches = Math.Max(Long(16, 14), Long(20, 18));
         if (T.AngleKnown > 0 && Armed && mode == Pose.Move) open += (straight > open ? 0.3 : Math.Min(1, dt / 5)) * (straight - open);
-        var pose = straight > T.Folded * Seen ? Pose.Move : (T.AngleKnown > 0 ? Math.Min(Long(8, 6), Long(12, 10)) > Math.Max(0.9, straight + T.TwoOut) : index && middle) ? Pose.Scroll : Pose.Rest;
+        var pose = straight > T.Folded * Seen ? Pose.Move : (T.TwoOut > 0 ? Math.Min(Long(8, 6), Long(12, 10)) > Math.Max(0.9, straight + T.TwoOut) : index && middle) ? Pose.Scroll : Pose.Rest;
         // The call sign. The three middle fingers are folded, so it is no pointing hand, and the pointer stays where it is.
         var calling = !left && !Up(8, 6, 1.0) && !Up(12, 10, 1.0) && !Up(16, 14, 1.0) && Up(20, 18, 1.15) && D(p[4], p[5]) > 0.55 * scale;
         if (calling) pose = Pose.Rest;

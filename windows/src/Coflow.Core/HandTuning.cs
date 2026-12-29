@@ -19,9 +19,9 @@ public sealed class HandTuning
     public double Slack { get; set; } = 0.006;
     public double DoubleClick { get; set; } = 0.6;
     public double RestStep { get; set; } = 2.5;
-    public double Fist { get; set; } = 0.85;
+    public double Fist { get; set; } = 0.95;
     public double Folding { get; set; } = 0.15;
-    public double Folded { get; set; } = 0.92;
+    public double Folded { get; set; } = 0.98;
     public double Kept { get; set; } = 0.6;
     public double LetGoRoom { get; set; } = 0.4164;
     public double Leap { get; set; } = 0.55;
@@ -107,7 +107,7 @@ public sealed class HandTuning
     /// <summary>1: the quick step down (StepLimit) counts only for a hand at rest. Hands that move while their owner talks open and close too.</summary>
     public double StepStill { get; set; } = 1;
     /// <summary>A hand that looks folded still pinches when its shape is steady and its thumb and index finger were at least this far apart. 0 is off.</summary>
-    public double Settled { get; set; } = 0.45;
+    public double Settled { get; set; } = 0;
     /// <summary>And steady means: the other fingertips have not moved more than this against the palm for the last 0.6 seconds.</summary>
     public double SettledBy { get; set; } = 0.04;
     /// <summary>A real fist never reaches this far, however it is turned: it does not pinch.</summary>
@@ -127,10 +127,10 @@ public sealed class HandTuning
     /// <summary>1: where the pointer was before the pinch is looked for only as far back as the fingers were closing.</summary>
     public double BackExact { get; set; } = 1;
     /// <summary>1: what a folded finger looks like is measured against this hand's own open fingers, because it changes with the angle of the camera. Never below AngleLeast of it.</summary>
-    public double AngleKnown { get; set; } = 1;
+    public double AngleKnown { get; set; } = 0;
     public double AngleLeast { get; set; } = 0.8485;
     /// <summary>Two fingers scroll when they look this much straighter than the two folded ones, from whatever angle.</summary>
-    public double TwoOut { get; set; } = 0.2;
+    public double TwoOut { get; set; } = 0.28;
     public double LongPress { get; set; } = 2.0;
     public double Drift { get; set; } = 0.1839;
     public double LeftTouch { get; set; } = 0.22;

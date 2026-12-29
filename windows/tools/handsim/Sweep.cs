@@ -55,7 +55,7 @@ static class Sweep
     // ---- all joints at once, the way hands really move ----
 
     /// <summary>Whole hands: for index, middle, ring and little finger how far knuckle and middle joint bend and the finger spreads, then the thumb.</summary>
-    private static readonly (string Name, float[] Angles, bool Pinch)[] Shapes = [
+    public static readonly (string Name, float[] Angles, bool Pinch)[] Shapes = [
         ("flat hand", [0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0], false), ("spread fingers", [0, 5, 12, 0, 5, 0, 0, 5, -10, 0, 8, -15, -18, -10, 0, 0], false), ("relaxed", [20, 35, 0, 25, 40, 0, 28, 42, 0, 30, 40, 0, 0, 6, 16, 18], false),
         ("fist, thumb across", [80, 98, 0, 82, 100, 0, 84, 100, 0, 85, 95, 0, 30, 25, 45, 55], false), ("fist, thumb up", [80, 98, 0, 82, 100, 0, 84, 100, 0, 85, 95, 0, -20, -20, 0, 0], false), ("loose fist", [55, 70, 0, 60, 75, 0, 62, 75, 0, 62, 70, 0, 15, 12, 30, 30], false),
         ("pointing", [5, 8, 0, 75, 95, 0, 80, 98, 0, 82, 92, 0, 28, 20, 40, 45], false), ("two fingers", [5, 6, 4, 5, 6, -2, 80, 98, 0, 82, 92, 0, 32, 22, 42, 50], false), ("holding a cup", [35, 48, 3, 38, 50, 0, 42, 52, -3, 46, 50, -6, 10, -5, 18, 20], false), ("holding a phone", [25, 60, 4, 30, 65, 0, 34, 66, -3, 38, 62, -6, -8, -8, 12, 15], false),

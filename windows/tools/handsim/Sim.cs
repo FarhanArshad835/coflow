@@ -58,7 +58,7 @@ sealed class Sim
     /// <summary>For teaching: more quick taps, double clicks and resting fingers than people really have.</summary>
     public static bool Lessons;
     public Person Who => who;
-    /// <summary>For teaching: every picture, and what the hand really did in it. 0 open, 1 pinched, 2 folded, 255 on the way.</summary>
+    /// <summary>For teaching: every picture, and what the hand really did in it. 0 open, 1 pinched, 2 folded, 3 pinched but only loosely, 255 on the way.</summary>
     public Action<PointD[]?, double, byte>? Record;
     public HandSense? Sense { set => p.Sense = value; } public (HandSense? Net, double Agree, double Alone, double Clear) Second { set { p.Second = value.Net; p.SecondSure = (value.Agree, value.Alone, value.Clear); } }
     private double G() => r.Gauss(); private double U(double a, double b) => a + (b - a) * r.NextDouble(); private double L(double a, double b) => a * Math.Pow(b / a, r.NextDouble()); private bool Often(double share) => r.NextDouble() < share;
@@ -115,7 +115,7 @@ sealed class Sim
         double ox = x, oy = y; x += shake; y += 0.7 * shake; if (pinching) wander = 0.95 * wander + 0.0025 * G(); else if (!gone) { wander = Math.Max(0.95 * wander + 0.007 * G(), who.Touch + 0.07 - gap); }
         var seen = double.IsNaN(odd) ? Math.Max(0.01, gap + slow + wander) : odd; var points = gone || lostFor > 0 ? null : Points(seen); x = ox; y = oy;
         if (points is not null) { var there = false; foreach (var o in points) if (o.X is >= -60 and <= 1340 && o.Y is >= -60 and <= 780) { there = true; break; } if (!there) points = null; }
-        Record?.Invoke(points, dt, fist[1] > 0.5 || fist[2] > 0.5 ? (byte)2 : fist[1] > 0.15 || fist[2] > 0.15 ? (byte)255 : !pinching || squeeze < 0.25 ? (byte)0 : squeeze >= 0.7 ? (byte)1 : (byte)255);
+        Record?.Invoke(points, dt, fist[1] > 0.5 || fist[2] > 0.5 ? (byte)2 : fist[1] > 0.15 || fist[2] > 0.15 ? (byte)255 : !pinching || squeeze < 0.25 ? (byte)0 : squeeze >= 0.7 ? near > who.Touch + 0.03 ? (byte)3 : (byte)1 : (byte)255);
         p.Cut = points is not null && (Edge(points[4]) || Edge(points[8]));
         desk.Watch(t, steering ? cursor : null, r);
         foreach (var a in p.Step(new HandFrame(t, points), cursor)) { cursor = a.At; if (a.Kind != HandActKind.Move) acts.Add((t, a)); }
