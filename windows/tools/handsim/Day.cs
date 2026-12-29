@@ -31,9 +31,8 @@ sealed class Day
             var see = arm.See(a, out _); double L2(int i, int j) => Math.Sqrt((see[i].X - see[j].X) * (see[i].X - see[j].X) + (see[i].Y - see[j].Y) * (see[i].Y - see[j].Y)); var size = Math.Max(1, L2(0, 9)); var white = (who.White + blur * 0.004) * size; double tx = see[8].X - see[4].X, ty = see[8].Y - see[4].Y, far = Math.Max(1e-3, Math.Sqrt(tx * tx + ty * ty));
             // The model sees touching tips a little apart, and now and then something altogether else.
             var gap = far / size; var shown = double.IsNaN(odd) ? Math.Max(0.01, gap + Math.Max(0, who.Touch - 0.07) + slow) : odd; var k = (shown - gap) * size / 2 / far; o = new PointD[21]; for (var i = 0; i < 21; i++) o[i] = new(see[i].X + (x + wobX + who.White * 0) * size + white * r.Gauss(), see[i].Y + (y + wobY) * size + white * r.Gauss()); o[4] = new(o[4].X - tx * k, o[4].Y - ty * k); o[8] = new(o[8].X + tx * k, o[8].Y + ty * k);
-            var inside = 0; foreach (var q in o) if (q.X is > 0 and < 1280 && q.Y is > 0 and < 720) inside++; if (inside < 14) o = null; else p.Cut = Edge(o[4]) || Edge(o[8]);
+            var inside = 0; foreach (var q in o) if (q.X is > 0 and < 1280 && q.Y is > 0 and < 720) inside++; if (inside < 14) o = null; else p.Cut = HandWatch.Cut(o, 1280, 720);
         }
-        static bool Edge(PointD q) => q.X is < 12.8 or > 1267 || q.Y is < 7.2 or > 712;
         if (typing && Often(dt * 4)) p.Yield(t);
         foreach (var e in p.Step(new HandFrame(t, o), cursor)) { cursor = e.At; if (e.Kind == HandActKind.LeftDown) { if (meant) down++; else m.Clicks[thing]++; } else if (e.Kind == HandActKind.RightClick) { if (meant) menu++; else m.Menus[thing]++; } else if (e.Kind == HandActKind.Wheel) { if (thing == 1) wheel++; else m.Scrolls[thing]++; } }
         if (cursor.X is < 5 or > 1915 || cursor.Y is < 5 or > 1075) cursor = new(960, 540);

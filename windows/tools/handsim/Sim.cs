@@ -103,7 +103,6 @@ sealed class Sim
     /// <summary>The hand as it is now, in the rules' own measures.</summary>
     public string Look() { var o = Points(gap); var z = D(o[0], o[9]); double U(int a, int b) => D(o[0], o[a]) / D(o[0], o[b]); return $"index {U(8, 6):0.00} middle {U(12, 10):0.00} ring {U(16, 14):0.00} little {U(20, 18):0.00}, thumb to index {D(o[4], o[8]) / z:0.00}, thumb to middle {D(o[4], o[12]) / z:0.00}, size {z:0} px, wrist {o[0].X:0},{o[0].Y:0}, middle tip {o[12].X:0},{o[12].Y:0}"; }
 
-    private static bool Edge(PointD o) => o.X is < 12.8 or > 1267 || o.Y is < 7.2 or > 712;
 
     private void Tick()
     {
@@ -116,7 +115,7 @@ sealed class Sim
         var seen = double.IsNaN(odd) ? Math.Max(0.01, gap + slow + wander) : odd; var points = gone || lostFor > 0 ? null : Points(seen); x = ox; y = oy;
         if (points is not null) { var there = false; foreach (var o in points) if (o.X is >= -60 and <= 1340 && o.Y is >= -60 and <= 780) { there = true; break; } if (!there) points = null; }
         Record?.Invoke(points, dt, fist[1] > 0.5 || fist[2] > 0.5 ? (byte)2 : fist[1] > 0.15 || fist[2] > 0.15 ? (byte)255 : !pinching || squeeze < 0.25 ? (byte)0 : squeeze >= 0.7 ? near > who.Touch + 0.03 ? (byte)3 : (byte)1 : (byte)255);
-        p.Cut = points is not null && (Edge(points[4]) || Edge(points[8]));
+        p.Cut = points is not null && HandWatch.Cut(points, 1280, 720);
         desk.Watch(t, steering ? cursor : null, r);
         foreach (var a in p.Step(new HandFrame(t, points), cursor)) { cursor = a.At; if (a.Kind != HandActKind.Move) acts.Add((t, a)); }
         steering = p.Armed; if (pinching) { if (p.Why != "") whys[p.Why] = whys.GetValueOrDefault(p.Why) + 1; if (!p.Armed) whys["no pointer"] = 99; }
