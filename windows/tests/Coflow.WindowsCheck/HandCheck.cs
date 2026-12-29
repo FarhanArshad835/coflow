@@ -213,6 +213,30 @@ internal static class HandCheck
         t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); return 0;
     }
 
+    /// <summary>The corner view in all its states, as one picture. Shows nothing on the screen.</summary>
+    public static int Corner(string file)
+    {
+        // A held up hand: wrist, thumb, then four fingers from the palm to the tip.
+        double[] hx = [0, -.28, -.48, -.6, -.62, -.24, -.3, -.33, -.35, 0, -.01, -.02, -.02, .2, .24, .26, .27, .38, .47, .52, .56], hy = [1, .82, .6, .38, .16, .05, -.35, -.6, -.82, 0, -.45, -.72, -.95, .06, -.35, -.6, -.82, .18, -.12, -.3, -.47];
+        PointD[] Hand(double x, double y, double size, double w = 1920, double h = 1080) => hx.Select((q, i) => new PointD(x * w + q * size * Math.Min(w, h), y * h + hy[i] * size * Math.Min(w, h))).ToArray();
+        HandCorner.Shown S(PointD[]? p, HandSight sight, HandSide side = HandSide.None, bool matters = false, double gone = 0, double w = 1920, double h = 1080, bool picture = true) => new(p, w, h, sight, side, matters, gone, picture);
+        var states = new[]
+        {
+            S(Hand(.5, .5, .25), HandSight.Good), S(Hand(.5, .5, .25), HandSight.Ready), S(Hand(.45, .85, .25), HandSight.Edge, HandSide.Bottom, true), S(null, HandSight.NoHand, HandSide.Bottom, true, 1),
+            S(Hand(.93, .5, .25), HandSight.Edge, HandSide.Right, true), S(Hand(.5, .5, .1), HandSight.Far, HandSide.None, true), S(Hand(.5, .5, .55), HandSight.Near, HandSide.None, true), S(Hand(.5, .85, .25), HandSight.Edge, HandSide.Bottom),
+            S(null, HandSight.NoHand, HandSide.None, false, 20), S(null, HandSight.NoHand, picture: false), S(Hand(.5, .5, .3, 1080, 1920), HandSight.Good, w: 1080, h: 1920), S(null, HandSight.NoHand, HandSide.Right, true, 1),
+        };
+        var t = new Thread(() =>
+        {
+            var all = new System.Windows.Controls.Primitives.UniformGrid { Rows = 3, Width = (HandCorner.Wide + 16) * 4, Height = (HandCorner.High + 16) * 3, Background = System.Windows.Media.Brushes.White };
+            foreach (var s in states) { var f = new HandCorner.Face { Width = HandCorner.Wide, Height = HandCorner.High }; f.Set(s); all.Children.Add(f); }
+            var size = new System.Windows.Size(all.Width, all.Height); all.Measure(size); all.Arrange(new(size)); all.UpdateLayout();
+            var b = new System.Windows.Media.Imaging.RenderTargetBitmap((int)all.Width * 2, (int)all.Height * 2, 192, 192, System.Windows.Media.PixelFormats.Pbgra32); b.Render(all);
+            var e = new System.Windows.Media.Imaging.PngBitmapEncoder(); e.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(b)); using var o = File.Create(file); e.Save(o);
+        });
+        t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); return 0;
+    }
+
     /// <summary>A real window with real buttons: a near miss finds the button, a dangerous one is left alone, and typing places are too.</summary>
     public static int Help()
     {

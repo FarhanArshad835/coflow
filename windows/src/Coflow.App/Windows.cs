@@ -543,6 +543,11 @@ internal sealed class SettingsWindow : Window
             seeCard.Children.Add(Note("Live sends a picture of the window in front to Claude at every step, so it sees what you see. Password apps are blacked out and nothing is saved."));
             s.Children.Add(seeCard.Parent as UIElement);
 
+            var viewCard = Card("Show my hand");
+            viewCard.Children.Add(Chips("handview", new[] { "On", "Off" }, settings.HandView ? 0 : 1, i => main.SetHandView(i == 0)));
+            viewCard.Children.Add(Note("While the hand mouse runs, a small view in the bottom left corner shows your hand as lines, and says when it leaves the camera's picture or is too far away."));
+            s.Children.Add(viewCard.Parent as UIElement);
+
             var handCard = Card("Record my hand");
             handCard.Children.Add(Chips("handrecord", new[] { "On", "Off" }, settings.HandRecord ? 0 : 1, i => main.SetHandRecord(i == 0)));
             handCard.Children.Add(Note("While the hand mouse runs, Coflow keeps where the 21 points of your hand were and what it did: move, click, drag, scroll. No pictures, no sound, not which keys you press. The files stay on this PC and go after 7 days."));

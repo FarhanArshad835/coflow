@@ -41,6 +41,7 @@ internal static class Program
         if (args.Contains("--hand-talk")) return await HandCheck.Talk();
         if (Arg(args, "--delay") is { } delay) return await HandCheck.Delay(delay, 14);
         if (Arg(args, "--camera") is { } cam) return await HandCheck.Cameras(cam, int.Parse(Arg(args, "--seconds") ?? "8"));
+        if (Arg(args, "--hand-corner") is { } view) return HandCheck.Corner(view);
         if (Arg(args, "--hand-ring") is { } picture) return HandCheck.Ring(picture);
         if (args.Contains("--hand-help")) return HandCheck.Help();
         if (args.Contains("--hand-sound")) return HandCheck.Sound();

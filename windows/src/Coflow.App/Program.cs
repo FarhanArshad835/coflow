@@ -391,7 +391,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
 
     // ---- the hand mouse ----
 
-    private HandRing? ring; private HandHalo? halo; private HandMouse? hand; private HandPractice? practice;
+    private HandRing? ring; private HandHalo? halo; private HandCorner? corner; private HandMouse? hand; private HandPractice? practice;
 
     /// <summary>On or off. It never starts by itself, so the camera is only on when the owner turned it on.</summary>
     private void ToggleHand()
@@ -399,12 +399,21 @@ internal sealed class Main(Dispatcher ui) : IDisposable
         if (hand is not null) { StopHand(); return; }
         hand = new HandMouse(Settings);
         hand.Called += () => ui.BeginInvoke(TalkBySign, DispatcherPriority.Input);
-        ring = new HandRing(hand); halo = new HandHalo(hand);
+        ring = new HandRing(hand); halo = new HandHalo(hand); ShowCorner();
         hand.Failed += why => ui.BeginInvoke(() => { StopHand(); tray?.Note("Hand mouse", why); });
         // One note for each time the camera goes, not for every try.
         var told = false; hand.Waiting += why => ui.BeginInvoke(() => { if (why is not null && !told) tray?.Note("Hand mouse", why + " It goes on by itself when the camera is back."); told = why is not null; });
         tray?.SetHand(true);
     }
+
+    /// <summary>The small view of the hand. Not over the practice window, which has its own.</summary>
+    private void ShowCorner()
+    {
+        var on = hand is not null && Settings.HandView && practice is null;
+        if (on) corner ??= new HandCorner(hand!); else { corner?.Close(); corner = null; }
+    }
+
+    public void SetHandView(bool on) { Settings.HandView = on; Settings.Save(); ShowCorner(); }
 
     // Old recordings go even when nobody uses the hand mouse any more.
     private Timer? tidy;
@@ -436,7 +445,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     {
         practice?.Close();
         if (hand is not null) { Settings.HandGains = hand.Learned; Settings.Save(); }
-        ring?.Close(); ring = null; halo?.Close(); halo = null;
+        ring?.Close(); ring = null; halo?.Close(); halo = null; corner?.Close(); corner = null;
         hand?.Dispose(); hand = null;
         tray?.SetHand(false);
     }
@@ -445,7 +454,7 @@ internal sealed class Main(Dispatcher ui) : IDisposable
     {
         if (practice is not null) { practice.Activate(); return; }
         practice = new HandPractice(hand, Settings);
-        practice.Closed += (_, _) => practice = null;
+        practice.Closed += (_, _) => { practice = null; ShowCorner(); }; ShowCorner();
         practice.Show(); practice.Activate();
     }
 
