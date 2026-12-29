@@ -11,7 +11,7 @@ static class Map
     private static double Tilt(Person p) => Math.Acos(Math.Clamp(Math.Cos(p.Camera.Along * Math.PI / 180) * Math.Cos(p.Camera.Across * Math.PI / 180), -1, 1)) * 180 / Math.PI;
     public static readonly (string Name, double[] Edges, Func<Person, double> Of)[] Conditions =
     [
-        ("where the hand is: 0 on the desk, 1 held up", [0.5], p => p.Desk ? 0 : 1), ("camera looks from the side, degrees", [10, 20, 30, 40, 50], Tilt),
+        ("camera looks from the side, degrees", [10, 20, 30, 40, 50], Tilt),
         ("camera tilted along the arm, degrees", [-35, -25, -15, -5, 5, 15, 25, 35], p => p.Camera.Along), ("camera tilted across the arm, degrees", [-35, -25, -15, -5, 5, 15, 25, 35], p => p.Camera.Across),
         ("picture turned, degrees", [-30, -20, -10, 0, 10, 20, 30], p => p.Camera.Turned), ("hand rolled over, degrees", [-25, -15, -5, 5, 15, 25, 35], p => p.Roll), ("camera distance, cm", [40, 50, 60, 70, 80, 90], p => p.Camera.Far),
         ("hand beside the middle of the picture, hand sizes", [0.5, 1, 1.5, 2, 2.5], p => Math.Sqrt(p.Camera.OffX * p.Camera.OffX + p.Camera.OffY * p.Camera.OffY)), ("hand: 0 right, 1 left", [0.5], p => p.Left ? 1 : 0),

@@ -159,10 +159,7 @@ internal static class HandFilms
     {
         var all = File.ReadAllBytes(file); var n = BitConverter.ToInt32(all, 0); var film = JsonSerializer.Deserialize<Film>(Encoding.UTF8.GetString(all, 4, n))!;
         var stills = film.want.ContainsKey("stills"); using var model = new HandModel(); RectD desk = new(0, 0, 1920, 1080); var noise = new Random(5);
-        // Two sets of rules: a camera that faces the owner (the palm steers), and the desk's own (the fingertips steer).
-        HandPointer Face() => new(desk);
-        HandPointer Desk() => new(desk) { OnDesk = true, Fingers = true, Speed = 1.5 };
-        HandPointer real = Face(), ideal = Face(), deskReal = Desk(); PointD a = new(960, 540), b = a, c2 = a; var deskActs = new List<object>(); var deskPointer = new List<double[]>(); var deskArmed = new List<bool>(); var at = 4 + n;
+        HandPointer real = new(desk), ideal = new(desk); PointD a = new(960, 540), b = a; var at = 4 + n;
         var found = new List<double[]?>(); var acts = new List<object>(); var idealActs = new List<object>(); var pointer = new List<double[]>(); var idealPointer = new List<double[]>(); var ms = new List<double>(); var sure = new List<double>(); var armed = new List<bool>();
         for (var i = 0; i < film.sizes.Length; i++)
         {
@@ -171,9 +168,9 @@ internal static class HandFilms
             found.Add(points?.SelectMany(q => new[] { Math.Round(q.X, 1), Math.Round(q.Y, 1) }).ToArray());
             var truth = Enumerable.Range(0, 21).Select(k => new PointD(p.Width - 1 - film.truth[i][k * 2], film.truth[i][k * 2 + 1])).ToArray();
             void Do(HandPointer h, PointD[]? q, ref PointD c, List<object> list, List<double[]> way) { foreach (var e in h.Step(new HandFrame(p.Time, q), c)) { c = e.At; if (e.Kind != HandActKind.Move) list.Add(new { t = Math.Round(p.Time, 2), kind = e.Kind.ToString(), e.Wheel }); } way.Add([Math.Round(c.X, 1), Math.Round(c.Y, 1)]); }
-            Do(real, points, ref a, acts, pointer); Do(ideal, truth, ref b, idealActs, idealPointer); armed.Add(real.Armed); Do(deskReal, points, ref c2, deskActs, deskPointer); deskArmed.Add(deskReal.Armed);
+            Do(real, points, ref a, acts, pointer); Do(ideal, truth, ref b, idealActs, idealPointer); armed.Add(real.Armed);
         }
-        return new { film.name, film.light, film.want, film.fps, film.truth, found, acts, idealActs, pointer, idealPointer, ms, sure, armed, deskActs, deskPointer, deskArmed, film.info, film.cm, film.how };
+        return new { film.name, film.light, film.want, film.fps, film.truth, found, acts, idealActs, pointer, idealPointer, ms, sure, armed, film.info, film.cm, film.how };
     }
 
     private static readonly sbyte[] Grain = MakeGrain();

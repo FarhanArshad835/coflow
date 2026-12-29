@@ -95,8 +95,7 @@ internal sealed class HandPractice : Window
     }
 
     private readonly Settings settings; private readonly HandTalk? talk;
-    private CheckBox? mirror;
-    private void Keep() { if (mouse.OnDesk) { settings.DeskSpeed = mouse.Speed; settings.DeskMirrored = mouse.Mirrored; settings.DeskFingers = mouse.Fingers; settings.DeskGains = mouse.Learned; } else { settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; } settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
+    private void Keep() { settings.HandSpeed = mouse.Speed; settings.HandGains = mouse.Learned; settings.HandSound = mouse.Sounds; settings.HandSoundStyle = mouse.SoundStyle; settings.Save(); }
 
     private RectD? Dot(PointD at)
     {
@@ -133,7 +132,7 @@ internal sealed class HandPractice : Window
         {
             try
             {
-                var names = await HandCamera.Names(); if (mouse.OnDesk || names.Count < 2) return;
+                var names = await HandCamera.Names(); if (names.Count < 2) return;
                 row.Children.Add(new TextBlock { Text = "Camera:", FontSize = 16, Foreground = Brushes.LightGray, Margin = new(24, 0, 12, 0) });
                 foreach (var name in names)
                     row.Children.Add(Pick(name, "camera", name == (HandOther.Camera ?? names[0]), true, () => { Keep(); HandOther.Camera = name; Hide(); new HandPractice(null, settings, wait: true).Show(); Close(); }));
@@ -145,22 +144,6 @@ internal sealed class HandPractice : Window
     private readonly TextBlock speedText = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, Margin = new(4, 0, 0, 0) };
     private string Pace() => $"{mouse.Speed * 100:0}%" + (mouse.Reaches == 0 ? "" : $", fine-tuned from {mouse.Reaches} clicks");
 
-    private readonly CheckBox desk = new() { FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0), Visibility = Visibility.Collapsed };
-
-    /// <summary>
-    /// Offers to put a camera above the desk: the second one, or the only one, which on a PC without a camera of its own is the owner's phone.
-    /// The window opens again with that camera.
-    /// </summary>
-    private async Task Offer()
-    {
-        try
-        {
-            var all = await HandCamera.Names(); var name = settings.DeskCamera ?? all.Skip(1).FirstOrDefault() ?? all.FirstOrDefault(); if (name is null || mine is null) return;
-            desk.Content = $"Hand on the desk ({name})"; desk.IsChecked = settings.DeskCamera is not null; desk.Visibility = Visibility.Visible;
-            desk.Click += (_, _) => { Keep(); settings.DeskCamera = desk.IsChecked == true ? name : null; settings.Save(); Hide(); var again = new HandPractice(null, settings, wait: true); again.Show(); Close(); };
-        }
-        catch (Exception e) { Native.Log("desk camera", e); }
-    }
 
     private StackPanel Speeds()
     {
@@ -172,24 +155,12 @@ internal sealed class HandPractice : Window
             row.Children.Add(b);
         }
         var again = new Button { Content = "Start learning again", FontSize = 16, Padding = new(16, 8, 16, 8), Margin = new(0, 0, 10, 0) };
-        again.Click += (_, _) => { mouse.Forget(); mouse.Speed = mouse.OnDesk ? 1.5 : 1; Keep(); speedText.Text = Pace(); };
+        again.Click += (_, _) => { mouse.Forget(); mouse.Speed = 1; Keep(); speedText.Text = Pace(); };
         row.Children.Add(again);
         row.Children.Add(speedText);
         var tick = new CheckBox { Content = "Click sound", IsChecked = mouse.Sounds, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(28, 0, 0, 0) };
         tick.Click += (_, _) => { mouse.Sounds = tick.IsChecked == true; Keep(); if (mouse.Sounds) _ = mouse.Sample(); };
         row.Children.Add(tick);
-        row.Children.Add(desk);
-        if (mouse.OnDesk)
-        {
-            var swap = new CheckBox { Content = "Mirrored picture (swaps left and right)", IsChecked = mouse.Mirrored == true, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0) };
-            swap.Click += (_, _) => { mouse.Mirrored = settings.DeskMirrored = swap.IsChecked == true; settings.Save(); };
-            mirror = swap;
-            row.Children.Add(swap);
-            var tips = new CheckBox { Content = "Fingers steer (off: the palm)", IsChecked = mouse.Fingers, FontSize = 16, Foreground = Brushes.LightGray, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new(20, 0, 0, 0) };
-            tips.Click += (_, _) => { mouse.Fingers = tips.IsChecked == true; Keep(); Welcome(); };
-            row.Children.Add(tips);
-        }
-        if (Settings.CheckFolder is null) _ = Offer();
         // Choosing by ear: each button plays a pinch, then a pinch held until the menu opens.
         foreach (var name in HandSynth.Names)
         {
@@ -213,7 +184,7 @@ internal sealed class HandPractice : Window
     private bool leaving;
 
     private void Welcome() => Say("Hand mouse practice",
-        (mouse.OnDesk ? "Lay your hand on the desk under the phone, as on a mouse, fingers away from you. " + (mouse.Fingers ? "Keep your elbow resting. Stretch your fingers to go up, curl them a little to go down, swing your hand to go sideways.\n" : "") + "Either hand works: rest one and move the other to change. A fist lets go, so you can pull your hand back.\n\n" : "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n") +
+        "Rest your elbow on the desk and show your palm to the camera, 40 to 70 cm away.\n\n" +
         "Open hand: moves the pointer. Hold it still for a moment first.\nA blue frame around a button: pinch now, it will be clicked. No need to aim better.\nTouch thumb and index finger: click, when you let go. Keep them together and move: drag.\nKeep thumb and index finger together and still for 2 seconds: right-click.\nTwo fingers up, others folded: scroll.\nFist: lets go, so you can move your hand back.\nThumb and little finger out, like a phone: Coflow listens. Then just talk. It stops when you are done, or when you make the sign again.\n\n" +
         "Typing or touching the real mouse always takes over. Escape goes back, and from here it closes this window. Try it freely, then start.",
         ("Teach it my pinch (2 minutes)", Teach), ("Start with my hand", () => Begin("hand")), ("Start with my touchpad", () => Begin("touchpad")));
@@ -269,7 +240,7 @@ internal sealed class HandPractice : Window
         if (++n < Dots) { Place(); return; }
         speedText.Text = Pace(); Keep();
         var times = hits.Select(x => x.Seconds).Order().ToList(); int first = hits.Count(x => x.Misses == 0), wrong = hits.Sum(x => x.Misses);
-        results.Add(new { way, speed = mouse.Speed, desk = mouse.OnDesk, fingers = mouse.Fingers, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
+        results.Add(new { way, speed = mouse.Speed, median = times[times.Count / 2], first, wrong, dots = Dots, hits = hits.Select(x => new { x.Size, x.Seconds, x.Misses }).ToArray() });
         way = null; Save();
         Say("Done", $"{first} of {Dots} dots hit on the first click, {wrong} misses, {times[times.Count / 2]:0.0} seconds for a typical dot.",
             ("Again with my hand", () => Begin("hand")), ("Again with my touchpad", () => Begin("touchpad")), ("Menu", Welcome));
@@ -284,8 +255,7 @@ internal sealed class HandPractice : Window
         Dispatcher.BeginInvoke(() =>
         {
             how.Text = v.Points is null ? "" : $"{rate:0} pictures a second, {v.LateMs:0} ms behind"; corner2.Text = !HandOther.Ready() ? how.Text : (HandOther.On ? "FAH (new)" : "Coflow today") + (how.Text == "" ? "" : ", " + how.Text);
-            state.Text = v.Learning && v.Points is not null ? "Keep your hand still for a second, fingers away from you" : v.Points is null ? "No hand in view" : v.Holding ? "Holding" : v.Armed ? mouse.RightHand switch { true => "Your right hand has the pointer", false => "Your left hand has the pointer", _ => "Your hand has the pointer" } : "Hand seen: hold it open and still";
-            if (mirror is not null && mouse.Mirrored is { } m && mirror.IsChecked != m) mirror.IsChecked = m;
+            state.Text = v.Points is null ? "No hand in view" : v.Holding ? "Holding" : v.Armed ? mouse.RightHand switch { true => "Your right hand has the pointer", false => "Your left hand has the pointer", _ => "Your hand has the pointer" } : "Hand seen: hold it open and still";
             ghost.Children.Clear();
             if (v.Points is not { } p) return;
             var brush = v.Holding ? Brushes.Orange : v.Armed ? Brushes.LightGreen : Brushes.Gray;

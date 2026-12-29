@@ -169,45 +169,6 @@ public sealed class HandPointer
 
     /// <summary>The hand's speed, evened out.</summary>
     private double paced;
-    /// <summary>The hand lies on the desk under a camera. It comes to point and for nothing else, and its fingers are half bent.</summary>
-    public bool OnDesk { get; set; }
-    /// <summary>
-    /// The middle, ring and little fingertips steer instead of the palm. With the elbow resting a palm goes hardly 2 cm up and
-    /// down, but fingers that stretch and curl go about 7. Not the index finger: a pinch moves it twice as much as the others.
-    /// The palm still tells whether the hand rests, drags or scrolls.
-    /// </summary>
-    public bool Fingers { get; set; }
-    private Euro qx, qy; private PointD palmSum, palmSlacked, steer; private bool unfolding; private double unfoldFrom;
-
-    /// <summary>Folding the fingers into a fist moved the pointer too. This is where it was before they began to fold.</summary>
-    private PointD BeforeFold()
-    {
-        var i = fists.Count - 1; var top = i;
-        if (T.FoldExact > 0)
-        {
-            // Fingers that steer curl as well, only slower. Back over the quick part of the fold, and there it began.
-            var quickest = 0.0; for (var k = i; k > 0 && fists[i].Time - fists[k].Time <= 0.4; k--) quickest = Math.Max(quickest, Fold(k));
-            while (i > 0 && Fold(i) < 0.6 * quickest) i--; while (i > 0 && Fold(i) > 0.3 * quickest) i--; top = i;
-        }
-        else
-        for (; i >= 0 && fists[i].Straight > fists[top].Straight - 0.06; i--) if (fists[i].Straight > fists[top].Straight + 0.02) top = i;
-        var when = fists[top].Time; var best = at; var near = double.PositiveInfinity;
-        foreach (var q in past) if (Math.Abs(q.Time - when) < near) { near = Math.Abs(q.Time - when); best = q.At; }
-        return best;
-    }
-
-    /// <summary>How fast the other fingers folded up to this picture.</summary>
-    private double Fold(int i) => (fists[i - 1].Straight - fists[i].Straight) / Math.Max(0.01, fists[i].Time - fists[i - 1].Time);
-
-    /// <summary>The fingers still come out of a fist: that is no steering.</summary>
-    private bool Unfolds(double now)
-    {
-        if (!unfolding) return false;
-        (double Time, double Straight) then = default; for (var i = fists.Count - 1; i >= 0; i--) if (now - fists[i].Time >= 0.09) { then = fists[i]; break; }
-        if (now - unfoldFrom > 0.6 || now - unfoldFrom > 0.05 && then.Time > 0 && Math.Abs(fists[^1].Straight - then.Straight) < 0.05) unfolding = false;
-        return unfolding;
-    }
-
     /// <summary>
     /// How straight this hand's open fingers look, as the camera sees them. From the front of the hand or from above the wrist they look half
     /// folded when they are not, so what counts as a fist goes by this and not by one number for every angle.
@@ -446,25 +407,21 @@ public sealed class HandPointer
         if (scale < 1) return [];
         size = size == 0 || !Armed ? scale : size + 0.1 * (scale - size);
         PointD palm = new((p[0].X + p[5].X + p[9].X + p[13].X + p[17].X) / 5, (p[0].Y + p[5].Y + p[9].Y + p[13].Y + p[17].Y) / 5);
-        PointD tips = Fingers ? new((p[12].X + p[16].X + p[20].X) / 3, (p[12].Y + p[16].Y + p[20].Y) / 3) : palm;
-        double sx = 0, sy = 0, ax = 0, ay = 0;
+        double ax = 0, ay = 0;
         if (tracked)
         {
-            ax = (palm.X - hand.X) / size; ay = (palm.Y - hand.Y) / size; sx = (tips.X - steer.X) / size; sy = (tips.Y - steer.Y) / size;
+            ax = (palm.X - hand.X) / size; ay = (palm.Y - hand.Y) / size;
             // No hand leaps like that from one picture to the next. Once is a misread picture and is left out; twice is where the hand is now.
             if (!jumped && Armed && missed == 0 && Math.Sqrt((ax - lastMove.X) * (ax - lastMove.X) + (ay - lastMove.Y) * (ay - lastMove.Y)) > T.Leap * Math.Max(1, dt * 30)) { jumped = true; return []; }
             lastMove = jumped ? new(ax / 2, ay / 2) : new(ax, ay); jumped = false;
             // The model jumped to another hand or a face.
-            if (Math.Sqrt(ax * ax + ay * ay) > 1.2 || Math.Sqrt(sx * sx + sy * sy) > 1.2) sx = sy = ax = ay = 0;
+            if (Math.Sqrt(ax * ax + ay * ay) > 1.2) ax = ay = 0;
         }
-        else { fx = default; fy = default; qx = default; qy = default; sum = slacked = palmSum = default; }
-        hand = palm; steer = tips;
-        palmSum = new(palmSum.X + ax, palmSum.Y + ay);
-        PointD rest = new(qx.Next(palmSum.X, dt), qy.Next(palmSum.Y, dt));
-        sum = new(sum.X + sx, sum.Y + sy);
+        else { fx = default; fy = default; sum = slacked = default; }
+        hand = palm;
+        sum = new(sum.X + ax, sum.Y + ay);
         PointD smooth = new(fx.Next(sum.X, dt), fy.Next(sum.Y, dt));
-        if (!tracked) { slacked = smooth; palmSlacked = rest; tracked = true; }
-        var was = mode;
+        if (!tracked) { slacked = smooth; tracked = true; }
 
         bool Up(int tip, int mid, double by) => D(p[0], p[tip]) > by * D(p[0], p[mid]);
         bool index = Up(8, 6, 1.12), middle = Up(12, 10, 1.12), ring = Up(16, 14, 1.12);
@@ -490,21 +447,19 @@ public sealed class HandPointer
         // Fingers do not leap apart and back within one picture. Only between steady pictures: near another misread one nobody knows which is right.
         if (T.Spike > 0 && gaps.Count > 2 && now - gaps[^3].Time < 0.18 && Math.Abs(gaps[^3].Left - gaps[^2].Left) < 0.12 && Math.Abs(li - gaps[^2].Left) < 0.12 && gaps[^1].Left - Math.Max(gaps[^2].Left, li) > T.Spike) gaps[^1] = gaps[^1] with { Left = Math.Max(gaps[^2].Left, li) };
         gaps.Add((now, li, ri)); while (now - gaps[0].Time > 1) gaps.RemoveAt(0);
-        ways.Add((now, rest)); while (now - ways[0].Time > 0.5) ways.RemoveAt(0);
+        ways.Add((now, smooth)); while (now - ways[0].Time > 0.5) ways.RemoveAt(0);
         if (ways.Count > 4 && !Still(now)) travelled = now;
         double Out(int tip, int mid) => D(p[0], p[tip]) / Math.Max(1, D(p[0], p[mid]));
         fists.Add((now, (Out(12, 10) + Out(16, 14) + Out(20, 18)) / 3)); while (now - fists[0].Time > 0.8) fists.RemoveAt(0);
 
         if (!Armed)
         {
-            // Before the pointer is there nobody knows the angle, so on the desk a hand counts as open as soon as it cannot be a fist.
-            var least = T.AngleKnown > 0 ? T.AngleOpen : 1.0;
-            var ready = OnDesk ? (T.AngleKnown > 0 ? straight > T.AngleOpen : pose == Pose.Move) && Up(8, 6, least) && Up(12, 10, least) && li > T.Relaxed : index && middle && ring && li > T.Relaxed && ri > T.Relaxed;
+            var ready = index && middle && ring && li > T.Relaxed && ri > T.Relaxed;
             var speed = Math.Sqrt(ax * ax + ay * ay) / dt;
             if (!ready || speed > T.ArmSpeed) { calm = double.NaN; return []; }
             if (double.IsNaN(calm)) calm = now;
-            if (now - calm < (OnDesk ? 0.2 : T.ArmTime)) return [];
-            Armed = true; open = Math.Max(0.8, straight); mode = was = Pose.Move; at = Clamp(cursor); slacked = smooth; palmSlacked = rest; unfolding = Fingers; unfoldFrom = now;
+            if (now - calm < T.ArmTime) return [];
+            Armed = true; open = Math.Max(0.8, straight); mode = Pose.Move; at = Clamp(cursor); slacked = smooth;
             past.Clear();
         }
         // Something else moved the pointer.
@@ -515,9 +470,6 @@ public sealed class HandPointer
         double mx = 0, my = 0;
         if (off > T.Slack) { var k = (off - T.Slack) / off; mx = ox * k; my = oy * k; }
         slacked = new(slacked.X + mx, slacked.Y + my);
-        double nx = rest.X - palmSlacked.X, ny = rest.Y - palmSlacked.Y, no = Math.Sqrt(nx * nx + ny * ny);
-        if (no > T.Slack) { nx *= (no - T.Slack) / no; ny *= (no - T.Slack) / no; } else nx = ny = 0;
-        palmSlacked = new(palmSlacked.X + nx, palmSlacked.Y + ny);
         // Thirty pictures a second make the hand's speed uneven, and a pointer that follows every bit of that feels jerky. It gathers
         // speed over a few pictures and loses it almost at once, so stopping stays exact.
         var pace = Math.Sqrt(mx * mx + my * my) / dt; paced += (pace > paced ? 0.45 : 0.8) * (pace - paced);
@@ -527,12 +479,6 @@ public sealed class HandPointer
         var acts = new List<HandAct>(); var under = HandPlace.Unknown; var where = at;
         void Go(PointD to) { to = Clamp(to); if (to != at) { at = to; acts.Add(new(HandActKind.Move, at)); } }
         void Glide(double gx, double gy) { went = new(gx, gy); Go(new(at.X + gx - ahead.X, at.Y + gy - ahead.Y)); ahead = default; }
-
-        if (Fingers && !left && was != mode)
-        {
-            if (was == Pose.Move) { Go(BeforeFold()); past.Clear(); reach.Clear(); }
-            else if (mode == Pose.Move) { unfolding = true; unfoldFrom = now; }
-        }
 
         // It was a hand on its way into a fist, not a pinch. Nothing was sent yet, so nothing happened.
         if (left && !sent && (Sense is { } f ? f.Folded > 0.6 : Unfolded < T.Kept * before && lastFold < (T.Kept + 0.05) * before)) { left = drag = false; rested = 1; gaps.RemoveRange(0, gaps.Count - 1); past.Clear(); reach.Clear(); return acts; }
@@ -577,7 +523,7 @@ public sealed class HandPointer
                 if (drag) { Go(Before(now, q => q.Left, opening: true)); acts.Add(new(HandActKind.LeftUp, at)); reach.Clear(); }
                 // Together for a picture or two, and it leapt both ways: misread. A real tap, however quick, is caught halfway on one of them.
                 else if (doubted || leapt && firstApart > leapRest) { reach.Clear(); unsure = dip = leapt = doubted = false; rested = 1; left = sent = false; gaps.RemoveRange(0, gaps.Count - 1); past.Clear(); return acts; }
-                else if (loose < 9 && lastTogether - pressedAt < T.FlashTime && ways.Find(w => w.Time >= pressedAt - 0.15) is var from && D(from.At, rest) > T.FlashFar) reach.Clear();
+                else if (loose < 9 && lastTogether - pressedAt < T.FlashTime && ways.Find(w => w.Time >= pressedAt - 0.15) is var from && D(from.At, smooth) > T.FlashFar) reach.Clear();
                 else { if (unsure || leapt) { unsure = dip = leapt = false; Go(meantAt); acts.Add(new(HandActKind.Pressed, at)); } Click(acts); }
                 // Fingers wobble as they part. Only what they do from here on can be the next click.
                 gaps.RemoveRange(0, gaps.Count - 1);
@@ -586,7 +532,7 @@ public sealed class HandPointer
                 return acts;
             }
             // The first moment is the pinch itself, which pushes the hand. A drag is what the hand does after it.
-            if (now - pressedAt > 0.2) { heldPace += 0.3 * (Math.Sqrt(Fingers && T.TipsCarry > 0 ? Math.Max(mx * mx + my * my, nx * nx + ny * ny) : nx * nx + ny * ny) / dt - heldPace); var keep = drag ? 1 : Math.Exp(-dt / Drift * Math.Clamp((T.Drifting - heldPace) / 0.2, 0, 1)); var (cx, cy) = Fingers && T.TipsCarry > 0 && mx * mx + my * my > nx * nx + ny * ny ? (mx, my) : (nx, ny); held = new(held.X * keep + cx, held.Y * keep + cy); }
+            if (now - pressedAt > 0.2) { heldPace += 0.3 * (Math.Sqrt(mx * mx + my * my) / dt - heldPace); var keep = drag ? 1 : Math.Exp(-dt / Drift * Math.Clamp((T.Drifting - heldPace) / 0.2, 0, 1)); held = new(held.X * keep + mx, held.Y * keep + my); }
             // How close the fingers stay on average: a single loose picture must not end a hold.
             deepest += (li < deepest ? 0.4 : li < part && double.IsNaN(softly) ? 0.12 : 0) * (li - deepest);
             var moved = Math.Sqrt(held.X * held.X + held.Y * held.Y);
@@ -657,7 +603,7 @@ public sealed class HandPointer
             }
             if (place == HandPlace.Target) Tried(now, closed);
             // Changing shape: the palm's place means nothing until the new shape is clear.
-            if (pose == Pose.Move && !Unfolds(now))
+            if (pose == Pose.Move)
             {
                 var near = 1.0;
                 // The fingers are snapping shut: this movement is the pinch pushing the hand, not the owner steering.
@@ -670,7 +616,7 @@ public sealed class HandPointer
         else if (mode == Pose.Scroll && pose == Pose.Scroll)
         {
             reach.Clear();
-            wheel -= ny * 1100;
+            wheel -= my * 1100;
             var n = (int)(wheel / 40) * 40;
             if (n != 0) { wheel -= n; acts.Add(new(HandActKind.Wheel, at, n)); }
         }

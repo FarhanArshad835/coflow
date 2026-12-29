@@ -102,32 +102,14 @@ internal sealed unsafe class Onnx : IDisposable
 /// <summary>A camera picture in the camera's own NV12 format: brightness for every pixel, then colour for every four.</summary>
 internal readonly record struct CameraPicture(byte[] Data, int RawWidth, int RawHeight, double Time)
 {
-    /// <summary>A camera that faces the owner is a mirror. One that looks down on the desk is not.</summary>
-    public bool Above { get; init; }
-    /// <summary>From above: quarter turns clockwise that put the far side of the desk on top, however the phone lies.</summary>
-    public int Turn { get; init; }
-    /// <summary>From above: the phone's app sends a mirrored picture, or the phone faces the owner.</summary>
-    public bool Flip { get; init; }
-    // The picture as it is looked at. Everything else works in these.
-    public int Width => (Turn & 1) == 0 ? RawWidth : RawHeight;
-    public int Height => (Turn & 1) == 0 ? RawHeight : RawWidth;
+    public int Width => RawWidth;
+    public int Height => RawHeight;
 
-    /// <summary>From a place in the picture as looked at to the place in the camera's own.</summary>
-    public (double X, double Y) Raw(double x, double y) => !Above ? (RawWidth - 1 - x, y) : Turned(Flip ? Width - 1 - x : x, y);
+    /// <summary>From a place in the picture as looked at to the place in the camera's own. A camera that faces the owner is a mirror.</summary>
+    public (double X, double Y) Raw(double x, double y) => (RawWidth - 1 - x, y);
 
-    /// <summary>
-    /// Where the thumb is, seen along the fingers: above 0 is to their right. A right hand under a camera has it on the left, and a
-    /// right palm held up to one has it on the right, in a picture that has to be mirrored anyway. So the thumb says it both times.
-    /// </summary>
+    /// <summary>Where the thumb is, seen along the fingers: above 0 is to their right. A right palm has it on the left in the mirror.</summary>
     public static double ThumbSide(PointD[] p) { double ux = p[9].X - p[0].X, uy = p[9].Y - p[0].Y, tx = p[4].X - p[0].X, ty = p[4].Y - p[0].Y; return (tx * -uy + ty * ux) / Math.Max(1, ux * ux + uy * uy); }
-
-    private (double X, double Y) Turned(double x, double y) => (Turn & 3) switch
-    {
-        1 => (y, RawHeight - 1 - x), 2 => (RawWidth - 1 - x, RawHeight - 1 - y), 3 => (RawWidth - 1 - y, x), _ => (x, y),
-    };
-
-    /// <summary>The turn that makes fingers point away from the owner. Degrees: where they point now, clockwise from up, in the unturned picture.</summary>
-    public static int TurnFor(double degrees) => (((int)Math.Round(-degrees / 90) % 4) + 4) % 4;
 }
 
 /// <summary>

@@ -112,22 +112,17 @@ public sealed class HandTuning
     public double Again2 { get; set; } = 0.1;
     /// <summary>How much wider than the owner's own touch (learned from their clicks) still counts as touching, when that is stricter than the limit for everybody. 0 is off.</summary>
     public double OwnRoom { get; set; } = 0.072;
-    /// <summary>How long ago the other fingers may have been straighter before that counts as a closing fist. Fingers that steer curl too, but earlier.</summary>
+    /// <summary>How long ago the other fingers may have been straighter before that counts as a closing fist.</summary>
     public double FoldTime { get; set; } = 0.25;
     /// <summary>How long after a fist a pinch still means the hand is only opening.</summary>
     public double FistTime { get; set; } = 0.8;
     /// <summary>1: where the pointer was before the pinch is looked for only as far back as the fingers were closing.</summary>
     public double BackExact { get; set; } = 1;
-    /// <summary>1: after a fist the pointer goes back to where it was when the fingers began to fold fast, not to where they were straightest.</summary>
-    public double FoldExact { get; set; } = 1;
-    /// <summary>1: what a folded finger looks like is measured against this hand's own open fingers, because it changes with the angle of the camera. Never below AngleLeast of it; AngleOpen: this straight is no fist from any angle.</summary>
+    /// <summary>1: what a folded finger looks like is measured against this hand's own open fingers, because it changes with the angle of the camera. Never below AngleLeast of it.</summary>
     public double AngleKnown { get; set; } = 1;
     public double AngleLeast { get; set; } = 0.8485;
-    public double AngleOpen { get; set; } = 0.85;
     /// <summary>Two fingers scroll when they look this much straighter than the two folded ones, from whatever angle.</summary>
     public double TwoOut { get; set; } = 0.2;
-    /// <summary>1: on the desk the fingertips that steer also carry; the palm hardly moves there.</summary>
-    public double TipsCarry { get; set; } = 1;
     public double LongPress { get; set; } = 2.0;
     public double Drift { get; set; } = 0.1839;
     public double LeftTouch { get; set; } = 0.22;

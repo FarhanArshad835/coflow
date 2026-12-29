@@ -376,47 +376,6 @@ public class HandPointerTests(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
-    /// <summary>On the desk the hand gets the pointer sooner, with half bent fingers. Lying still it moves nothing, and nothing runs on by itself.</summary>
-    [Fact]
-    public void OnTheDeskAHalfBentHandPointsAndStopsWhenItStops()
-    {
-        for (var i = 0; i < 60; i++)
-        {
-            var s = new Sim(i) { Index = 0.6, Middle = 0.5, Ring = 0.45, Little = 0.5 }; s.P.OnDesk = true; s.Noise = 1; s.Shake = 0.4; s.Hold(0.5); Assert.True(s.P.Armed);
-            var c = s.Cursor; s.Hold(1.5); Assert.True(Math.Abs(s.Cursor.X - c.X) < 10 && Math.Abs(s.Cursor.Y - c.Y) < 10);
-            s.Slide(0, -0.8, 0.6); s.Hold(0.25); c = s.Cursor; s.Hold(1.5); Assert.True(Math.Abs(s.Cursor.Y - c.Y) < 10, $"runs on {s.Cursor.Y - c.Y}");
-        }
-    }
-
-    private static Sim Resting(int seed)
-    {
-        var s = new Sim(seed) { Index = 0.8, Middle = 0.7, Ring = 0.7, Little = 0.7, Noise = 0.6, Shake = 0.3 }; s.P.OnDesk = s.P.Fingers = true; s.P.Speed = 1.5;
-        s.Hold(1.2); Assert.True(s.P.Armed); return s;
-    }
-    private static void Fold(Sim s, double to, double time) { double a = s.Middle; var n = (int)(time * 30); for (var i = 1; i <= n; i++) { s.Middle = s.Ring = s.Little = a + (to - a) * i / n; s.Tick(); } }
-
-    [Fact]
-    public void StretchingTheFingersGoesUpAndCurlingGoesDownWithTheArmStill()
-    {
-        for (var i = 0; i < 10; i++)
-        {
-            var s = Resting(i); var y = s.Cursor.Y; Fold(s, 1, 0.4); s.Hold(0.3); Assert.True(s.Cursor.Y < y - 100, $"up {s.Cursor.Y - y}");
-            y = s.Cursor.Y; Fold(s, 0.7, 0.4); s.Hold(0.3); Assert.True(s.Cursor.Y > y + 100, $"down {s.Cursor.Y - y}");
-            Assert.True(s.P.Armed); Assert.DoesNotContain(s.Acts, a => a.A.Kind is HandActKind.LeftDown or HandActKind.RightClick or HandActKind.Wheel);
-        }
-    }
-
-    [Fact]
-    public void AFistOnTheDeskLeavesThePointerWhereItWas()
-    {
-        for (var i = 0; i < 10; i++)
-        {
-            var s = Resting(i); var was = s.Cursor; var open = s.Index;
-            s.Index = 0.1; Fold(s, 0, 0.25); s.Hold(0.3); Assert.True(Math.Abs(s.Cursor.Y - was.Y) < 40, $"closing {s.Cursor.Y - was.Y}");
-            was = s.Cursor; s.Index = open; Fold(s, 0.7, 0.25); s.Hold(0.4); Assert.True(Math.Abs(s.Cursor.Y - was.Y) < 40, $"opening {s.Cursor.Y - was.Y}");
-        }
-    }
-
     [Fact]
     public void ANearMissClicksTheButtonBeside()
     {

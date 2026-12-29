@@ -31,8 +31,6 @@ internal static class Program
     {
         // Started by the browser in the bridge check: this program is the extension's host, as Coflow.exe is.
         if (Bridge.Started(Environment.GetCommandLineArgs())) return Bridge.Relay();
-        if (Arg(args, "--desk-look") is { } above) return await HandCheck.DeskLook(above, 10);
-        if (args.Contains("--turns")) return HandCheck.Turns();
         if (args.Contains("--hand-places")) return HandCheck.Places(48);
         if (Arg(args, "--hand-replay") is { } again) return HandFilms.Replay(again);
         if (Arg(args, "--hand-tune") is { } job) return HandFilms.Tune(job, Arg(args, "--out")!);

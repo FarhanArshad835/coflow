@@ -14,7 +14,7 @@ readonly struct Turn3(Vector3 x, Vector3 y, Vector3 z)
 /// <summary>
 /// A right arm with its real bones, in centimetres and degrees: x right, y away from the person, z up. The same model as the 3D page "Hand reach
 /// on the desk" (forearm, wrist, three joints in each finger, a thumb on its saddle joint), sized for a person of 172.7 cm.
-/// On the desk the heel of the hand and the fingertips lie on it, and a phone looks down. Held up, the elbow rests and the palm faces the camera.
+/// The elbow rests, the hand is held up and the palm faces the camera.
 /// </summary>
 sealed class Arm
 {
@@ -26,19 +26,19 @@ sealed class Arm
 
     /// <summary>Forearm sideways and up, wrist sideways and up, and how far the fingers curl (0 to 1).</summary>
     public const int Sweep = 0, Lift = 1, Dev = 2, Ext = 3, Curl = 4;
-    public static readonly double[] LowDesk = [-45, 0, -12, 0, .05], HighDesk = [20, 0, 18, 27, .65], RestDesk = [-14, 0, 0, 12, .32], LowAir = [-18, 28, -9, -12, 0], HighAir = [18, 65, 9, 12, .6], RestAir = [0, 48, 0, 0, .2], Open = [0, 0, 0];
+    public static readonly double[] Low = [-18, 28, -9, -12, 0], High = [18, 65, 9, 12, .6], Rest = [0, 48, 0, 0, .2], Open = [0, 0, 0];
 
     /// <summary>Where the camera is: how far, tilted along the arm and across it, turned around its own line of sight, and how far off the middle of the picture the hand is (in hand sizes).</summary>
     public readonly record struct Camera(double Far, double Along = 0, double Across = 0, double Turned = 0, double OffX = 0, double OffY = 0);
-    private readonly bool desk, left; private readonly float scale, focal, roll, edge, shown; private readonly Vector3 eye, right, up, ahead;
+    private readonly bool left; private readonly float scale, roll, shown; private const float Focal = 914; private readonly Vector3 eye, right, up, ahead;
     // Used again for every picture: whoever wants to keep one copies it.
     private readonly Vector3[] joints = new Vector3[21]; private readonly PointD[] seen = new PointD[21];
 
-    /// <summary>Roll: the forearm turned, so the hand lies on its edge (desk) or shows its side (held up).</summary>
-    public Arm(bool desk, double scale, Camera at, double roll = 0, bool left = false)
+    /// <summary>Roll: the forearm turned, so the hand shows its side.</summary>
+    public Arm(double scale, Camera at, double roll = 0, bool left = false)
     {
-        (this.desk, this.scale, this.roll, this.left, focal) = (desk, (float)scale, (float)roll, left, desk ? 932 : 914); var er = Math.Clamp((this.roll - 5) / 17, 0, 1); edge = desk ? er * er * (3 - 2 * er) : 0;
-        var o = Joints(desk ? RestDesk : RestAir, 0, Open, 0); var aim = (o[0] + o[9] + o[12]) * (this.scale / 3); (right, up, ahead) = desk ? (Vector3.UnitX, Vector3.UnitY, -Vector3.UnitZ) : (Vector3.UnitX, Vector3.UnitZ, -Vector3.UnitY);
+        (this.scale, this.roll, this.left) = ((float)scale, (float)roll, left);
+        var o = Joints(Rest, 0, Open, 0); var aim = (o[0] + o[9] + o[12]) * (this.scale / 3); (right, up, ahead) = (Vector3.UnitX, Vector3.UnitZ, -Vector3.UnitY);
         // How much of the space between thumb and index finger a camera sees that looks straight at the hand, against the length of the palm.
         float Flat(Vector3 v) => MathF.Sqrt(MathF.Pow(Vector3.Dot(v, right), 2) + MathF.Pow(Vector3.Dot(v, up), 2)) / v.Length(); shown = Flat(o[8] - o[4]) / Flat(o[9] - o[0]); var size = (o[9] - o[0]).Length() * this.scale;
         static (Vector3, Vector3) Swing(Vector3 a, Vector3 b, double d) { var (s, c) = MathF.SinCos((float)d * Rad); return (a * c + b * s, b * c - a * s); }
@@ -51,7 +51,7 @@ sealed class Arm
     {
         var (s1, c1) = MathF.SinCos(a * Rad); var (s2, c2) = MathF.SinCos((a + b) * Rad); var (s3, c3) = MathF.SinCos((a + b + c) * Rad); var p2 = from + (m.Y * c1 - m.Z * s1) * bone.X; var p3 = p2 + (m.Y * c2 - m.Z * s2) * bone.Y; return (p2, p3, p3 + (m.Y * c3 - m.Z * s3) * bone.Z, -(m.Y * s3 + m.Z * c3));
     }
-    /// <summary>The first joint bends until the tip lies on the desk. Its height is a cosine of the angle, so the answer is direct.</summary>
+    /// <summary>The first joint bends until the tip lies on a table: from such a hand the pinch is found. Its height is a cosine of the angle, so the answer is direct.</summary>
     private static float Landed(in Turn3 m, Vector3 from, Vector3 bone, float b, float c, float lie, float low, float high)
     {
         var (s1, c1) = MathF.SinCos(b * Rad); var (s2, c2) = MathF.SinCos((b + c) * Rad); float u = bone.X + bone.Y * c1 + bone.Z * c2, v = bone.Y * s1 + bone.Z * s2, y = m.Y.Z, z = m.Z.Z, p = y * u - z * v, q = -y * v - z * u;
@@ -63,7 +63,8 @@ sealed class Arm
     private static readonly (float Mcp, float Pip, float Side, Bend T) Meet = FindMeet();
     private static (float, float, float, Bend) FindMeet()
     {
-        var (w, h) = Lying(RestDesk, 0); var pip = 6 + .32f * 94; var from0 = Landed(h.AroundZ(Fan[1]), w + h.To(Knuckle[1]), Bone[1], pip, pip * .62f, Pad, -35, 90); float[] v = [from0 + 12, 48, 0, 12, 10, 25, 20], from = [.. v]; float[][] lim = [[0, 85], [10, 100], [-12, 12], [-20, 45], [-20, 40], [0, 55], [0, 70]];
+        // A hand at rest on a table, the forearm down to it.
+        var f0 = Turn3.None.AroundZ(14).AroundX(MathF.Asin((2.6f - 3.7f) / Fore) / Rad); var (w, h) = (new Vector3(0, 0, 3.7f) + f0.Y * Fore, f0.AroundX(12)); var pip = 6 + .32f * 94; var from0 = Landed(h.AroundZ(Fan[1]), w + h.To(Knuckle[1]), Bone[1], pip, pip * .62f, Pad, -35, 90); float[] v = [from0 + 12, 48, 0, 12, 10, 25, 20], from = [.. v]; float[][] lim = [[0, 85], [10, 100], [-12, 12], [-20, 45], [-20, 40], [0, 55], [0, 70]];
         float Cost(float[] q)
         {
             var a = Chain(h.AroundZ(Fan[1] + q[2]), w + h.To(Knuckle[1]), Bone[1], q[0], q[1], q[1] * .62f); var b = Chain(h.To(ThumbBase).AroundZ(q[3]), w + h.To(Saddle), Bone[0], q[4], q[5], q[6]); var gap = (a.Tip + a.Palm * .55f - (b.Tip + b.Palm * .7f)).Length(); var face = Vector3.Dot(a.Palm, b.Palm); float sum = 0, la = Math.Max(0, .9f - a.Tip.Z), lb = Math.Max(0, .9f - b.Tip.Z); for (var i = 0; i < 7; i++) sum += (q[i] - from[i]) * (q[i] - from[i]) / 3600;
@@ -73,39 +74,26 @@ sealed class Arm
         return (v[0], v[1], v[2], new(v[3], v[4], v[5], v[6]));
     }
 
-    [ThreadStatic] private static float pitchFor, pitchRoll, pitchWas; [ThreadStatic] private static bool pitchKnown;
-    /// <summary>The heel of the hand lies on the desk; bent down, the hand pushes the wrist up. Kept, because the next picture mostly asks the same.</summary>
-    private static float Pitch(float ext, float roll)
-    {
-        if (pitchKnown && pitchFor == ext && pitchRoll == roll) return pitchWas; float wz = 2.6f, pitch = 0, least = 2.6f + 1.6f * MathF.Sin(Math.Max(0, roll - 4) * Rad);
-        for (var i = 0; i < 12; i++) { pitch = MathF.Asin((wz - 3.7f) / Fore) / Rad; wz += .6f * (Math.Max(least, 1.5f - 9.5f * MathF.Sin((pitch + ext) * Rad)) - wz); } (pitchFor, pitchRoll, pitchWas, pitchKnown) = (ext, roll, pitch, true); return pitch;
-    }
-    private static (Vector3 Wrist, Turn3 Hand) Lying(double[] q, float roll) { var f = Turn3.None.AroundZ(-(float)q[Sweep]).AroundX(Pitch((float)q[Ext], roll)); return (new Vector3(0, 0, 3.7f) + f.Y * Fore, f.AroundY(roll).AroundZ((float)q[Dev]).AroundX((float)q[Ext])); }
     private (Vector3 Wrist, Turn3 Hand) Held(double[] q) => Held(q, roll);
     private static (Vector3 Wrist, Turn3 Hand) Held(double[] q, float roll) { var (sa, ca) = MathF.SinCos((float)q[Sweep] * Rad); var (sl, cl) = MathF.SinCos((float)q[Lift] * Rad); return (new Vector3(sa, ca * cl, ca * sl) * Fore, Turn3.None.AroundY((float)q[Sweep]).AroundX((float)(q[Lift] + 28 + q[Ext])).AroundY(roll).AroundZ((float)q[Dev])); }
 
-    /// <summary>How far a free finger bends at its knuckle and in the middle. On its edge the hand no longer lies on its fingertips: they hang in an easy bend.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private (float Mcp, float Pip) Easy(int f, in Turn3 m, Vector3 from, float curl) { var pip = (6 + curl * 94) * (f is 1 or 4 ? .95f : 1); var mcp = desk ? Landed(m, from, Bone[f], pip, pip * .62f, Pad, -35, 90) : 8 + curl * 42; return (edge > 0 ? mcp + (20 + curl * 30 - mcp) * edge : mcp, pip); }
+    /// <summary>How far a free finger bends at its knuckle and in the middle.</summary>
+    private static (float Mcp, float Pip) Easy(int f, float curl) => (8 + curl * 42, (6 + curl * 94) * (f is 1 or 4 ? .95f : 1));
 
-    /// <summary>What steers, as the camera sees it: the middle, ring and little fingertips on the desk, the palm held up. Only the joints that takes.</summary>
-    public PointD Steer(double[] q)
-    {
-        double x = 0, y = 0; if (!desk) { var (w, h) = Held(q); var e = Eye(w); (x, y) = (e.X, e.Y); for (var f = 1; f < 5; f++) { e = Eye(w + h.To(Knuckle[f])); x += e.X; y += e.Y; } return new(x / 5, y / 5); }
-        var (wrist, hand) = Lying(q, roll); for (var f = 2; f < 5; f++) { var m = hand.AroundZ(Fan[f]); var from = wrist + hand.To(Knuckle[f]); var (mcp, pip) = Easy(f, m, from, Math.Min(.95f, (float)q[Curl])); var e = Eye(Chain(m, from, Bone[f], mcp, pip, pip * .62f).Tip); x += e.X; y += e.Y; } return new(x / 3, y / 3);
-    }
+    /// <summary>What steers, as the camera sees it: the palm.</summary>
+    public PointD Steer(double[] q) { var (w, h) = Held(q); var e = Eye(w); double x = e.X, y = e.Y; for (var f = 1; f < 5; f++) { e = Eye(w + h.To(Knuckle[f])); x += e.X; y += e.Y; } return new(x / 5, y / 5); }
 
     /// <summary>The 21 points of a hand model, in space. Pinch: 0 open, 1 the tips meet. Fists: thumb and index, middle, ring and little; 0 open, 1 closed. Along: how far the other fingers curl with a pinch.</summary>
     private Vector3[] Joints(double[] q, double pinch, double[] fists, double along)
     {
-        var (w, h) = desk ? Lying(q, roll) : Held(q); var o = joints; o[0] = w; float pinched = (float)pinch, with = (float)along;
+        var (w, h) = Held(q); var o = joints; o[0] = w; float pinched = (float)pinch, with = (float)along;
         for (var f = 1; f < 5; f++)
         {
-            var m = f == 1 ? h.AroundZ(Fan[1] + Meet.Side * pinched) : h.AroundZ(Fan[f]); var from = w + h.To(Knuckle[f]); var (mcp, pip) = Easy(f, m, from, Math.Min(.95f, (float)q[Curl] + (f == 1 ? 0 : with * (f == 2 ? 1 : f == 3 ? .7f : .5f))));
+            var m = f == 1 ? h.AroundZ(Fan[1] + Meet.Side * pinched) : h.AroundZ(Fan[f]); var from = w + h.To(Knuckle[f]); var (mcp, pip) = Easy(f, Math.Min(.95f, (float)q[Curl] + (f == 1 ? 0 : with * (f == 2 ? 1 : f == 3 ? .7f : .5f))));
             if (f == 1) { mcp += (Meet.Mcp - mcp) * pinched; pip += (Meet.Pip - pip) * pinched; } var fist = (float)fists[Math.Min(f - 1, 2)]; if (fist > 0) { mcp += (72 - mcp) * fist; pip += (100 - pip) * fist; }
             var g = Chain(m, from, Bone[f], mcp, pip, pip * .62f); (o[f * 4 + 1], o[f * 4 + 2], o[f * 4 + 3], o[f * 4 + 4]) = (from, g.P2, g.P3, g.Tip);
         }
-        var saddle = h.To(ThumbBase); var root = w + h.To(Saddle); var t = new Bend(0, 4, 14, 16); if (desk && edge < 1) { var lies = Landed(saddle, root, Bone[0], 14, 16, .8f, -25, 40); t = t with { Cmc = lies + (4 - lies) * edge }; }
+        var saddle = h.To(ThumbBase); var root = w + h.To(Saddle); var t = new Bend(0, 4, 14, 16);
         t = t.Toward(Meet.T, pinched); if (fists[0] > 0) t = t.Toward(new(20, 15, 40, 50), (float)fists[0]); var th = Chain(saddle.AroundZ(t.Side), root, Bone[0], t.Cmc, t.Mcp, t.Ip); (o[1], o[2], o[3], o[4]) = (root, th.P2, th.P3, th.Tip); return o;
     }
 
@@ -116,18 +104,17 @@ sealed class Arm
     /// <summary>The angles of a hand that lies or is held easy: where every movement starts.</summary>
     public float[] Easily()
     {
-        var q = desk ? RestDesk : RestAir; var a = new float[21]; (a[0], a[1], a[2], a[3], a[4]) = ((float)q[Sweep], (float)q[Lift], (float)q[Dev], (float)q[Ext], roll); var (w, h) = desk ? Lying(q, roll) : Held(q);
-        for (var f = 1; f < 5; f++) { var m = h.AroundZ(Fan[f]); (a[2 + f * 3], a[3 + f * 3]) = Easy(f, m, w + h.To(Knuckle[f]), (float)q[Curl]); } (a[17], a[18], a[19], a[20]) = (0, desk ? Landed(h.To(ThumbBase), w + h.To(Saddle), Bone[0], 14, 16, .8f, -25, 40) : 4, 14, 16); return a;
+        var a = new float[21]; (a[0], a[1], a[2], a[3], a[4]) = ((float)Rest[Sweep], (float)Rest[Lift], (float)Rest[Dev], (float)Rest[Ext], roll); for (var f = 1; f < 5; f++) (a[2 + f * 3], a[3 + f * 3]) = Easy(f, (float)Rest[Curl]); (a[17], a[18], a[19], a[20]) = (0, 4, 14, 16); return a;
     }
     /// <summary>The picture last seen.</summary>
     public PointD[] Last => seen;
     private readonly double[] turned = new double[5];
-    /// <summary>The hand with exactly these angles, as the camera sees it. Apart: centimetres between the tips of thumb and index finger; Through: how far a finger would have to go into the desk.</summary>
-    public PointD[] See(float[] a, out float apart, out float through)
+    /// <summary>The hand with exactly these angles, as the camera sees it. Apart: centimetres between the tips of thumb and index finger.</summary>
+    public PointD[] See(float[] a, out float apart)
     {
-        (turned[0], turned[1], turned[2], turned[3]) = (a[0], a[1], a[2], a[3]); Vector3 w; Turn3 h; if (desk) (w, h) = Lying(turned, a[4]); else { (w, h) = Held(turned, a[4]); } var o = joints; o[0] = w; through = 0;
-        for (var f = 1; f < 5; f++) { var from = w + h.To(Knuckle[f]); var g = Chain(h.AroundZ(Fan[f] + a[4 + f * 3]), from, Bone[f], a[2 + f * 3], a[3 + f * 3], a[3 + f * 3] * .62f); (o[f * 4 + 1], o[f * 4 + 2], o[f * 4 + 3], o[f * 4 + 4]) = (from, g.P2, g.P3, g.Tip); if (desk) through = Math.Max(through, Pad - g.Tip.Z); }
-        var root = w + h.To(Saddle); var t = Chain(h.To(ThumbBase).AroundZ(a[17]), root, Bone[0], a[18], a[19], a[20]); (o[1], o[2], o[3], o[4]) = (root, t.P2, t.P3, t.Tip); if (desk) through = Math.Max(through, .8f - t.Tip.Z);
+        (turned[0], turned[1], turned[2], turned[3]) = (a[0], a[1], a[2], a[3]); var (w, h) = Held(turned, a[4]); var o = joints; o[0] = w;
+        for (var f = 1; f < 5; f++) { var from = w + h.To(Knuckle[f]); var g = Chain(h.AroundZ(Fan[f] + a[4 + f * 3]), from, Bone[f], a[2 + f * 3], a[3 + f * 3], a[3 + f * 3] * .62f); (o[f * 4 + 1], o[f * 4 + 2], o[f * 4 + 3], o[f * 4 + 4]) = (from, g.P2, g.P3, g.Tip); }
+        var root = w + h.To(Saddle); var t = Chain(h.To(ThumbBase).AroundZ(a[17]), root, Bone[0], a[18], a[19], a[20]); (o[1], o[2], o[3], o[4]) = (root, t.P2, t.P3, t.Tip);
         apart = (o[4] - o[8]).Length(); var s = seen; for (var i = 0; i < 21; i++) s[i] = Eye(o[i]); return s;
     }
 
@@ -150,7 +137,7 @@ sealed class Arm
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private PointD Eye(Vector3 c) { var d = c * scale - eye; var z = focal / Math.Max(5, Vector3.Dot(d, ahead)); var x = Vector3.Dot(d, right) * z; return new(640 + (left ? -x : x), 360 - Vector3.Dot(d, up) * z); }
+    private PointD Eye(Vector3 c) { var d = c * scale - eye; var z = Focal / Math.Max(5, Vector3.Dot(d, ahead)); var x = Vector3.Dot(d, right) * z; return new(640 + (left ? -x : x), 360 - Vector3.Dot(d, up) * z); }
     /// <summary>
     /// What the camera sees of it, in a picture of 1280 by 720. Gap: how far thumb and index finger are really apart, in hand sizes, such that a
     /// camera that looks straight at the hand measures it so. From the side it sees less of it. Below 0: as the joints have it.

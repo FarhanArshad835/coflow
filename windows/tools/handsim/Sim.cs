@@ -42,18 +42,18 @@ sealed class Sim
 
     private readonly int seed; private Dice r = new(0); private readonly Person who; private readonly HandPointer p; private readonly Desktop desk = new(); private readonly double speed; private readonly Arm arm;
     private readonly List<(double T, HandAct A)> acts = new(); private PointD cursor = new(960, 540);
-    /// <summary>The joints, and the whole arm moved over the desk, in hand sizes.</summary>
+    /// <summary>The joints, and the whole arm moved, in hand sizes.</summary>
     private readonly double[] q, low, high, rest, free; private double x, y;
     private readonly double[] fist = [0, 0, 0]; private readonly double wide, met;
     private double t, gap, squeeze, wobX, wobY, slow, shakeA, blur, odd, vx, vy, wander, noisy = 1; private int oddFor, lostFor; private bool gone, pinching, steering;
     public List<(double T, double Gap, PointD At, string Act)>? Trace; public int Pictures { get; private set; }
 
-    public Sim(int seed, HandTuning tuning, double hard, double speed, double[]? curve, bool onDesk, string[]? without = null)
+    public Sim(int seed, HandTuning tuning, double hard, double speed, double[]? curve, string[]? without = null)
     {
-        this.seed = seed; this.speed = speed; who = new Person(new Dice(seed * 7919L + 13), hard, onDesk, without); gap = who.Rest; drawn = Hands switch { "flat" => 1, "bent" => 2, "mix" => new Dice(seed * 101L + 7).NextDouble() is var part && part < 0.4 ? 0 : 2, _ => 0 }; arm = new(onDesk, who.Tall, who.Camera, who.Roll, who.Left);
-        (low, high, rest, free) = onDesk ? (Arm.LowDesk, Arm.HighDesk, (double[])Arm.RestDesk.Clone(), new[] { 1, 0, 0.5, 0.3, 1 }) : (Arm.LowAir, Arm.HighAir, (double[])Arm.RestAir.Clone(), new[] { 1, 1, 0.5, 0.5, 0 }); rest[Arm.Curl] = who.Bent; q = (double[])rest.Clone();
+        this.seed = seed; this.speed = speed; who = new Person(new Dice(seed * 7919L + 13), hard, without); gap = who.Rest; drawn = Hands switch { "flat" => 1, "bent" => 2, "mix" => new Dice(seed * 101L + 7).NextDouble() is var part && part < 0.4 ? 0 : 2, _ => 0 }; arm = new(who.Tall, who.Camera, who.Roll, who.Left);
+        (low, high, rest, free) = (Arm.Low, Arm.High, (double[])Arm.Rest.Clone(), new[] { 1, 1, 0.5, 0.5, 0 }); rest[Arm.Curl] = who.Bent; q = (double[])rest.Clone();
         wide = Apart(arm.See(q, 0, fist, 0)); met = Apart(arm.See(q, 1, fist, 0));
-        p = new(Whole, tuning) { Speed = speed, Place = desk.Place, Help = desk.Help, OnDesk = onDesk, Fingers = onDesk }; p.Gains.Load(curve);
+        p = new(Whole, tuning) { Speed = speed, Place = desk.Place, Help = desk.Help }; p.Gains.Load(curve);
     }
     /// <summary>For teaching: more quick taps, double clicks and resting fingers than people really have.</summary>
     public static bool Lessons;
@@ -81,7 +81,7 @@ sealed class Sim
     private readonly int drawn;
     private PointD[] Flat(double g)
     {
-        var see = arm.See(q, 0, fist, 0); double size = D(see[0], see[9]), dx = x + wobX, dy = y + wobY, white = (who.White + blur * 0.004) * noisy, up = drawn == 2 ? who.Tallness : 1, slant = drawn == 2 ? who.Slant : 0, far = drawn == 2 ? who.Fingers : 1, home = who.Desk ? 1.15 * up : 0.2; var mid = who.Desk ? arm.Steer(q) : new PointD((see[0].X + see[9].X) / 2, (see[0].Y + see[9].Y) / 2); var o = new PointD[21];
+        var see = arm.See(q, 0, fist, 0); double size = D(see[0], see[9]), dx = x + wobX, dy = y + wobY, white = (who.White + blur * 0.004) * noisy, up = drawn == 2 ? who.Tallness : 1, slant = drawn == 2 ? who.Slant : 0, far = drawn == 2 ? who.Fingers : 1, home = 0.2; var mid = new PointD((see[0].X + see[9].X) / 2, (see[0].Y + see[9].Y) / 2); var o = new PointD[21];
         void Put(int i, double a, double b) => o[i] = new(mid.X + (a + slant * b + dx + white * G()) * size, mid.Y + (b * up + home + dy + white * G()) * size);
         void Finger(int k, double a, double f) { f = 1 - f; Put(k, a, -0.3); Put(k + 1, a, -0.3 - far * (0.25 + 0.2 * f)); Put(k + 2, a, -0.3 - far * (0.15 + 0.5 * f)); Put(k + 3, a, -0.3 - far * (0.05 + 0.8 * f)); }
         var with = squeeze * who.Curl; Put(0, 0, 0.7); Finger(5, -0.25, fist[0]); Finger(9, 0, fist[1] + with); Finger(13, 0.2, fist[2] + with); Finger(17, 0.4, fist[2] + with); Put(1, -0.3, 0.45); Put(2, -0.5, 0.2); Put(3, -0.65, 0);
@@ -215,7 +215,7 @@ sealed class Sim
     private void Ready()
     {
         gone = pinching = false; squeeze = 0; fist[0] = fist[1] = fist[2] = 0;
-        for (var i = 0; i < 8 && !p.Armed; i++) { var to = (double[])rest.Clone(); to[Arm.Curl] = who.Desk ? 0.25 : 0.05; gap = Math.Max(who.Rest, 0.55 + 0.15 * Math.Min(i, 3)); if (i == 0) (x, y) = (0, 0); Turn(to, 0.15, 0); Hold(0.35); }
+        for (var i = 0; i < 8 && !p.Armed; i++) { var to = (double[])rest.Clone(); to[Arm.Curl] = 0.05; gap = Math.Max(who.Rest, 0.55 + 0.15 * Math.Min(i, 3)); if (i == 0) (x, y) = (0, 0); Turn(to, 0.15, 0); Hold(0.35); }
         if (Math.Abs(x) + Math.Abs(y) > 0.4) Move(-x, -y, 0.4); if (Math.Abs(q[Arm.Curl] - who.Bent) > 0.25) Turn(rest, 0.4, 0); Back();
     }
 
@@ -318,7 +318,7 @@ sealed class Sim
             case Did.Fist: { var way = r.NextDouble() * 6.28; Clutch(Math.Cos(way), Math.Sin(way)); break; }
             case Did.Wave: for (var n = 3 + r.Next(5); n > 0; n--) { var sp = U(0.4, 1.1) * (n % 2 == 0 ? 1 : -1); gap = Math.Max(who.Touch + 0.12, gap + 0.06 * G()); Move(sp, 0.1 * G(), U(0.13, 0.3)); } break;
             case Did.Leave: { double way = r.NextDouble() * 6.28; noisy = 3; Move(1.5 * Math.Cos(way), 1.5 * Math.Sin(way), 0.35); gone = true; Hold(U(0.1, 1.5)); gone = false; gap = Math.Max(who.Touch + 0.13, U(0.3, 0.9)); Move(-1.5 * Math.Cos(way), -1.5 * Math.Sin(way), U(0.3, 0.6)); noisy = 1; break; }
-            case Did.Tilt: { double keep = Often(0.5) ? lull + 0.03 : gap, by = U(0.15, 0.4), e0 = q[Arm.Ext], up = (who.Desk ? 45 : 35) * (Often(0.5) || who.Desk ? 1 : -1); Gap(keep, 0.3); Ease(U(0.2, 0.5), u => { q[Arm.Ext] = e0 + up * u; gap = keep * (1 + by * u); }); Hold(U(0.2, 0.8)); Ease(U(0.15, 0.5), u => { q[Arm.Ext] = e0 + up * (1 - u); gap = keep * (1 + by * (1 - u)); }); break; }
+            case Did.Tilt: { double keep = Often(0.5) ? lull + 0.03 : gap, by = U(0.15, 0.4), e0 = q[Arm.Ext], up = 35 * (Often(0.5) ? 1 : -1); Gap(keep, 0.3); Ease(U(0.2, 0.5), u => { q[Arm.Ext] = e0 + up * u; gap = keep * (1 + by * u); }); Hold(U(0.2, 0.8)); Ease(U(0.15, 0.5), u => { q[Arm.Ext] = e0 + up * (1 - u); gap = keep * (1 + by * (1 - u)); }); break; }
             default: for (var n = 3 + r.Next(5); n > 0; n--) { double g0 = gap, to = Math.Max(who.Touch + 0.1, U(0.26, 1.1)); double dx = U(-0.5, 0.5), dy = U(-0.4, 0.4), was = 0; var s = L(0.08, 0.4); Ease(s, u => { gap = g0 + (to - g0) * u; x += dx * (u - was); y += dy * (u - was); was = u; blur = 1; }); blur = 0; Hold(U(0, 0.25)); } break;
         }
         Hold(0.5); Back(); Hold(0.2);

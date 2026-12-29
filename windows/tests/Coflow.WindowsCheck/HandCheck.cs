@@ -170,47 +170,6 @@ internal static class HandCheck
         talk.Sign(); await Task.Delay(150); talk.Dispose(); await Task.Delay(100); Say(!Down(), "closing the window lets go"); return bad;
     }
 
-    /// <summary>Why a desk camera sees no hand: is the picture alive and bright, and in which turn is a hand found. Only numbers.</summary>
-    public static async Task<int> DeskLook(string name, int seconds)
-    {
-        using var model = new HandModel(); await using var camera = new HandCamera(name); await camera.Open(); int n = 0, same = 0; ulong sum = 0; double light = 0; var found = new Dictionary<string, (int Seen, int Asked, List<double> Way, List<double> Thumb, List<double> Size, List<double> Step)>(); PointD wrist = default;
-        for (var end = HandCamera.Now + seconds; HandCamera.Now < end;)
-        {
-            if (camera.Next(500) is not { } p) continue;
-            n++; ulong now = 0; long all = 0; var count = 0; for (var i = 0; i < p.RawWidth * p.RawHeight; i += 997) { now = now * 31 + p.Data[i]; all += p.Data[i]; count++; } if (now == sum) same++; sum = now; light += all / (double)count;
-            var (key, view) = ((n / 15) % 5) switch { 0 => ("turn 0", p with { Above = true }), 1 => ("turn 90", p with { Above = true, Turn = 1 }), 2 => ("turn 180", p with { Above = true, Turn = 2 }), 3 => ("turn 270", p with { Above = true, Turn = 3 }), _ => ("mirrored", p with { Above = true, Flip = true }) };
-            if (n % 15 == 0) model.Forget(); if (!found.TryGetValue(key, out var f)) f = (0, 0, [], [], [], []);
-            var q = model.Find(view); f.Asked++; if (q is not null) { f.Seen++; double dx = q[9].X - q[0].X, dy = q[9].Y - q[0].Y, size = Math.Sqrt(dx * dx + dy * dy); f.Way.Add(Math.Atan2(dx, -dy) * 180 / Math.PI); f.Thumb.Add(CameraPicture.ThumbSide(q)); f.Size.Add(size); if (n % 15 > 1) f.Step.Add(Math.Sqrt(Math.Pow(q[0].X - wrist.X, 2) + Math.Pow(q[0].Y - wrist.Y, 2)) / size); wrist = q[0]; }
-            found[key] = f;
-        }
-        static string M(List<double> l, string f) => l.Count == 0 ? "-" : l.Order().ElementAt(l.Count / 2).ToString(f);
-        Console.WriteLine($"{camera.Name}: {n} pictures, {same} the same as the one before, brightness {light / Math.Max(1, n):0} of 255");
-        foreach (var (k, f) in found) Console.WriteLine($"  {k}: a hand in {f.Seen} of {f.Asked}, fingers {M(f.Way, "0")} degrees from up, thumb {M(f.Thumb, "0.00")}, size {M(f.Size, "0")} px, moves {M(f.Step, "0.000")} of a hand from picture to picture");
-        return 0;
-    }
-
-    /// <summary>However the phone lies above the desk, the far side comes out on top, right stays right, and nothing is mirrored.</summary>
-    public static int Turns()
-    {
-        var bad = 0; const int W = 640, H = 360;
-        foreach (var (name, fx, fy) in new[] { ("top", 0, -1), ("right", 1, 0), ("bottom", 0, 1), ("left", -1, 0) })
-        {
-            // In the camera's own picture a hand's fingers point this way. Its owner's right is a quarter turn on.
-            var degrees = Math.Atan2(fx, -fy) * 180 / Math.PI; var p = new CameraPicture(new byte[W * H * 3 / 2], W, H, 0) { Above = true, Turn = CameraPicture.TurnFor(degrees + 20) };
-            PointD fingers = new(W / 2 + fx * 100, H / 2 + fy * 100), right = new(W / 2 - fy * 100, H / 2 + fx * 100); double cx = p.Width / 2.0, cy = p.Height / 2.0;
-            bool At(double x, double y, PointD want) { var (rx, ry) = p.Raw(x, y); return Math.Abs(rx - want.X) < 2 && Math.Abs(ry - want.Y) < 2; }
-            var ok = At(cx, cy - 100, fingers) && At(cx + 100, cy, right); if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} fingers toward the {name} of the camera's picture: turned by {p.Turn * 90}, {p.Width}x{p.Height}");
-        }
-        // The same hand in a mirrored picture: the thumb tells, and after the flip right is right again.
-        foreach (var mirror in new[] { false, true })
-        {
-            double Mx(double x) => mirror ? W - 1 - x : x; var hand = new PointD[21]; for (var i = 0; i < 21; i++) hand[i] = new(Mx(320), 200); hand[0] = new(Mx(320), 260); hand[9] = new(Mx(320), 160); hand[4] = new(Mx(270), 210);
-            var flip = CameraPicture.ThumbSide(hand) > 0; var p = new CameraPicture(new byte[W * H * 3 / 2], W, H, 0) { Above = true, Flip = flip }; var (rx, _) = p.Raw(420, 180);
-            var ok = flip == mirror && Math.Abs(rx - Mx(420)) < 2; if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {(mirror ? "mirrored" : "plain")} picture: flipped {flip}");
-        }
-        return bad;
-    }
-
     /// <summary>Draws the ring's stages into one picture, on light and on dark.</summary>
     public static int Ring(string file)
     {

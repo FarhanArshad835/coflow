@@ -42,7 +42,7 @@ while time.time() - began < seconds:
     for _ in range(150):
         part = min(1, (time.time() - began) / seconds); lr = 4e-3 * min(1, (step + 1) / 100) * (0.5 * (1 + np.cos(np.pi * part)) * 0.98 + 0.02)
         for g in opt.param_groups: g['lr'] = lr
-        x, y = batch(d, BATCH); loss = nn.functional.cross_entropy(net(x).flatten(0, 1), y.flatten(), weight=weight, ignore_index=255); opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1); opt.step(); step += 1
+        x, y = batch(d, BATCH); loss = nn.functional.cross_entropy(net(x).flatten(0, 1), y.flatten(), weight=weight, ignore_index=255, label_smoothing=0.01); opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1); opt.step(); step += 1
         # The network that is kept is the average of the last thousand steps: it does not jump about from one moment to the next.
         with torch.no_grad():
             for p, q in zip(calm.parameters(), net.parameters()): p.lerp_(q, max(0.001, 1 / (step + 1)))
