@@ -115,11 +115,23 @@ function devEvent(tab, session, method, p) {
   return /^(Runtime\.executionContext|Network|CSS|DOM|Page\.(frame|lifecycle|load|dom|navigated))/.test(method);
 }
 
+/**
+ * The browser gives the density of a phone (3 dots for a point) to the page but not to a frame of another site in it. An
+ * app in the Shopify admin was drawn 148 points wide on a phone of 390. So once such a frame begins, the tab keeps the
+ * density of this screen, and only the size, touch and the rest are the phone's.
+ */
+async function sameDensity(tab) {
+  const d = devOf(tab);
+  if (!d.metrics || !d.metrics.deviceScaleFactor) return;
+  d.metrics.deviceScaleFactor = 0;
+  await cdp(tab, 'Emulation.setDeviceMetricsOverride', d.metrics).catch(() => { });
+}
+
 /** A frame or worker that begins in a process of its own stands still until it is watched and has the tab's settings. */
 async function begun(tab, session, info) {
   const send = (method, params) => chrome.debugger.sendCommand({ tabId: tab, sessionId: session }, method, params || {}).catch(() => { });
   try {
-    if (info.type === 'iframe') { await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }); await watch(tab, session); }
+    if (info.type === 'iframe') { await sameDensity(tab); await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }); await watch(tab, session); }
     await settle(tab, session);
   } finally { await send('Runtime.runIfWaitingForDebugger'); }
 }
@@ -285,9 +297,12 @@ async function emulate(tab, m) {
   if (e.network && !NETS[e.network] && e.network !== 'off') throw new Error('networks: ' + Object.keys(NETS).join(', ') + ', or off');
   const s = SCREENS[e.screen] || (e.width ? [e.width, e.height || 800, 1, e.width < 600] : null);
   if (s) {
-    await cdp(tab, 'Emulation.setDeviceMetricsOverride', { width: s[0], height: s[1], deviceScaleFactor: s[2], mobile: s[3], screenWidth: s[0], screenHeight: s[1] });
+    d.metrics = { width: s[0], height: s[1], deviceScaleFactor: s[2], mobile: s[3], screenWidth: s[0], screenHeight: s[1] };
+    // A frame of another site never gets a pixel density of its own: it would shrink by the difference. See sameDensity.
+    if ([...(sessions.get(tab) || new Map()).values()].some(v => v.type === 'iframe')) d.metrics.deviceScaleFactor = 0;
+    await cdp(tab, 'Emulation.setDeviceMetricsOverride', d.metrics);
     said.push(s[0] + ' by ' + s[1] + (s[3] ? ' (phone or tablet, touch)' : ''));
-  } else await cdp(tab, 'Emulation.clearDeviceMetricsOverride');
+  } else { d.metrics = null; await cdp(tab, 'Emulation.clearDeviceMetricsOverride'); }
   const phone = !!(s && s[3]), n = NETS[e.network] || [false, 0, -1, -1], features = [];
   if (NETS[e.network]) said.push('network ' + e.network);
   if (e.cpu > 1) said.push('processor ' + e.cpu + ' times slower');
