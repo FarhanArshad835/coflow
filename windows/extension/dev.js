@@ -131,14 +131,30 @@ async function sameDensity(tab) {
 async function begun(tab, session, info) {
   const send = (method, params) => chrome.debugger.sendCommand({ tabId: tab, sessionId: session }, method, params || {}).catch(() => { });
   try {
-    if (info.type === 'iframe') { await sameDensity(tab); await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }); await watch(tab, session); }
+    if (info.type === 'iframe') { await sameDensity(tab); await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }); await watch(tab, session); if (devOf(tab).noCache) await uncached(tab, session); }
     await settle(tab, session);
   } finally { await send('Runtime.runIfWaitingForDebugger'); }
 }
 
+/**
+ * A first visit: no cache and no service worker, for the page and for every frame in it. The browser's own hard reload
+ * leaves the frames of other sites their cache.
+ */
+async function firstVisit(tab, yes) {
+  const d = devOf(tab);
+  if (!!d.noCache === !!yes) return;
+  d.noCache = !!yes;
+  for (const [id, v] of [[undefined, { type: 'page' }], ...(sessions.get(tab) || new Map())]) if (v.type === 'page' || v.type === 'iframe') await uncached(tab, id);
+}
+async function uncached(tab, session) {
+  const yes = !!devOf(tab).noCache, to = session ? { tabId: tab, sessionId: session } : { tabId: tab };
+  for (const [method, params] of [['Network.setCacheDisabled', { cacheDisabled: yes }], ['Network.setBypassServiceWorker', { bypass: yes }]]) await chrome.debugger.sendCommand(to, method, params).catch(() => { });
+}
+
 /** Runs what leads to another page and waits for it: its address, title, and whether the server and the network were fine. */
-async function travel(tab, go, ms) {
+async function travel(tab, go, ms, first) {
   await attach(tab).catch(() => { });
+  await firstVisit(tab, first);
   const d = devOf(tab), before = d.loads;
   // A tab nobody sees is not drawn, and its first content would only "appear" when somebody touched it, seconds later.
   await draw(tab, 40000);

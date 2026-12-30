@@ -543,7 +543,7 @@ async function handle(m) {
       return travel(t.id, () => chrome.tabs.update(t.id, { url: m.url }), m.ms);
     }
     case 'goto': return travel(tab, () => chrome.tabs.update(tab, { url: m.url }), m.ms);
-    case 'reload': devOf(tab).hardNext = !!m.hard; return travel(tab, () => cdp(tab, 'Page.reload', { ignoreCache: !!m.hard }), m.ms);
+    case 'reload': devOf(tab).hardNext = !!m.hard; return travel(tab, () => cdp(tab, 'Page.reload', { ignoreCache: !!m.hard }), m.ms, !!m.hard);
     case 'back': return travel(tab, () => chrome.tabs.goBack(tab), m.ms);
     case 'forward': return travel(tab, () => chrome.tabs.goForward(tab), m.ms);
     case 'request': return request(tab, m.no, m.max);
