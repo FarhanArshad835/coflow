@@ -15,7 +15,7 @@ internal static partial class AgentsCheck
     private const string Faulty = """
         <!doctype html><html><head><meta charset=utf-8><title>Shop</title><link rel=stylesheet href=/shop.css>
         <script>firstLine.boom()</script>
-        <script src=/app.js></script></head><body><h1>Shop</h1><img src=/gone.png><img src=/dot.png alt=dot width=20 height=20>
+        <script src=/app.js></script></head><body><h1>Shop</h1><img src=/gone.png><img src=/dot.png alt=dot width=20 height=20><img src=/logo.svg alt=logo width=40><script src=/lib.js></script>
         <div id=twin></div><div id=twin></div><input id=bare><div id=wide class=wide>too wide</div>
         <button id=buy class="btn buy">Buy</button><div id=cover></div><p id=late></p><p id=busy>Loading</p>
         <script>document.getElementById('buy').addEventListener('click',function bought(){console.log('bought')});setTimeout(()=>{document.getElementById('busy').remove()},700)</script></body></html>
@@ -79,12 +79,15 @@ internal static partial class AgentsCheck
             // The whole page at a glance
             var check = (await Use("page_check", t)).Text; File.WriteAllText(Path.Combine(outDir, "check.txt"), check);
             foreach (var (what, sign) in new[] { ("console errors", "errors in the console"), ("failed requests", "failed requests"), ("a broken image", "1 broken images"), ("sideways scrolling and its cause", "div#wide.wide by "), ("a field without a label", "1 fields without a label"), ("an id used twice", "#twin x2"), ("no viewport", "no viewport meta tag"), ("no lang", "no lang on <html>"), ("an image without alt", "1 images without alt"), ("the slow request", "/api/slow") }) Check("page_check finds " + what, check.Split("\nFine:")[0].Contains(sign), check);
-            Check("and has the load times", Regex.IsMatch(check, @"largest content \(LCP\) after \d+") && Regex.IsMatch(check, @"layout shift \(CLS\) [\d.]+"), check);
+            Check("an svg is never too large", check.Contains("no images much larger"), check); Check("and has the load times", Regex.IsMatch(check, @"largest content \(LCP\) after \d+") && Regex.IsMatch(check, @"layout shift \(CLS\) [\d.]+"), check);
 
             // One element
             var el = (await Use("inspect_element", t, "\"selector\":\"#buy\"")).Text; File.WriteAllText(Path.Combine(outDir, "inspect.txt"), el);
             Check("the rules of an element, strongest first, with file and line", Regex.IsMatch(el, @"Rules, the strongest first:\n  #buy \{ color: rgb\(0, 0, 255\); position: relative \}\s+\S+/shop\.css:4\n  \.btn \{ color: red; padding: 4px \}\s+\S+/shop\.css:2"), el);
             Check("what covers it", el.Contains("covered by div#cover"), el); Check("what listens", el.Contains("click: function bought()"), el); Check("a wrong selector says so", (await Use("inspect_element", t, "\"selector\":\"#nobody\"")) is { Bad: true } none && none.Text.Contains("nothing on the page"));
+
+            await Use("navigate", t, "\"url\":\"reload\""); await Use("computer", t, "\"action\":\"wait\",\"until\":\"network_idle\""); var warm = (await Use("page_check", t)).Text; await Use("navigate", t, "\"url\":\"hard_reload\""); await Use("computer", t, "\"action\":\"wait\",\"until\":\"network_idle\""); var cold = (await Use("page_check", t)).Text;
+            Check("says what came from the cache, and a hard reload has none", warm.Contains("from the cache") && !cold.Contains("from the cache"), warm + cold);
 
             // Other screens
             var phone = (await Use("emulate", t, "\"screen\":\"phone\",\"network\":\"slow_4g\",\"cpu\":4,\"colors\":\"dark\"")).Text; await Use("navigate", t, "\"url\":\"reload\"");
@@ -137,6 +140,7 @@ internal static partial class AgentsCheck
                 "/api/cart" => ("200 OK", "application/json", "{\"items\":[1,2],\"access_token\":\"SECRETBODY\"}"), "/api/login" => ("200 OK", "application/json", "{\"ok\":true}"), "/api/slow" => ("200 OK", "application/json", "{}"), "/api/broken" => ("500 Internal Server Error", "application/json", "{\"error\":\"database\"}"),
                 "/admin" => ("200 OK", "text/html", $"<title>Admin</title><h1>Admin</h1><iframe src='{Other.Replace("127.0.0.1", "app.example")}/inner' width=600 height=300></iframe>"),
                 "/inner" => ("200 OK", "text/html", "<title>App</title><h1>App</h1><script>console.error('inside the app');setTimeout(()=>{fetch('/api/broken');null.x},400)</script>"),
+                "/logo.svg" => ("200 OK", "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='900' height='300'/>"), "/lib.js" => ("200 OK\r\nCache-Control: max-age=3600", "text/javascript", "window.lib=1"),
                 "/dot.png" => ("200 OK", "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'/>"), _ => ("404 Not Found", "text/plain", "no such page"),
             };
             var bytes = Encoding.UTF8.GetBytes(body); await s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {code}\r\nContent-Type: {type}\r\nSet-Cookie: sid=SECRETCOOKIE\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n")); await s.WriteAsync(bytes);

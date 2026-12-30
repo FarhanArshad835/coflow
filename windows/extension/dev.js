@@ -18,6 +18,8 @@ async function watch(tab, session) {
 // ---- secrets stay in the browser: keys, tokens, cookies, passwords and card numbers never leave it ----
 const SECRET = /(^|[^a-z])(authorization|cookie|passw(or)?d|passwd|pwd|secret|token|jwt|api[-_]?key|access[-_]?key|private[-_]?key|session([-_]?id)?|sid|csrf|xsrf|signature|sig|hmac|otp|cvv|cvc|card[-_]?number|pan)([^a-z]|$)|token|secret|password|authorization|cookie|api_?key/i;
 const HIDDEN = '[hidden]';
+// Brave's own blocker, or an extension: nothing is wrong with the site.
+const SHIELDED = 'blocked by this browser (Shields or an ad blocker), not a fault of the page';
 const cards = (s) => s.replace(/\b(?:\d[ -]?){13,19}\b/g, (m) => { const d = m.replace(/\D/g, ''); let sum = 0; for (let i = 0; i < d.length; i++) { let n = +d[d.length - 1 - i]; if (i % 2) { n *= 2; if (n > 9) n -= 9; } sum += n; } return d.length >= 13 && sum % 10 === 0 ? HIDDEN : m; });
 function safeUrl(url) {
   const at = url.indexOf('?');
@@ -91,7 +93,7 @@ function devEvent(tab, session, method, p) {
     case 'Network.loadingFinished': { const r = find(); if (r) { r.done = true; r.size = p.encodedDataLength; r.ms = Math.round((p.timestamp - r.start) * 1000); } return true; }
     case 'Network.loadingFailed': {
       const r = find(); if (!r) return true;
-      Object.assign(r, { done: true, ms: Math.round((p.timestamp - r.start) * 1000), canceled: !!p.canceled, error: p.corsErrorStatus ? 'blocked by CORS: ' + p.corsErrorStatus.corsError + (p.corsErrorStatus.failedParameter ? ' (' + p.corsErrorStatus.failedParameter + ')' : '') : p.blockedReason ? 'blocked: ' + p.blockedReason : p.errorText || 'failed' });
+      Object.assign(r, { done: true, ms: Math.round((p.timestamp - r.start) * 1000), canceled: !!p.canceled, error: p.corsErrorStatus ? 'blocked by CORS: ' + p.corsErrorStatus.corsError + (p.corsErrorStatus.failedParameter ? ' (' + p.corsErrorStatus.failedParameter + ')' : '') : p.blockedReason ? 'blocked: ' + p.blockedReason : p.errorText === 'net::ERR_BLOCKED_BY_CLIENT' ? SHIELDED : p.errorText || 'failed' });
       if (r.doc && !p.canceled) d.doc.error = p.errorText;
       return true;
     }
@@ -165,7 +167,7 @@ async function check(tab) {
       cls: Math.round(cls * 1000) / 1000, moved: [...moved].sort((a, b) => b[1] - a[1]).slice(0, 3).map(m => m[0]), blocked: Math.round((got.longtask || []).reduce((a, t) => a + Math.max(0, t.duration - 50), 0)), longest: Math.round(Math.max(0, ...(got.longtask || []).map(t => t.duration))),
       broken: list(imgs.filter(i => i.complete && !i.naturalWidth && (i.currentSrc || i.src)), i => (i.currentSrc || i.src).slice(0, 160)),
       noAlt: list(imgs.filter(i => !i.hasAttribute('alt')), i => (i.currentSrc || i.src).slice(0, 120)),
-      big: list(imgs.filter(i => vis(i) && i.naturalWidth > 200 && i.naturalWidth > 2 * i.getBoundingClientRect().width * devicePixelRatio), i => i.naturalWidth + ' px wide, shown at ' + Math.round(i.getBoundingClientRect().width) + ': ' + (i.currentSrc || i.src).slice(0, 120)),
+      big: list(imgs.filter(i => vis(i) && i.naturalWidth > 200 && !/\.svg([?#]|$)|^data:image\/svg/i.test(i.currentSrc || i.src) && i.naturalWidth > 2 * i.getBoundingClientRect().width * devicePixelRatio), i => i.naturalWidth + ' px wide, shown at ' + Math.round(i.getBoundingClientRect().width) + ': ' + (i.currentSrc || i.src).slice(0, 120)),
       noLabel: list([...document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]),select,textarea')].filter(e => vis(e) && !named(e)), tag),
       noName: list([...document.querySelectorAll('button,a[href]')].filter(e => vis(e) && !(e.innerText || '').trim() && !named(e) && !e.querySelector('img[alt]:not([alt=""]),svg title,slot') && !e.querySelector('[aria-label]')), tag),
       twice: list(Object.keys(ids).filter(i => ids[i] > 1), i => '#' + i + ' x' + ids[i]), over: over > 1 ? over : 0, wide: wide.map(([e, by]) => tag(e) + ' by ' + by + ' px'),
@@ -173,12 +175,12 @@ async function check(tab) {
     };
   });
   page.url = safeUrl(page.url);
-  const mine = d.net.filter(r => r.load === d.loads), sizes = {};
+  const all = d.net.filter(r => r.load === d.loads), mine = all.filter(r => r.error !== SHIELDED), sizes = {};
   for (const r of mine) { const k = r.type; sizes[k] = sizes[k] || { n: 0, size: 0 }; sizes[k].n++; sizes[k].size += r.size || 0; }
   const line = (r) => '#' + r.no + ' ' + (r.error || r.status) + ' ' + r.method + ' ' + r.url.slice(0, 200);
-  const logs = d.log.filter(l => l.load === d.loads);
+  const logs = d.log.filter(l => l.load === d.loads && !/ERR_BLOCKED_BY_CLIENT/.test(l.text));
   return Object.assign(page, {
-    status: d.doc.status, error: d.doc.error, emu: d.emu.name || '', sizes, requests: mine.length, waiting: mine.filter(r => !r.done && !r.error && !r.live).length,
+    status: d.doc.status, error: d.doc.error, emu: d.emu.name || '', sizes, requests: mine.length, shielded: all.length - mine.length, cached: mine.filter(r => r.via === 'cache').length, waiting: mine.filter(r => !r.done && !r.error && !r.live).length,
     failed: { count: mine.filter(r => (r.error && !r.canceled) || r.status >= 400).length, first: mine.filter(r => (r.error && !r.canceled) || r.status >= 400).slice(0, 8).map(line) },
     slow: mine.filter(r => r.ms > 1000).sort((a, b) => b.ms - a.ms).slice(0, 5).map(r => '#' + r.no + ' ' + r.ms + ' ms ' + r.url.slice(0, 160)),
     heavy: mine.filter(r => r.size > 100000).sort((a, b) => b.size - a.size).slice(0, 5).map(r => '#' + r.no + ' ' + Math.round(r.size / 1000) + ' kB ' + r.type + ' ' + r.url.slice(0, 160)),
