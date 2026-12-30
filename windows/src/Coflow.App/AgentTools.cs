@@ -247,7 +247,7 @@ internal static class AgentTools
                 {
                     var (r, notes) = await Ask(tab, new JsonObject { ["op"] = "read", ["max"] = (int)(Num(a, "max_chars") ?? 15000) }, token, 40);
                     tab.Title = (string?)r!["title"] ?? ""; tab.Url = (string?)r["url"] ?? "";
-                    var controls = string.Join("\n", (r["controls"] as JsonArray ?? new()).Select(c => (string?)c)); var only = Str(a, "filter") == "interactive";
+                    var controls = Shown((r["controls"] as JsonArray ?? new()).Select(c => (string?)c ?? "").ToList(), (int)(Num(a, "max_chars") ?? 15000)); var only = Str(a, "filter") == "interactive";
                     return Said($"{Data(tab)}, scrolled {(string?)r["scrolled"]}. Controls, by ref:\n{controls}" + (only ? "" : "\n\nText:\n" + (string?)r["text"]) + notes);
                 }
                 case "get_page_text": { var (r, notes) = await Ask(tab, new JsonObject { ["op"] = "text", ["max"] = (int)(Num(a, "max_chars") ?? 30000) }, token, 30); tab.Url = (string?)r!["url"] ?? tab.Url; tab.Title = (string?)r["title"] ?? tab.Title; string words = (string?)r["text"] ?? ""; var whole = r["whole"]?.GetValue<int>() ?? 0;
@@ -280,6 +280,15 @@ internal static class AgentTools
                 }
             }
             throw new Miss($"There is no tool {name}.");
+        }
+
+        /// <summary>The controls within the size asked for: what is on the screen first, then the rest from the top, in the page's order.</summary>
+        private static string Shown(List<string> lines, int most)
+        {
+            if (lines.Sum(l => l.Length + 1) <= most) return string.Join("\n", lines);
+            var keep = new HashSet<int>(); var size = 0;
+            foreach (var off in new[] { false, true }) for (var i = 0; i < lines.Count && size + lines[i].Length < most; i++) if (lines[i].Contains("(off screen)", StringComparison.Ordinal) == off) { keep.Add(i); size += lines[i].Length + 1; }
+            return string.Join("\n", lines.Where((_, i) => keep.Contains(i))) + $"\n[{keep.Count} of {lines.Count} controls, those on the screen first: scroll, or give a larger max_chars, for the others.]";
         }
 
         /// <summary>A step led to another page: said right away, so nobody reads the old one.</summary>
