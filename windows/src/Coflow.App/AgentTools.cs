@@ -363,7 +363,7 @@ internal static partial class AgentTools
                 }
                 case "wait":
                 {
-                    if (Str(a, "until") == "network_idle") { var (q, more) = await Ask(tab, new JsonObject { ["op"] = "idle", ["ms"] = (int)(1000 * Math.Clamp(Num(a, "duration") ?? 10, 0.5, 25)) }, token, 30); return q!["idle"]?.GetValue<bool>() == true ? Said("the network is quiet" + more) : Said("The network is not quiet yet. Still open:\n" + string.Join("\n", (q["open"] as JsonArray ?? new()).Select(x => (string?)x)) + more, bad: true); }
+                    if (Str(a, "until") == "network_idle") { var (q, more) = await Ask(tab, new JsonObject { ["op"] = "idle", ["ms"] = (int)(1000 * Math.Clamp(Num(a, "duration") ?? 10, 0.5, 25)) }, token, 30); return q!["idle"]?.GetValue<bool>() == true ? Said("the network is quiet" + (Texts(q["open"]) is { Count: > 0 } left ? ", apart from:\n" + string.Join("\n", left) : "") + more) : Said("The network is not quiet yet. Still open:\n" + string.Join("\n", (q["open"] as JsonArray ?? new()).Select(x => (string?)x)) + more, bad: true); }
                     if (Str(a, "text") is { Length: > 0 } shows) { var (r, notes) = await Ask(tab, new JsonObject { ["op"] = "wait", ["text"] = shows, ["gone"] = Str(a, "until") == "gone", ["ms"] = (int)(1000 * Math.Clamp(Num(a, "duration") ?? 10, 0.1, 20)) }, token, 30); return Said("the page " + (string?)r + notes); }
                     var s = Math.Clamp(Num(a, "duration") ?? 1, 0, 10); await Task.Delay(TimeSpan.FromSeconds(s), token); return Said($"waited {s} s");
                 }

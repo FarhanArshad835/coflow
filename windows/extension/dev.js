@@ -75,25 +75,26 @@ function devEvent(tab, session, method, p) {
     case 'Log.entryAdded': { const e = p.entry; logged(d, e.level, (e.source && e.source !== 'other' ? '(' + e.source + ') ' : '') + e.text, e.url ? safeUrl(e.url) + (e.lineNumber ? ':' + (e.lineNumber + 1) : '') : '', []); return true; }
     case 'Network.requestWillBeSent': {
       const old = find(), again = p.redirectResponse;
-      if (old && again) { old.status = again.status; old.type = p.type; old.moved = safeUrl(p.request.url); old.rh = safeHeaders(again.headers); old.ms = Math.round((p.timestamp - old.start) * 1000); }
+      if (old && again) { old.done = true; old.status = again.status; old.type = p.type; old.moved = safeUrl(p.request.url); old.rh = safeHeaders(again.headers); old.ms = Math.round((p.timestamp - old.start) * 1000); }
       const doc = p.type === 'Document' && !session && (!d.main || p.frameId === d.main);
-      if (doc && !again) { d.loads++; d.doc = { url: safeUrl(p.request.url) }; }
+      if (doc && !again) { d.loads++; d.doc = { url: safeUrl(p.request.url) }; d.hard = !!d.hardNext; d.hardNext = false; }
       const by = p.initiator || {}, from = by.stack && by.stack.callFrames.length ? place(by.stack.callFrames[0]) : by.url ? safeUrl(by.url) + (by.lineNumber ? ':' + (by.lineNumber + 1) : '') : '';
-      d.net.push({ no: ++d.count, id: p.requestId, session, doc, method: p.request.method, url: safeUrl(p.request.url).slice(0, 1500), type: p.type || 'Other', status: null, start: p.timestamp, load: d.loads, by: from, qh: safeHeaders(p.request.headers), post: p.request.postData ? safeBody(p.request.postData).slice(0, 20000) : '', hasPost: !!p.request.hasPostData });
+      d.net.push({ no: ++d.count, id: p.requestId, session, doc, frame: p.type === 'Document' ? p.frameId : '', method: p.request.method, url: safeUrl(p.request.url).slice(0, 1500), type: p.type || 'Other', status: null, start: p.timestamp, load: d.loads, by: from, qh: safeHeaders(p.request.headers), post: p.request.postData ? safeBody(p.request.postData).slice(0, 20000) : '', hasPost: !!p.request.hasPostData });
       if (d.net.length > NET_MOST) d.net.shift();
       return true;
     }
     case 'Network.responseReceived': {
       const r = find(); if (!r) return true; const a = p.response;
-      Object.assign(r, { status: a.status, words: a.statusText, mime: a.mimeType, type: p.type || r.type, rh: safeHeaders(a.headers), via: a.fromServiceWorker ? 'service worker' : a.fromDiskCache || a.fromPrefetchCache || r.cached ? 'cache' : '', first: Math.round(a.timing && a.timing.receiveHeadersEnd > 0 ? a.timing.receiveHeadersEnd : (p.timestamp - r.start) * 1000) });
+      Object.assign(r, { seen: Date.now(), status: a.status, words: a.statusText, mime: a.mimeType, type: p.type || r.type, rh: safeHeaders(a.headers), via: a.fromServiceWorker ? 'service worker' : a.fromDiskCache || a.fromPrefetchCache || r.cached ? 'cache' : '', first: Math.round(a.timing && a.timing.receiveHeadersEnd > 0 ? a.timing.receiveHeadersEnd : (p.timestamp - r.start) * 1000) });
       if (r.doc) d.doc.status = a.status;
       return true;
     }
+    case 'Network.dataReceived': { const r = find(); if (r) r.seen = Date.now(); return true; }
     case 'Network.requestServedFromCache': { const r = find(); if (r) { r.cached = true; r.via = 'cache'; } return true; }
     case 'Network.loadingFinished': { const r = find(); if (r) { r.done = true; r.size = p.encodedDataLength; r.ms = Math.round((p.timestamp - r.start) * 1000); } return true; }
     case 'Network.loadingFailed': {
       const r = find(); if (!r) return true;
-      Object.assign(r, { done: true, ms: Math.round((p.timestamp - r.start) * 1000), canceled: !!p.canceled, error: p.corsErrorStatus ? 'blocked by CORS: ' + p.corsErrorStatus.corsError + (p.corsErrorStatus.failedParameter ? ' (' + p.corsErrorStatus.failedParameter + ')' : '') : p.blockedReason ? 'blocked: ' + p.blockedReason : p.errorText === 'net::ERR_BLOCKED_BY_CLIENT' ? SHIELDED : p.errorText || 'failed' });
+      Object.assign(r, { done: true, ms: Math.round((p.timestamp - r.start) * 1000), canceled: !!p.canceled, error: p.errorText === 'net::ERR_BLOCKED_BY_CLIENT' ? SHIELDED : p.corsErrorStatus ? 'blocked by CORS: ' + p.corsErrorStatus.corsError + (p.corsErrorStatus.failedParameter ? ' (' + p.corsErrorStatus.failedParameter + ')' : '') : p.blockedReason ? 'blocked: ' + p.blockedReason : p.errorText || 'failed' });
       if (r.doc && !p.canceled) d.doc.error = p.errorText;
       return true;
     }
@@ -119,13 +120,23 @@ async function travel(tab, go, ms) {
 
 // ---- the questions ----
 const SLOW_NEVER = /^(WebSocket|EventSource|Ping|Media|Preflight|Prefetch)$/;
+// A frame from another site and a worker go on in a process of their own, and their end is told there: they count as come
+// once they are there. So does an answer that brought nothing more for a while.
+const pending = (tab, d) => {
+  const there = new Set(); for (const v of (sessions.get(tab) || new Map()).values()) { there.add(v.targetId); there.add(safeUrl(v.url || '').slice(0, 1500)); }
+  return d.net.filter(r => !r.done && !r.error && r.load === d.loads && !SLOW_NEVER.test(r.type) && !r.live && !there.has(r.frame) && !(r.doc === false && there.has(r.url)) && !(r.status !== null && Date.now() - r.seen > 2500));
+};
 async function idle(tab, ms) {
-  const d = devOf(tab), until = Date.now() + Math.min(ms || 10000, 25000); let quiet = 0;
+  const d = devOf(tab), until = Date.now() + Math.min(ms || 10000, 25000); let quiet = 0, calm = 0;
   for (;;) {
-    const open = d.net.filter(r => !r.done && !r.error && r.load === d.loads && !SLOW_NEVER.test(r.type) && !r.live);
+    const open = pending(tab, d);
     quiet = open.length ? 0 : quiet || Date.now();
     if (quiet && Date.now() - quiet >= 500) return { idle: true };
-    if (Date.now() > until) return { idle: false, open: open.slice(0, 5).map(r => r.method + ' ' + r.url.slice(0, 160)) };
+    // Many shops measure without end: one or two open requests for a while are as quiet as they get.
+    calm = open.length > 2 ? 0 : calm || Date.now();
+    const still = () => open.slice(0, 5).map(r => r.method + ' ' + r.url.slice(0, 160));
+    if (calm && Date.now() - calm >= 1500) return { idle: true, open: still() };
+    if (Date.now() > until) return { idle: false, open: still() };
     await new Promise(r => setTimeout(r, 60));
   }
 }
@@ -180,7 +191,7 @@ async function check(tab) {
   const line = (r) => '#' + r.no + ' ' + (r.error || r.status) + ' ' + r.method + ' ' + r.url.slice(0, 200);
   const logs = d.log.filter(l => l.load === d.loads && !/ERR_BLOCKED_BY_CLIENT/.test(l.text));
   return Object.assign(page, {
-    status: d.doc.status, error: d.doc.error, emu: d.emu.name || '', sizes, requests: mine.length, shielded: all.length - mine.length, cached: mine.filter(r => r.via === 'cache').length, waiting: mine.filter(r => !r.done && !r.error && !r.live).length,
+    status: d.doc.status, error: d.doc.error, emu: d.emu.name || '', sizes, requests: mine.length, shielded: all.length - mine.length, cached: d.hard ? 0 : mine.filter(r => r.via === 'cache').length, waiting: pending(tab, d).length,
     failed: { count: mine.filter(r => (r.error && !r.canceled) || r.status >= 400).length, first: mine.filter(r => (r.error && !r.canceled) || r.status >= 400).slice(0, 8).map(line) },
     slow: mine.filter(r => r.ms > 1000).sort((a, b) => b.ms - a.ms).slice(0, 5).map(r => '#' + r.no + ' ' + r.ms + ' ms ' + r.url.slice(0, 160)),
     heavy: mine.filter(r => r.size > 100000).sort((a, b) => b.size - a.size).slice(0, 5).map(r => '#' + r.no + ' ' + Math.round(r.size / 1000) + ' kB ' + r.type + ' ' + r.url.slice(0, 160)),

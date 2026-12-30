@@ -15,7 +15,7 @@ internal static partial class AgentsCheck
     private const string Faulty = """
         <!doctype html><html><head><meta charset=utf-8><title>Shop</title><link rel=stylesheet href=/shop.css>
         <script>firstLine.boom()</script>
-        <script src=/app.js></script></head><body><h1>Shop</h1><img src=/gone.png><img src=/dot.png alt=dot width=20 height=20><img src=/logo.svg alt=logo width=40><script src=/lib.js></script>
+        <script src=/app.js></script></head><body><h1>Shop</h1><img src=/gone.png><img src=/dot.png alt=dot width=20 height=20><img src=/logo.svg alt=logo width=40><script src=/lib.js></script><script src=/lib-latest.js></script>
         <div id=twin></div><div id=twin></div><input id=bare><div id=wide class=wide>too wide</div>
         <button id=buy class="btn buy">Buy</button><div id=cover></div><p id=late></p><p id=busy>Loading</p>
         <script>document.getElementById('buy').addEventListener('click',function bought(){console.log('bought')});setTimeout(()=>{document.getElementById('busy').remove()},700)</script></body></html>
@@ -59,6 +59,12 @@ internal static partial class AgentsCheck
             async Task<(string Text, bool Bad, JsonArray All)> Use(string tool, string tab, string more = "") => await claude.Use(tool, JsonNode.Parse($"{{\"tabId\":\"{tab}\"{(more.Length > 0 ? "," + more : "")}}}")!.AsObject());
             async Task<(string Tab, string Said)> New(string url) { var r = await claude.Use("tabs_create", new JsonObject { ["url"] = url }); return (Regex.Match(r.Text, @"tabId (\S+?):").Groups[1].Value, r.Text); }
 
+            // Real sites, only looked at: --sites a,b,c prints what the tools say of each, side by side.
+            if (Environment.GetCommandLineArgs().SkipWhile(x => x != "--sites").Skip(1).FirstOrDefault() is { } sites)
+            {
+                await Task.WhenAll(sites.Split(',').Select(async url => { var w = Stopwatch.StartNew(); var (tab, said) = await New(url); var a = w.ElapsedMilliseconds; var i = await Use("computer", tab, "\"action\":\"wait\",\"until\":\"network_idle\",\"duration\":15"); var b = w.ElapsedMilliseconds; var p = await Use("page_check", tab); var log = await Use("read_console_messages", tab, "\"onlyErrors\":true,\"limit\":5"); Console.WriteLine($"=== {url}: loaded {a} ms, quiet {b} ms, checked {w.ElapsedMilliseconds} ms{(i.Bad ? "\n" + i.Text : "")}\n{(p.Bad ? "ERROR " : "")}{p.Text}\n--- errors\n{log.Text}"); }));
+                return 0;
+            }
             var (t, _) = await New(site.Url + "/dev"); var quiet = await Use("computer", t, "\"action\":\"wait\",\"until\":\"network_idle\""); Check("waits until the network is quiet, the slow one too", !quiet.Bad && (await Use("read_network_requests", t, "\"urlPattern\":\"slow\"")).Text.Contains(" 200 "), quiet.Text);
 
             // Console
@@ -75,6 +81,8 @@ internal static partial class AgentsCheck
             Check("one request with headers and body", one.Contains("X-Shop: demo") && one.Contains("\"items\"") && one.Contains("asked for by") && one.Contains("app.js:7"), one);
             var login = Regex.Match(net, @"#(\d+) 200 POST \S+/api/login").Groups[1].Value; var post = (await Use("read_network_requests", t, $"\"request\":{login}")).Text; Check("what was sent", post.Contains("\"user\":\"asha\""), post);
             Check("keys, tokens, passwords and cards are hidden everywhere", !Regex.IsMatch(net + one + post + log, "SECRET|4111") && one.Contains("[hidden]") && post.Contains("[hidden]"), one + post);
+
+            await Use("javascript_tool", t, "\"text\":\"void fetch('/api/very-slow')\""); var nearly = await Use("computer", t, "\"action\":\"wait\",\"until\":\"network_idle\""); Check("names what is still open when it calls the network quiet", !nearly.Bad && nearly.Text.Contains("apart from") && nearly.Text.Contains("/api/very-slow"), nearly.Text);
 
             // The whole page at a glance
             var check = (await Use("page_check", t)).Text; File.WriteAllText(Path.Combine(outDir, "check.txt"), check);
@@ -96,7 +104,7 @@ internal static partial class AgentsCheck
             var off = await Use("emulate", t, "\"network\":\"offline\""); var cut = await Use("navigate", t, "\"url\":\"reload\""); Check("offline is offline", cut.Bad && cut.Text.Contains("ERR_INTERNET_DISCONNECTED"), cut.Text); await Use("emulate", t, "\"reset\":true"); Check("a reload brings it back", !(await Use("navigate", t, "\"url\":\"hard_reload\"")).Bad);
 
             // An app in a frame from another site, as in the Shopify admin
-            var (host, _) = await New(site.Url.Replace("127.0.0.1", "admin.example") + "/admin"); await Use("computer", host, "\"action\":\"wait\",\"until\":\"network_idle\""); await Task.Delay(300);
+            var (host, _) = await New(site.Url.Replace("127.0.0.1", "admin.example") + "/admin"); var calm = await Use("computer", host, "\"action\":\"wait\",\"until\":\"network_idle\",\"duration\":5"); Check("the network of a page with such a frame gets quiet", !calm.Bad, calm.Text); await Task.Delay(300);
             var inside = (await Use("read_console_messages", host)).Text; Check("errors of an app in a frame from another site", inside.Contains("inside the app") && Regex.IsMatch(inside, @"TypeError[^\n]*app\.example[^\n]*/inner:\d+"), inside); var asked = (await Use("read_network_requests", host, "\"limit\":100")).Text; Check("and its requests", Regex.IsMatch(asked, @"500 GET http://app\.example:\d+/api/broken"), asked);
             var number = Regex.Match(asked, @"#(\d+) 500 GET").Groups[1].Value; Check("with their bodies", number.Length > 0 && (await Use("read_network_requests", host, $"\"request\":{number}")).Text.Contains("{\"error\":\"database\"}"));
 
@@ -133,14 +141,14 @@ internal static partial class AgentsCheck
         }
         private async Task Answer(NetworkStream s)
         {
-            var b = new byte[16384]; var n = await s.ReadAsync(b); var path = Encoding.ASCII.GetString(b, 0, n).Split(' ')[1].Split('?')[0]; if (path == "/api/slow") await Task.Delay(1300);
+            var b = new byte[16384]; var n = await s.ReadAsync(b); var path = Encoding.ASCII.GetString(b, 0, n).Split(' ')[1].Split('?')[0]; if (path == "/api/slow") await Task.Delay(1300); if (path == "/api/very-slow") await Task.Delay(4000);
             var (code, type, body) = path switch
             {
                 "/dev" => ("200 OK", "text/html", Faulty), "/app.js" => ("200 OK", "text/javascript", Script.Replace("OTHER", $"'{Other}'")), "/shop.css" => ("200 OK", "text/css", Css),
                 "/api/cart" => ("200 OK", "application/json", "{\"items\":[1,2],\"access_token\":\"SECRETBODY\"}"), "/api/login" => ("200 OK", "application/json", "{\"ok\":true}"), "/api/slow" => ("200 OK", "application/json", "{}"), "/api/broken" => ("500 Internal Server Error", "application/json", "{\"error\":\"database\"}"),
                 "/admin" => ("200 OK", "text/html", $"<title>Admin</title><h1>Admin</h1><iframe src='{Other.Replace("127.0.0.1", "app.example")}/inner' width=600 height=300></iframe>"),
-                "/inner" => ("200 OK", "text/html", "<title>App</title><h1>App</h1><script>console.error('inside the app');setTimeout(()=>{fetch('/api/broken');null.x},400)</script>"),
-                "/logo.svg" => ("200 OK", "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='900' height='300'/>"), "/lib.js" => ("200 OK\r\nCache-Control: max-age=3600", "text/javascript", "window.lib=1"),
+                "/inner" => ("200 OK", "text/html", "<title>App</title><h1>App</h1><script>console.error('inside the app');new Worker('/worker.js');setTimeout(()=>{fetch('/api/broken');null.x},400)</script>"),
+                "/logo.svg" => ("200 OK", "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='900' height='300'/>"), "/worker.js" => ("200 OK", "text/javascript", "setInterval(()=>{},1000)"), "/lib-latest.js" => ("302 Found\r\nLocation: /lib.js", "text/plain", ""), "/lib.js" => ("200 OK\r\nCache-Control: max-age=3600", "text/javascript", "window.lib=1"),
                 "/dot.png" => ("200 OK", "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'/>"), _ => ("404 Not Found", "text/plain", "no such page"),
             };
             var bytes = Encoding.UTF8.GetBytes(body); await s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {code}\r\nContent-Type: {type}\r\nSet-Cookie: sid=SECRETCOOKIE\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n")); await s.WriteAsync(bytes);
