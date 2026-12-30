@@ -276,6 +276,8 @@ function readPage(max, prefix) {
   // the browser's own list with the mouse, which does not open behind the owner's window.
   const overlay = el => /^(SELECT|INPUT|TEXTAREA)$/.test(el.tagName);
   const shown = el => { const s = getComputedStyle(el); if (s.display === 'none' || s.visibility === 'hidden' || (+s.opacity === 0 && !overlay(el))) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  // A button inside a web component (Shopify's s-button) has its words outside itself: in its slot, or on its host.
+  const outside = (e) => { let s = [...e.querySelectorAll('slot')].map(x => x.assignedNodes({ flatten: true }).map(n => n.textContent).join(' ')).join(' ').replace(/\s+/g, ' ').trim(); for (let h = e.getRootNode().host; h && !s; h = h.getRootNode().host) { const w = (h.getAttribute('aria-label') || h.getAttribute('accessibilitylabel') || h.getAttribute('label') || h.innerText || '').replace(/\s+/g, ' ').trim(); if (w.length > 80) break; s = w; } return s; };
   const nameOf = el => {
     const t = (s) => (s || '').replace(/\s+/g, ' ').trim();
     if (el.getAttribute('aria-label')) return t(el.getAttribute('aria-label'));
@@ -283,7 +285,7 @@ function readPage(max, prefix) {
     // A label holds its control too: its own words only, without a list's options or a field's value.
     if (el.labels && el.labels.length) return t([...el.labels].map(l => { const c = l.cloneNode(true); c.querySelectorAll('select,input,textarea,button').forEach(x => x.remove()); return c.textContent; }).join(' '));
     if (el.tagName === 'INPUT' && /^(submit|button|reset)$/i.test(el.type)) return t(el.value);
-    return t(el.innerText || el.placeholder || el.title || el.alt || (el.querySelector('img[alt]') || {}).alt || el.getAttribute('name') || '').slice(0, 80);
+    return t(el.innerText || el.placeholder || el.title || el.alt || (el.querySelector('img[alt]') || {}).alt || (/^(BUTTON|A)$/.test(el.tagName) ? outside(el) : '') || el.getAttribute('name') || '').slice(0, 80);
   };
   const roleOf = el => el.getAttribute('role') || ({ A: 'link', BUTTON: 'button', SELECT: 'list', TEXTAREA: 'textbox', SUMMARY: 'button' })[el.tagName]
     || (el.tagName === 'INPUT' ? ({ checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button', reset: 'button', file: 'file', range: 'slider' })[el.type] || 'textbox' : el.isContentEditable ? 'textbox' : 'clickable');
@@ -349,7 +351,8 @@ function doInPage(op, ref, value, strict) {
     el.focus && el.focus();
     for (const t of ['pointerup', 'mouseup']) el.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, opt));
     el.click();
-    const label = el.getAttribute('aria-label') || (el.labels && el.labels.length ? el.labels[0].textContent : '') || el.innerText || el.value || el.tagName;
+    const outside = (e) => { let s = [...e.querySelectorAll('slot')].map(x => x.assignedNodes({ flatten: true }).map(n => n.textContent).join(' ')).join(' ').replace(/\s+/g, ' ').trim(); for (let h = e.getRootNode().host; h && !s; h = h.getRootNode().host) { const w = (h.getAttribute('aria-label') || h.getAttribute('accessibilitylabel') || h.getAttribute('label') || h.innerText || '').replace(/\s+/g, ' ').trim(); if (w.length > 80) break; s = w; } return s; };
+    const label = el.getAttribute('aria-label') || (el.labels && el.labels.length ? el.labels[0].textContent : '') || el.innerText || el.value || outside(el) || el.tagName;
     return { did: 'clicked ' + String(label).replace(/\s+/g, ' ').trim().slice(0, 60) + (el.checked !== undefined && /checkbox|radio/i.test(el.type) ? (el.checked ? ', now checked' : ', now not checked') : '') };
   }
   // An agent never fills in what only the owner may type.
@@ -467,9 +470,14 @@ function spot(ref) {
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
   let top = document.elementFromPoint(x, y); while (top && top.shadowRoot && top.shadowRoot.elementFromPoint(x, y) && top.shadowRoot.elementFromPoint(x, y) !== top) top = top.shadowRoot.elementFromPoint(x, y);
+  const outside = (e) => { let s = [...e.querySelectorAll('slot')].map(x => x.assignedNodes({ flatten: true }).map(n => n.textContent).join(' ')).join(' ').replace(/\s+/g, ' ').trim(); for (let h = e.getRootNode().host; h && !s; h = h.getRootNode().host) { const w = (h.getAttribute('aria-label') || h.getAttribute('accessibilitylabel') || h.getAttribute('label') || h.innerText || '').replace(/\s+/g, ' ').trim(); if (w.length > 80) break; s = w; } return s; };
+  // What lies there may be the button's own words, which a web component keeps outside it.
+  let own = top; while (own && own !== el) own = own.assignedSlot || own.parentElement || own.getRootNode().host;
+  // Over bare words the browser names only the component around the button.
+  for (let h = el.getRootNode().host; h && own !== el; h = h.getRootNode().host) if (h === top) own = el;
   const labels = el.labels ? [...el.labels] : [];
-  const mine = top && (el.contains(top) || top.contains(el) && top.closest && top.closest('a,button,label,[role]') === el.closest('a,button,label,[role]') || labels.some(l => l.contains(top)));
-  const name = String(el.getAttribute('aria-label') || (labels[0] && labels[0].textContent) || el.innerText || el.value || el.tagName).replace(/\s+/g, ' ').trim().slice(0, 60);
+  const mine = top && (own === el || el.contains(top) || top.contains(el) && top.closest && top.closest('a,button,label,[role]') === el.closest('a,button,label,[role]') || labels.some(l => l.contains(top)));
+  const name = String(el.getAttribute('aria-label') || (labels[0] && labels[0].textContent) || el.innerText || el.value || outside(el) || el.tagName).replace(/\s+/g, ' ').trim().slice(0, 60);
   const link = el.closest('a[href][target]');
   return { x, y, name, leaves: !!link && !/^(_self|_top|_parent)?$/i.test(link.target), covered: !mine || r.width === 0 || r.height === 0, url: location.href, w: innerWidth, h: innerHeight };
 }
@@ -540,17 +548,20 @@ async function handle(m) {
         let el = ref ? deep(document) : document.elementFromPoint(x, y);
         if (!ref) while (el && el.shadowRoot && el.shadowRoot.elementFromPoint(x, y) && el.shadowRoot.elementFromPoint(x, y) !== el) el = el.shadowRoot.elementFromPoint(x, y);
         if (!el) return null;
-        el = el.closest('a,button,input,select,textarea,summary,label,[role],[onclick],[tabindex]') || el;
-        const label = (e) => String(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].textContent) || (e.tagName === 'INPUT' && /submit|button|reset/.test(e.type) ? e.value : '') || (e.innerText || '').slice(0, 200) || e.title || e.placeholder || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        const outside = (e) => { let s = [...e.querySelectorAll('slot')].map(x => x.assignedNodes({ flatten: true }).map(n => n.textContent).join(' ')).join(' ').replace(/\s+/g, ' ').trim(); for (let h = e.getRootNode().host; h && !s; h = h.getRootNode().host) { const w = (h.getAttribute('aria-label') || h.getAttribute('accessibilitylabel') || h.getAttribute('label') || h.innerText || '').replace(/\s+/g, ' ').trim(); if (w.length > 80) break; s = w; } return s; };
+        // Up through web components too: the words, their slot, the button around it, the component, the page.
+        const up = (e, q) => { for (; e; e = e.assignedSlot || e.parentElement || e.getRootNode().host) if (e.matches && e.matches(q)) return e; return null; };
+        el = up(el, 'a,button,input,select,textarea,summary,label,[role],[onclick],[tabindex]') || el;
+        const label = (e) => String(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].textContent) || (e.tagName === 'INPUT' && /submit|button|reset/.test(e.type) ? e.value : '') || (e.innerText || '').slice(0, 200) || e.title || e.placeholder || outside(e) || '').replace(/\s+/g, ' ').trim().slice(0, 120);
         const type = (el.type || '').toLowerCase(), role = el.getAttribute('role') || { A: 'link', BUTTON: 'button', SELECT: 'combobox', TEXTAREA: 'textbox', INPUT: { checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button', reset: 'button', password: 'password', file: 'file' }[type] || 'textbox' }[el.tagName] || el.tagName.toLowerCase();
         const form = el.form || el.closest('form'), send = form && [...form.querySelectorAll('button,input[type=submit]')].find(b => !b.type || b.type === 'submit');
-        const box = el.closest('dialog,[role=dialog],[role=alertdialog]');
+        const box = up(el, 'dialog,[role=dialog],[role=alertdialog],s-modal');
         return { role, name: label(el), frame: el.tagName === 'IFRAME' || el.tagName === 'FRAME', submits: send ? label(send) : '', dialog: box ? String(box.getAttribute('aria-label') || (box.innerText || '')).replace(/\s+/g, ' ').trim().slice(0, 160) : '', typing: /^(INPUT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable };
       }, [m.ref ? at.ref : '', m.x || 0, m.y || 0], at.frame);
     }
     // The same for the control the keyboard is in: Enter there may send its form.
     case 'focus': {
-      const all = await inFrames(tab, () => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; if (!e || /^(BODY|HTML|IFRAME|FRAME)$/.test(e.tagName)) return null; const label = (b) => String(b.getAttribute('aria-label') || b.value && b.tagName === 'INPUT' && b.value || b.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120); const f = e.form || e.closest('form'), send = f && [...f.querySelectorAll('button,input[type=submit]')].find(b => !b.type || b.type === 'submit'); return { role: e.tagName.toLowerCase(), name: /^(BUTTON|A|SUMMARY)$/.test(e.tagName) || e.getAttribute('role') === 'button' ? label(e) : '', submits: send ? label(send) : '' }; }, []);
+      const all = await inFrames(tab, () => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; if (!e || /^(BODY|HTML|IFRAME|FRAME)$/.test(e.tagName)) return null; const outside = (e) => { let s = [...e.querySelectorAll('slot')].map(x => x.assignedNodes({ flatten: true }).map(n => n.textContent).join(' ')).join(' ').replace(/\s+/g, ' ').trim(); for (let h = e.getRootNode().host; h && !s; h = h.getRootNode().host) { const w = (h.getAttribute('aria-label') || h.getAttribute('accessibilitylabel') || h.getAttribute('label') || h.innerText || '').replace(/\s+/g, ' ').trim(); if (w.length > 80) break; s = w; } return s; }; const label = (b) => String(b.getAttribute('aria-label') || b.value && b.tagName === 'INPUT' && b.value || b.innerText || outside(b) || '').replace(/\s+/g, ' ').trim().slice(0, 120); const f = e.form || e.closest('form'), send = f && [...f.querySelectorAll('button,input[type=submit]')].find(b => !b.type || b.type === 'submit'); return { role: e.tagName.toLowerCase(), name: /^(BUTTON|A|SUMMARY)$/.test(e.tagName) || e.getAttribute('role') === 'button' ? label(e) : '', submits: send ? label(send) : '' }; }, []);
       return all.length ? all[0].result : null;
     }
     case 'type': await noSecret(tab); await cdp(tab, 'Input.insertText', { text: String(m.text) }); return 'typed ' + String(m.text).length + ' characters';
@@ -719,10 +730,13 @@ async function handle(m) {
     case 'activate': await chrome.tabs.update(tab, { active: true }); return 'switched';
     case 'shot': {
       // Smaller pictures cost an agent less; points stay in the page's own size.
-      const v = m.scale || m.region ? await inPage(tab, () => ({ w: innerWidth, h: innerHeight, x: scrollX, y: scrollY })) : null;
+      const v = m.scale || m.region ? await inPage(tab, () => ({ w: innerWidth, h: innerHeight, x: scrollX, y: scrollY, dots: devicePixelRatio })) : null;
+      // One point of the page is one dot of the picture at scale 1, also on a zoomed page or a scaled screen: a place read
+      // off the picture is then the place to click.
+      const size = (m.scale || 1) / (v && !m.region ? v.dots : 1);
       const [x0, y0, x1, y1] = m.region || (v ? [0, 0, v.w, v.h] : []);
-      const r = await cdp(tab, 'Page.captureScreenshot', Object.assign({ format: 'jpeg', quality: 70 }, v ? { clip: { x: x0 + v.x, y: y0 + v.y, width: x1 - x0, height: y1 - y0, scale: m.scale || 1 } } : {}));
-      return r.data;
+      const r = await cdp(tab, 'Page.captureScreenshot', Object.assign({ format: 'jpeg', quality: 70 }, v ? { clip: { x: x0 + v.x, y: y0 + v.y, width: x1 - x0, height: y1 - y0, scale: size } } : {}));
+      return agent && v ? { data: r.data, w: v.w, h: v.h } : r.data;
     }
     // Coflow lets go of the owner's tabs, an agent of its own: neither pulls the page away from the other.
     case 'release': {

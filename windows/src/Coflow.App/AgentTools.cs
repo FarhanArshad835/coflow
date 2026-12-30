@@ -194,6 +194,8 @@ internal static class AgentTools
             if (reference is null && w["frame"]?.GetValue<bool>() == true) throw new Miss("That point is inside a frame. Click it by its ref (read_page lists the frame's controls too).");
             if (w["typing"]?.GetValue<bool>() == true && role != "button") return;
             var verdict = Safety.Check(new Step.Click(0), new Target(role, name.Length > 0 ? name : role), null, browser);
+            // A button that says nothing may be the red one: the owner decides, from what the agent sees in a picture.
+            if (name.Length == 0 && (role is "button" or "menuitem")) { Allow(new Verdict.Confirm(""), a, tab, $"click a button that has no name{(box.Length > 0 ? $", in \"{Native.Prefix(box, 80)}\"" : "")} (take a screenshot and tell them what it is)"); return; }
             // "Yes" or "Confirm" says little; the box it is in says what it is a yes to.
             if (verdict is Verdict.Allow && box.Length > 0 && System.Text.RegularExpressions.Regex.IsMatch(name, @"(?i)^(yes|ok|okay|confirm|continue|proceed|agree|accept)\b")) verdict = Safety.Check(new Step.Click(0), new Target(role, box), null, browser) is Verdict.Allow ? verdict : new Verdict.Confirm("");
             Allow(verdict, a, tab, $"click \"{(name.Length > 0 ? name : role)}\"{(box.Length > 0 ? $" in \"{Native.Prefix(box, 80)}\"" : "")}");
@@ -371,7 +373,7 @@ internal static class AgentTools
                 {
                     var scale = Math.Clamp(Num(a, "scale") ?? (action == "zoom" ? 1 : 0.6), 0.1, 2); var ask = new JsonObject { ["op"] = "shot", ["scale"] = scale }; if (a["region"] is JsonArray { Count: 4 } region) ask["region"] = region.DeepClone();
                     var (r, notes) = await Ask(tab, ask, token, 30);
-                    return new JsonObject { ["content"] = new JsonArray(Text($"{action} at {scale:0.##} of full size; coordinates are always in the page's full size." + notes), new JsonObject { ["type"] = "image", ["data"] = (string?)r, ["mimeType"] = "image/jpeg" }) };
+                    return new JsonObject { ["content"] = new JsonArray(Text($"{action} at {scale:0.##} of full size; coordinates are always in the page's full size, {r?["w"]} by {r?["h"]}." + notes), new JsonObject { ["type"] = "image", ["data"] = (string?)r?["data"], ["mimeType"] = "image/jpeg" }) };
                 }
             }
             throw new Miss($"There is no action {action}.");
