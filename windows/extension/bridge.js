@@ -98,10 +98,13 @@ async function loaded(tab, ms) {
 // an agent works in a tab, its picture is asked for, stamp-sized: then it is drawn as if it were in front. It ends by
 // itself a few seconds after the last step, so a page an agent only leaves open costs nothing.
 const lively = new Map(); // tab -> the timer that ends it
-async function draw(tab) {
+const drawnUntil = new Map();
+async function draw(tab, ms) {
   const on = lively.has(tab);
+  // A shorter wish never cuts a longer one.
+  ms = Math.max(ms || 4000, (drawnUntil.get(tab) || 0) - Date.now()); drawnUntil.set(tab, Date.now() + ms);
   if (on) clearTimeout(lively.get(tab));
-  lively.set(tab, setTimeout(() => { lively.delete(tab); chrome.debugger.sendCommand({ tabId: tab }, 'Page.stopScreencast').catch(() => { }); }, 4000));
+  lively.set(tab, setTimeout(() => { lively.delete(tab); chrome.debugger.sendCommand({ tabId: tab }, 'Page.stopScreencast').catch(() => { }); drawnUntil.delete(tab); }, ms));
   if (!on) await cdp(tab, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16, everyNthFrame: 1 }).catch(() => { });
 }
 // A click or Enter may lead to another page: the answer waits until it is there, and says so.
@@ -111,7 +114,7 @@ async function arrived(tab, was) {
   return t && t.url && t.url !== was ? { moved: { title: t.title, url: t.url } } : {};
 }
 async function letGo(tab) {
-  clearTimeout(lively.get(tab)); lively.delete(tab);
+  clearTimeout(lively.get(tab)); lively.delete(tab); drawnUntil.delete(tab);
   if (attached.has(tab)) { try { await chrome.debugger.detach({ tabId: tab }); } catch (e) { } }
   attached.delete(tab); sessions.delete(tab); logs.delete(tab); nets.delete(tab); notes.delete(tab);
 }
@@ -163,7 +166,7 @@ async function attachNow(tab) {
   await chrome.debugger.attach({ tabId: tab }, '1.3');
   attached.add(tab);
   sessions.set(tab, new Map());
-  try { await chrome.debugger.sendCommand({ tabId: tab }, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }); } catch (e) { }
+  try { await chrome.debugger.sendCommand({ tabId: tab }, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: owner.has(tab), flatten: true }); } catch (e) { }
   // A page behind the owner's window has no focus, and keys go to the focused page: it gets focus of its own, the
   // owner's windows keep theirs.
   try { await chrome.debugger.sendCommand({ tabId: tab }, 'Emulation.setFocusEmulationEnabled', { enabled: true }); } catch (e) { }
@@ -231,8 +234,8 @@ chrome.debugger.onEvent.addListener((s, method, p) => {
   }
   if (owner.has(s.tabId) && !/^Target\./.test(method) && devEvent(s.tabId, s.sessionId, method, p)) return;
   if (mine && method === 'Target.attachedToTarget') {
-    if (owner.has(s.tabId) && p.targetInfo.type === 'iframe') watch(s.tabId, p.sessionId);
     mine.set(p.sessionId, { url: p.targetInfo.url, type: p.targetInfo.type, targetId: p.targetInfo.targetId });
+    if (owner.has(s.tabId)) { begun(s.tabId, p.sessionId, p.targetInfo); return; }
     // Attaching is not passed down: a frame inside this frame comes only when this session asks for it too.
     if (p.targetInfo.type === 'iframe') chrome.debugger.sendCommand({ tabId: s.tabId, sessionId: p.sessionId }, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }).catch(() => { });
     return;

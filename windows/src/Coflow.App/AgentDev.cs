@@ -74,22 +74,86 @@ internal static partial class AgentTools
             return s + notes;
         }
 
-        private async Task<string> Check(Tab tab, CancellationToken token)
+        /// <summary>What to look at in one document, the page itself or an app in a frame of it, and what is fine.</summary>
+        private static (List<string> Bad, List<string> Good) Judge(JsonObject p, bool frame)
         {
-            var (r, notes) = await Ask(tab, new JsonObject { ["op"] = "check" }, token, 30); var p = r!.AsObject(); tab.Title = (string?)p["title"] ?? ""; tab.Url = (string?)p["url"] ?? "";
-            var bad = new List<string>(); var good = new List<string>();
-            void Many(string name, string what) { if (p[name] is JsonObject o && o["count"]!.GetValue<int>() is > 0 and var n) { var first = Texts(o["first"]); bad.Add($"{n} {what}{string.Concat(first.Select(f => "\n    " + f))}{(n > first.Count ? $"\n    and {n - first.Count} more" : "")}"); } else good.Add("no " + what); }
-            if ((string?)p["error"] is { Length: > 0 } e) bad.Add("the page did not load: " + e); if (Of(p["status"]) >= 400) bad.Add($"the page itself is HTTP {p["status"]}");
-            Many("errors", "errors in the console"); Many("failed", "failed requests"); Many("broken", "broken images"); Many("mixed", "insecure (http) files on an https page");
-            if (Of(p["over"]) > 0) bad.Add($"the page is {p["over"]} points wider than the screen ({(string?)p["screen"]}), so it scrolls sideways{string.Concat(Texts(p["wide"]).Select(f => "\n    " + f))}"); else good.Add("no sideways scrolling");
-            void Slow(string name, string what, double ok, string unit, string more = "") { if (p[name] is null) { good.Add($"{what} not measured"); return; } var v = Of(p[name]); var line = $"{what} {(unit == "" ? v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : $"{v:0} {unit}")}"; if (v > ok) bad.Add($"{line} (good is up to {ok.ToString(System.Globalization.CultureInfo.InvariantCulture)}{(unit == "" ? "" : " " + unit)}){more}"); else good.Add(line); }
-            Slow("ttfb", "first byte after", 800, "ms"); Slow("fcp", "first content after", 1800, "ms"); Slow("lcp", "largest content (LCP) after", 2500, "ms", ": " + (string?)p["lcpWhat"]); Slow("cls", "layout shift (CLS)", 0.1, "", Texts(p["moved"]) is { Count: > 0 } m ? ": " + string.Join(", ", m) + " moved" : ""); Slow("blocked", "scripts blocked the page for", 200, "ms", $", the longest task took {p["longest"]} ms");
+            var bad = new List<string>(); var good = new List<string>(); var inv = System.Globalization.CultureInfo.InvariantCulture;
+            void Many(string name, string one, string many) { if (p[name] is JsonObject o && o["count"]!.GetValue<int>() is > 0 and var n) { var first = Texts(o["first"]); bad.Add($"{n} {(n == 1 ? one : many)}{string.Concat(first.Select(f => "\n    " + f))}{(n > first.Count ? $"\n    and {n - first.Count} more" : "")}"); } else if (p[name] is not null) good.Add("no " + many); }
+            var after = frame ? Of(p["after"]) : 0; string Seen(double own) => frame ? $", which is {own + after:0} ms after the page began" : "";
+            void Slow(string name, string what, double ok, string unit, string more = "", bool when = false)
+            {
+                if (p[name] is null) { good.Add($"{what} not measured"); return; }
+                var v = Of(p[name]); var line = $"{what} {(unit.Length == 0 ? v.ToString("0.###", inv) : $"{v:0} {unit}")}{((string?)p["ranges"]?[name] is { } spread ? $" ({spread})" : "")}{(when ? Seen(v) : "")}"; if (v > ok) bad.Add($"{line} (good is up to {ok.ToString(inv)}{(unit.Length == 0 ? "" : " " + unit)}){more}"); else good.Add(line);
+            }
+            if ((string?)p["error"] is { Length: > 0 } e) bad.Add("it did not load: " + e); if (Of(p["status"]) >= 400) bad.Add($"it is HTTP {p["status"]}");
+            Many("errors", "error in the console", "errors in the console"); Many("failed", "failed request", "failed requests"); Many("broken", "broken image", "broken images"); Many("mixed", "insecure (http) file on an https page", "insecure (http) files on an https page");
+            if (Of(p["over"]) > 0) bad.Add($"it is {p["over"]} points wider than its {(frame ? "frame" : "screen")} ({(string?)p["screen"]}), so it scrolls sideways{string.Concat(Texts(p["wide"]).Select(f => "\n    " + f))}"); else good.Add("no sideways scrolling");
+            Slow("ttfb", "first byte after", 800, "ms"); Slow("fcp", "first content after", 1800, "ms", "", true); Slow("lcp", "largest content (LCP) after", 2500, "ms", ": " + (string?)p["lcpWhat"], true); Slow("cls", "layout shift (CLS)", 0.1, "", Texts(p["moved"]) is { Count: > 0 } m ? ": " + string.Join(", ", m) + " moved" : "");
+            Slow("blocked", frame ? "its own scripts blocked it for" : "the page's own scripts blocked it for", 200, "ms", $", the longest task took {p["longest"]} ms");
             foreach (var s in Texts(p["slow"])) bad.Add("slow request: " + s); foreach (var h in Texts(p["heavy"])) bad.Add("large file: " + h);
-            Many("big", "images much larger than they are shown"); Many("noAlt", "images without alt"); Many("noLabel", "fields without a label"); Many("noName", "buttons or links without a name"); Many("twice", "ids used more than once");
-            if (((string?)p["viewport"] ?? "").Length == 0) bad.Add("no viewport meta tag: phones show the desktop page, small"); if (((string?)p["lang"] ?? "").Length == 0) bad.Add("no lang on <html>"); if (p["quirks"]?.GetValue<bool>() == true) bad.Add("no doctype: the browser is in quirks mode"); if (p["h1"]!.GetValue<int>() != 1) bad.Add($"{p["h1"]} h1 headings"); if (Of(p["elements"]) > 3000) bad.Add($"{p["elements"]} elements on the page: many"); if (((string?)p["robots"] ?? "").Contains("noindex", StringComparison.OrdinalIgnoreCase)) bad.Add("robots says noindex: search engines leave it out");
+            Many("big", "image much larger than it is shown", "images much larger than they are shown"); Many("noAlt", "image without alt", "images without alt"); Many("noLabel", "field without a label", "fields without a label"); Many("noName", "button or link without a name", "buttons or links without a name"); Many("twice", "id used more than once", "ids used more than once");
+            if (((string?)p["lang"] ?? "").Length == 0) bad.Add("no lang on <html>"); if (p["quirks"]?.GetValue<bool>() == true) bad.Add("no doctype: the browser is in quirks mode"); if (Of(p["elements"]) > 3000) bad.Add($"{p["elements"]} elements: many");
+            if (!frame)
+            {
+                if (((string?)p["viewport"] ?? "").Length == 0) bad.Add("no viewport meta tag: phones show the desktop page, small"); if (Of(p["h1"]) != 1) bad.Add($"{p["h1"]} h1 headings"); if (((string?)p["robots"] ?? "").Contains("noindex", StringComparison.OrdinalIgnoreCase)) bad.Add("robots says noindex: search engines leave it out");
+            }
+            return (bad, good);
+        }
+
+        private static string Load(JsonObject p)
+        {
             var kinds = (p["sizes"] as JsonObject ?? new()).Select(k => (k.Key, N: k.Value!["n"]!.GetValue<int>(), S: Of(k.Value["size"]))).OrderByDescending(k => k.S).ToList();
-            return $"{Data(tab)}. HTTP {p["status"]?.ToJsonString() ?? "?"}, screen {(string?)p["screen"]}{((string?)p["emu"] is { Length: > 0 } emu ? $", emulating {emu}" : "")}, {p["requests"]} requests, {Size(kinds.Sum(k => k.S))} ({string.Join(", ", kinds.Take(6).Select(k => $"{k.Key} {k.N}: {Size(k.S)}"))}){(Of(p["cached"]) > 0 ? $", {p["cached"]} from the cache, so their size counts as nothing: navigate with \"hard_reload\" for a first visit" : "")}{(Of(p["shielded"]) > 0 ? $", {p["shielded"]} more blocked by this browser (Shields or an ad blocker), not a fault of the page" : "")}{(Of(p["waiting"]) > 0 ? $", {p["waiting"]} still open" : "")}, loaded after {p["load"]} ms, {p["warnings"]} warnings.\n"
-                + (bad.Count == 0 ? "Nothing wrong found." : $"To look at ({bad.Count}):\n- " + string.Join("\n- ", bad)) + "\nFine: " + string.Join(", ", good) + "." + notes;
+            return $"{p["requests"]} requests, {Size(kinds.Sum(k => k.S))} ({string.Join(", ", kinds.Take(6).Select(k => $"{k.Key} {k.N}: {Size(k.S)}"))}){(Of(p["cached"]) > 0 ? $", {p["cached"]} from the cache, so their size counts as nothing: navigate with \"hard_reload\" for a first visit" : "")}{(Of(p["shielded"]) > 0 ? $", {p["shielded"]} more blocked by this browser (Shields or an ad blocker), not a fault of the page" : "")}{(Of(p["waiting"]) > 0 ? $", {p["waiting"]} still open" : "")}, loaded after {p["load"]} ms, {p["warnings"]} warnings.";
+        }
+
+        private static readonly string[] Timed = ["ttfb", "fcp", "lcp", "cls", "blocked", "longest", "load", "after"];
+
+        /// <summary>Loads the page several times at full speed. The last look, with the middle of all times in place of its own, for the page and each frame.</summary>
+        private async Task<(JsonObject Page, string Notes, int Loads)> Measured(Tab tab, int times, bool returning, CancellationToken token)
+        {
+            var looks = new List<JsonObject>(); var notes = ""; var clock = System.Diagnostics.Stopwatch.StartNew(); await Connected(token);
+            using (var fast = new FullSpeed(linkedTo))
+                for (var i = 0; i < times && (i == 0 || clock.Elapsed.TotalSeconds < 75); i++)
+                {
+                    var (came, said) = await Ask(tab, new JsonObject { ["op"] = "reload", ["hard"] = !returning, ["ms"] = 30000 }, token, 45); notes += said; if ((string?)came?["error"] is { Length: > 0 } why) throw new Miss("The page did not load: " + why);
+                    // An app in a frame begins after the page has loaded: quiet, and then still quiet, before looking.
+                    JsonObject look = null!; for (var j = 0; j < 4; j++) { await Ask(tab, new JsonObject { ["op"] = "idle", ["ms"] = 12000 }, token, 20); await Task.Delay(700, token); look = (await Ask(tab, new JsonObject { ["op"] = "check" }, token, 40)).Result!.AsObject(); if (look["ready"]?.GetValue<bool>() != false && (look["frames"] as JsonArray ?? new()).All(f => f!["ready"]?.GetValue<bool>() != false)) break; }
+                    looks.Add(look);
+                }
+            static string Which(JsonNode? f) => Uri.TryCreate((string?)f?["url"], UriKind.Absolute, out var u) ? u.Host + u.AbsolutePath : "";
+            void Middle(JsonObject into, List<JsonObject> of)
+            {
+                var ranges = new JsonObject(); foreach (var name in Timed)
+                {
+                    var all = of.Where(o => o[name] is not null).Select(o => Of(o[name])).Order().ToList(); if (all.Count == 0) continue; var middle = all.Count % 2 == 1 ? all[all.Count / 2] : (all[all.Count / 2 - 1] + all[all.Count / 2]) / 2;
+                    into[name] = middle; if (all.Count > 1) ranges[name] = "each: " + string.Join(", ", of.Select(o => o[name] is null ? "?" : Of(o[name]).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
+                }
+                into["ranges"] = ranges;
+            }
+            var last = looks[^1]; Middle(last, looks.Select(l => l.DeepClone().AsObject()).ToList());
+            foreach (var f in (last["frames"] as JsonArray ?? new()).OfType<JsonObject>()) Middle(f, looks.Select(l => (l["frames"] as JsonArray ?? new()).OfType<JsonObject>().FirstOrDefault(x => Which(x) == Which(f))).OfType<JsonObject>().Select(x => x.DeepClone().AsObject()).ToList());
+            return (last, notes, looks.Count);
+        }
+
+        private async Task<string> Check(Tab tab, JsonObject a, CancellationToken token)
+        {
+            var times = Math.Clamp((int)(Num(a, "loads") ?? 0), 0, 5); var (p, notes, done) = times > 0 ? await Measured(tab, times, Yes(a, "returning"), token) : (null!, "", 0);
+            if (times == 0) { var (r, said) = await Ask(tab, new JsonObject { ["op"] = "check" }, token, 40); p = r!.AsObject(); notes = said; }
+            tab.Title = (string?)p["title"] ?? ""; tab.Url = (string?)p["url"] ?? "";
+            var only = Str(a, "frame")?.Trim().ToLowerInvariant(); var frames = (p["frames"] as JsonArray ?? new()).OfType<JsonObject>().ToList();
+            static string Say((List<string> Bad, List<string> Good) j) => (j.Bad.Count == 0 ? "Nothing wrong found." : $"To look at ({j.Bad.Count}):\n- " + string.Join("\n- ", j.Bad)) + "\nFine: " + string.Join(", ", j.Good) + ".";
+            static string Held(JsonObject x) => x["blocked"] is null ? "not measured" : $"{Of(x["blocked"]):0} ms";
+            string Named(JsonObject f) => $"{(string?)f["ref"]}, {(Uri.TryCreate((string?)f["url"], UriKind.Absolute, out var u) ? u.Host : "?")}"; var text = $"{Data(tab)}.";
+            if ((string?)p["emu"] is { Length: > 0 } emu) text += $" Emulating {emu}, in every frame.";
+            if (only is { Length: > 0 } and not "page" && !frames.Any(f => (string?)f["ref"] == only)) throw new Miss($"There is no frame {only} to report. {(frames.Count == 0 ? "The page has no app or page in a frame that can be seen." : "Its frames: " + string.Join("; ", frames.Select(Named)) + ".")}");
+            text += times > 0 ? $"\nTimes are the middle of {done} loads{(Yes(a, "returning") ? " of a returning visitor (with the cache)" : " of a first visit (without the cache)")} at the processor's full speed, with each load in brackets." : "\nTimes are of one load in a tab nobody sees, which gets little processor time, so they can be far too high. For times to go by: loads: 3.";
+            if (frames.Any(f => f["ready"]?.GetValue<bool>() == false)) text += $" STILL LOADING: {string.Join(", ", frames.Where(f => f["ready"]?.GetValue<bool>() == false).Select(Named))}; check again in a moment.";
+            if (frames.Count > 0) text += $"\nThe page holds {frames.Count} other{(frames.Count == 1 ? "" : "s")} in a frame ({string.Join("; ", frames.Select(Named))}), each reported by itself below. Whose scripts held things up: the page itself {Held(p)}, {string.Join(", ", frames.Select(f => $"{(string?)f["ref"]} {Held(f)}"))}.";
+            if (only is null or "" or "page") text += $"\n\n== The page itself: HTTP {p["status"]?.ToJsonString() ?? "?"}, screen {(string?)p["screen"]}, {Load(p)}\n{Say(Judge(p, false))}";
+            if (only != "page") foreach (var f in frames.Where(f => only is null or "" || (string?)f["ref"] == only))
+                text += $"\n\n== Frame {Named(f)}: \"{(string?)f["title"]}\" ({(string?)f["url"]}), {(string?)f["screen"]}. {(f["status"] is { } code ? $"HTTP {code}, " : "")}it began {f["after"]} ms after the page; its times count from there. {(f["unmatched"]?.GetValue<bool>() == true ? "Its requests and errors could not be told apart and are with the page." : Load(f))}\n{Say(Judge(f, true))}";
+            if (Of(p["small"]) > 0) text += $"\n\n{p["small"]} small or empty frame{(Of(p["small"]) == 1 ? "" : "s")} left out (measuring, sign-in).";
+            return text + notes;
         }
 
         private async Task<string> Emulate(Tab tab, JsonObject a, CancellationToken token)

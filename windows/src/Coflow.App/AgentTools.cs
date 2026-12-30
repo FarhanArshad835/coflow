@@ -276,7 +276,7 @@ internal static partial class AgentTools
                 }
                 case "read_console_messages": return Said(await Console(tab, a, token));
                 case "read_network_requests": return Said(Num(a, "request") is { } no ? await Request(tab, (int)no, a, token) : await Requests(tab, a, token));
-                case "page_check": return Said(await Check(tab, token));
+                case "page_check": return Said(await Check(tab, a, token));
                 case "emulate": return Said(await Emulate(tab, a, token));
                 case "inspect_element": return Said(await Inspect(tab, a, token));
                 case "tabs_close":

@@ -64,7 +64,8 @@ It uses Brave, or Chrome or Edge when Brave is closed. Add `--browser chrome.exe
 - **Every tab has its own mouse and keyboard.** Clicks and keys go into the tab, so yours stay free and agents do not wait for each other. Steps in one tab run in order; one agent's steps in different tabs run side by side.
 - **Links that open a new tab** stay behind, and the new tab goes to the same agent.
 - **It is made for debugging pages.** From a page's very first request, everything is recorded:
-  - `page_check` says in one look what is wrong: console errors, failed requests, broken images, load times (LCP, CLS), large and slow files, sideways scrolling, missing labels.
+  - `page_check` says in one look what is wrong: console errors, failed requests, broken images, load times (LCP, CLS), large and slow files, sideways scrolling, missing labels. An app in a frame, such as a Shopify app in the Shopify admin, gets a report of its own: its errors, requests, labels and times, and whose scripts held the page up.
+  - For speed, `page_check` with `loads: 3` loads the page three times and gives the middle and each value. Browsers and Windows give a tab nobody sees little processor time, so times of a single look can be several times too high; during these loads the pages get full speed, and everything is put back afterwards.
   - `read_console_messages` gives uncaught errors with file, line and calls, also from an app inside a frame of another site (a Shopify app in the Shopify admin).
   - `read_network_requests` gives every request with its status, time and size, or why it failed (CORS, blocked, nothing answers), and the headers and bodies of one. Keys, tokens, cookies, passwords and card numbers are hidden before they leave the browser.
   - `inspect_element` says which CSS rules hit an element, with file and line, what covers it and what listens to it.
