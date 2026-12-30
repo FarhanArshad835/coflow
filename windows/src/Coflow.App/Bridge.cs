@@ -25,8 +25,10 @@ internal static class Bridge
     public static bool Started(string[] args) => args.Length > 1 && args[1].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Relays between the extension (standard input and output) and Coflow (the pipe), until the browser closes the port.
-    /// Only the extension named in the host manifest can start it; only the same user can open the pipe.
+    /// Relays between the extension (standard input and output) and whoever works in this browser: Coflow, and every Claude
+    /// Code session that uses the browser tools (AgentTools). All at once: each has a pipe of its own, every request gets a
+    /// number of its own on the way to the extension, and its answer goes back to the one who asked. Ends when the browser
+    /// closes the port. Only the extension named in the host manifest can start it; only the same user can open the pipe.
     /// </summary>
     public static int Relay()
     {
@@ -34,9 +36,14 @@ internal static class Bridge
         if (browser <= 0) return 1;
         var input = Console.OpenStandardInput();
         var output = Console.OpenStandardOutput();
-        var gate = new object();
-        NamedPipeServerStream? current = null;
-        // From the extension to Coflow: whole messages, dropped while Coflow is not connected.
+        var toBrowser = new object();
+        void Send(JsonObject message)
+        {
+            var body = System.Text.Encoding.UTF8.GetBytes(message.ToJsonString()); var head = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(head, body.Length);
+            lock (toBrowser) { output.Write(head); output.Write(body); output.Flush(); }
+        }
+        // Number on the way to the extension -> who asked, and the number they know it by.
+        var asked = new System.Collections.Concurrent.ConcurrentDictionary<int, (Stream Pipe, SemaphoreSlim Gate, int Id)>(); var next = 0; var clients = 0;
         var fromBrowser = new Thread(() =>
         {
             var head = new byte[4];
@@ -47,27 +54,54 @@ internal static class Bridge
                 if (size < 0 || size > 64 << 20) Environment.Exit(1);
                 var body = new byte[size];
                 if (!Fill(input, body)) Environment.Exit(0);
-                lock (gate)
-                    try { if (current is { IsConnected: true } c) { c.WriteAsync(head).AsTask().GetAwaiter().GetResult(); c.WriteAsync(body).AsTask().GetAwaiter().GetResult(); c.Flush(); } }
-                    catch (IOException) { }
+                JsonObject? answer; try { answer = JsonNode.Parse(body) as JsonObject; } catch (JsonException) { continue; }
+                if (answer?["id"] is not JsonValue v || !v.TryGetValue<int>(out var id) || !asked.TryRemove(id, out var to)) continue;
+                answer["id"] = to.Id;
+                // Whoever is slow to read holds up nobody else.
+                _ = Task.Run(async () =>
+                {
+                    var data = System.Text.Encoding.UTF8.GetBytes(answer.ToJsonString()); var size4 = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(size4, data.Length);
+                    await to.Gate.WaitAsync();
+                    try { using var limit = new CancellationTokenSource(10_000); await to.Pipe.WriteAsync(size4, limit.Token); await to.Pipe.WriteAsync(data, limit.Token); await to.Pipe.FlushAsync(limit.Token); }
+                    catch (Exception) { }
+                    finally { to.Gate.Release(); }
+                });
             }
-        }) { IsBackground = true };
+        }) { IsBackground = true, Name = "From the extension" };
         fromBrowser.Start();
+        async Task Serve(NamedPipeServerStream pipe, int client)
+        {
+            using var _ = pipe; var gate = new SemaphoreSlim(1, 1); var head = new byte[4];
+            try
+            {
+                while (true)
+                {
+                    await pipe.ReadExactlyAsync(head); var size = BinaryPrimitives.ReadInt32LittleEndian(head);
+                    if (size is < 0 or > 64 << 20) return;
+                    var body = new byte[size]; await pipe.ReadExactlyAsync(body);
+                    if (JsonNode.Parse(body) is not JsonObject request) continue;
+                    var number = Interlocked.Increment(ref next);
+                    asked[number] = (pipe, gate, request["id"]?.GetValue<int>() ?? 0);
+                    request["id"] = number; request["client"] = client; Send(request);
+                }
+            }
+            catch (Exception e) when (e is IOException or JsonException or ObjectDisposedException) { }
+            finally
+            {
+                foreach (var (n, w) in asked) if (ReferenceEquals(w.Pipe, pipe)) asked.TryRemove(n, out var gone);
+                // An agent that left leaves no tabs behind. The extension answers to nobody.
+                try { Send(new JsonObject { ["id"] = 0, ["op"] = "gone", ["client"] = client }); } catch (IOException) { }
+            }
+        }
         while (true)
         {
             try
             {
-                // Overlapped, so a write from the browser's side never waits for the read that is open on Coflow's side.
-                using var server = new NamedPipeServerStream(PipeName(browser), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
-                server.WaitForConnectionAsync().GetAwaiter().GetResult();
-                lock (gate) current = server;
-                // From Coflow to the extension: copied as it comes.
-                var buffer = new byte[64 * 1024];
-                int n;
-                while ((n = server.ReadAsync(buffer, 0, buffer.Length).GetAwaiter().GetResult()) > 0) { output.Write(buffer, 0, n); output.Flush(); }
-                lock (gate) current = null;
+                // Overlapped, so a write from the browser's side never waits for the read that is open on the other side.
+                var server = new NamedPipeServerStream(PipeName(browser), PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+                try { server.WaitForConnectionAsync().GetAwaiter().GetResult(); } catch (IOException) { server.Dispose(); continue; }
+                var client = ++clients; _ = Task.Run(() => Serve(server, client));
             }
-            catch (IOException) { lock (gate) current = null; }
             catch (Exception) { return 1; }
         }
     }
@@ -221,43 +255,55 @@ internal static class Bridge
     public static void CloseAll() { lock (links) { foreach (var l in links.Values) l.Dispose(); links.Clear(); } }
 }
 
-/// <summary>One open link to an extension: one request at a time, each answered by its id.</summary>
-internal sealed class Link(NamedPipeClientStream pipe) : IDisposable
+/// <summary>
+/// One connection to the extension in one browser. Several requests may be under way at once: a slow page holds up nobody
+/// who works in another tab. Answers are matched by number.
+/// </summary>
+internal sealed class Link : IDisposable
 {
-    private readonly SemaphoreSlim one = new(1, 1);
-    private int next;
+    private readonly NamedPipeClientStream pipe; private readonly SemaphoreSlim writing = new(1, 1); private int next;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, TaskCompletionSource<JsonObject>> open = new(); private volatile bool closed;
 
-    public bool Alive => pipe.IsConnected;
+    public Link(NamedPipeClientStream pipe) { this.pipe = pipe; _ = Task.Run(Listen); }
 
-    /// <summary>Sends one request and waits for its answer. A failed request throws with the extension's words.</summary>
-    public async Task<JsonNode?> Call(JsonObject request, CancellationToken token, int seconds = 20)
+    public bool Alive => !closed && pipe.IsConnected;
+
+    private async Task Listen()
     {
-        await one.WaitAsync(token);
+        var head = new byte[4];
         try
         {
-            var id = ++next;
-            request["id"] = id;
-            var body = System.Text.Encoding.UTF8.GetBytes(request.ToJsonString());
-            var head = new byte[4];
-            BinaryPrimitives.WriteInt32LittleEndian(head, body.Length);
-            using var time = CancellationTokenSource.CreateLinkedTokenSource(token);
-            time.CancelAfter(TimeSpan.FromSeconds(seconds));
-            await pipe.WriteAsync(head, time.Token); await pipe.WriteAsync(body, time.Token); await pipe.FlushAsync(time.Token);
             while (true)
             {
-                await pipe.ReadExactlyAsync(head, time.Token);
-                var size = BinaryPrimitives.ReadInt32LittleEndian(head);
-                var data = new byte[size];
-                await pipe.ReadExactlyAsync(data, time.Token);
-                if (JsonNode.Parse(data) is not JsonObject answer || answer["id"]?.GetValue<int>() != id) continue;
-                if (answer["ok"]?.GetValue<bool>() != true) throw new Miss("the page did not do it: " + (string?)answer["error"]);
-                return answer["result"];
+                await pipe.ReadExactlyAsync(head); var data = new byte[BinaryPrimitives.ReadInt32LittleEndian(head)]; await pipe.ReadExactlyAsync(data);
+                if (JsonNode.Parse(data) is JsonObject answer && answer["id"] is JsonValue v && v.TryGetValue<int>(out var id) && open.TryRemove(id, out var waiting)) waiting.TrySetResult(answer);
             }
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new Miss("the browser extension did not answer in time"); }
-        catch (IOException) { throw new Miss("the link to the browser extension closed; it reconnects within a minute"); }
-        finally { one.Release(); }
+        catch (Exception) { closed = true; foreach (var (id, w) in open) if (open.TryRemove(id, out _)) w.TrySetException(new IOException("closed")); }
     }
 
-    public void Dispose() => pipe.Dispose();
+    /// <summary>Sends one request and waits for its answer. A failed request throws with the extension's words.</summary>
+    public async Task<JsonNode?> Call(JsonObject request, CancellationToken token, int seconds = 20) => (await Whole(request, token, seconds))["result"];
+
+    /// <summary>The whole answer: with what the page asked meanwhile (notes), when it asked anything.</summary>
+    public async Task<JsonObject> Whole(JsonObject request, CancellationToken token, int seconds = 20)
+    {
+        var id = Interlocked.Increment(ref next); var waiting = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously); open[id] = waiting;
+        using var time = CancellationTokenSource.CreateLinkedTokenSource(token); time.CancelAfter(TimeSpan.FromSeconds(seconds));
+        try
+        {
+            request["id"] = id; var body = System.Text.Encoding.UTF8.GetBytes(request.ToJsonString()); var head = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(head, body.Length);
+            if (closed) throw new IOException("closed");
+            await writing.WaitAsync(time.Token);
+            try { await pipe.WriteAsync(head, time.Token); await pipe.WriteAsync(body, time.Token); await pipe.FlushAsync(time.Token); } finally { writing.Release(); }
+            var answer = await waiting.Task.WaitAsync(time.Token);
+            if (answer["ok"]?.GetValue<bool>() != true) throw new Miss("the page did not do it: " + (string?)answer["error"]);
+            return answer;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new Miss("the browser extension did not answer in time"); }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { throw new Miss("the link to the browser extension closed; it reconnects within a minute"); }
+        finally { open.TryRemove(id, out _); }
+    }
+
+    public void Dispose() { closed = true; pipe.Dispose(); }
 }

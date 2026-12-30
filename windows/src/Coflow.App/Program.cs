@@ -19,6 +19,8 @@ internal static class Program
     {
         // Started by a browser for the Coflow extension: only relay, with nothing of the app.
         if (Bridge.Started(Environment.GetCommandLineArgs())) return Bridge.Relay();
+        // Started by Claude Code for its browser tools: only those, with nothing of the app.
+        if (Environment.GetCommandLineArgs().Contains(AgentTools.Argument)) return AgentTools.Run(Environment.GetCommandLineArgs());
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             if (e.ExceptionObject is Exception ex) { Log("crash", ex); Usage.Error(ex, "crash", true); }

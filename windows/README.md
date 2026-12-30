@@ -51,6 +51,24 @@ With the Coflow extension in Brave, Chrome or Edge, Coflow works inside web page
 
 **What it asks first:** the same as for clicks and typing (send, pay, delete and the like), and always before a script runs in a page or a file is uploaded. It never types into password fields, and it closes only tabs it opened. While it uses the console, keys, drag, uploads or a script, the browser shows a bar saying Coflow is debugging the browser; it goes away when the request ends.
 
+## Browser tools for Claude Code, for many agents at once
+The same extension also gives Claude Code tools for your own browser, with your sign-ins. Several agents, and several Claude Code sessions, can work in one window at the same moment, each in tabs of its own. Coflow itself does not have to be running.
+
+**Set it up once:** with the extension in place, run this in PowerShell, then start a new Claude Code session:
+
+`claude mcp add --scope user coflow-browser -- "$env:LOCALAPPDATA\Programs\Coflow\Coflow.exe" --browser-tools`
+
+It uses Brave, or Chrome or Edge when Brave is closed. Add `--browser chrome.exe` for another first choice.
+
+- **Every agent has its own tabs.** They open behind the tab you look at, in a tab group for each agent. An agent can use only the tabs it opened: not yours, and not another agent's. A tab is known by a name such as `1-k7f2` that only its agent was given.
+- **Every tab has its own mouse and keyboard.** Clicks and keys go into the tab, so yours stay free and agents do not wait for each other. Steps in one tab run in order; one agent's steps in different tabs run side by side.
+- **Links that open a new tab** stay behind, and the new tab goes to the same agent.
+- **It cleans up.** When a session ends, its tabs close, except one you are looking at or one it was asked to leave for you.
+
+**What it asks first:** the rules are those of Coflow, and the tools hold to them whatever the agent says. Sending, submitting, paying, deleting, saving and uploading each need your yes in the chat; scripts need it once for each site. Password, card and one-time-code fields are never filled in, and files that look like keys or passwords are never uploaded. When a page asks a question in a box of the browser's own, the answer is Cancel, and the agent is told. The tools take the agent's word for what you said in the chat, so Claude Code's own permission prompts stay useful.
+
+`tests/run` has the check: five agents of three sessions in one window (`Coflow.WindowsCheck.exe --agents <browser.exe>`, no AI, about 20 seconds).
+
 ## What comes later
 
 - Slow scrolling, going back to an earlier request.

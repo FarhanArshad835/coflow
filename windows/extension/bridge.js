@@ -1,5 +1,7 @@
 // Coflow's bridge: requests come from Coflow on this PC through its native host (Coflow.exe) and nothing else.
-// Each request is {id, op, tab?, ...}; each answer is {id, ok, result} or {id, ok:false, error}.
+// Each request is {id, op, tab?, client, ...}; each answer is {id, ok, result} or {id, ok:false, error}.
+// client: which connection to the native host it came over. Coflow itself is one; each Claude Code session that uses the
+// browser tools (AgentTools.cs) is another, and says so with join.
 const HOST = 'com.coflow.bridge';
 let port = null;
 
@@ -13,7 +15,7 @@ function connect() {
   try { p = chrome.runtime.connectNative(HOST); } catch (e) { port = null; return; }
   port = p;
   p.onMessage.addListener(m => handle(m).then(
-    result => send({ id: m.id, ok: true, result }),
+    result => { const said = m.tab !== undefined && notes.get(m.tab); if (said) notes.delete(m.tab); send(said ? { id: m.id, ok: true, result, notes: said } : { id: m.id, ok: true, result }); },
     e => send({ id: m.id, ok: false, error: String(e && e.message || e) })));
   p.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
@@ -48,12 +50,91 @@ async function fresh() {
 chrome.alarms.onAlarm.addListener(fresh);
 fresh();
 
+// ---- agents: several at once, each in tabs of its own, never in the owner's ----
+const agents = new Map();  // client -> { groups: Map(agent's name -> tab group) }
+const owner = new Map();   // tab -> client
+const agentOf = new Map(); // tab -> the name of the agent it was opened for
+const kept = new Map();    // window -> the tab the owner looks at
+const notes = new Map();   // tab -> what the page asked (alert, confirm) since the last answer
+// What an agent may ask for. Not the list of the owner's windows and tabs, and not bringing a tab to the front.
+const AGENT_OPS = new Set(['join', 'gone', 'open', 'goto', 'back', 'forward', 'mine', 'close', 'keep', 'read', 'mouse', 'what', 'focus', 'type', 'scroll', 'text', 'click', 'fill', 'choose', 'js', 'key', 'drag', 'upload', 'console', 'network', 'wait', 'shot', 'zoom', 'release', 'version', 'where']);
+
+async function workWindow() {
+  const fits = (w) => w && w.type === 'normal' && !w.incognito;
+  const last = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null);
+  if (fits(last)) return last.id;
+  const any = (await chrome.windows.getAll({ windowTypes: ['normal'] })).find(fits);
+  return any ? any.id : (await chrome.windows.create({ focused: false })).id;
+}
+let grouping = Promise.resolve();
+function own(tab, client, name) {
+  owner.set(tab, client); agentOf.set(tab, name);
+  return grouping = grouping.then(() => group(tab, client, name)).catch(() => { });
+}
+async function group(tab, client, name) {
+  if (!agents.has(client)) return;
+  const groups = agents.get(client).groups;
+  try { groups.set(name, await chrome.tabs.group(groups.has(name) ? { tabIds: [tab], groupId: groups.get(name) } : { tabIds: [tab], createProperties: { windowId: (await chrome.tabs.get(tab)).windowId } })); }
+  catch (e) { groups.delete(name); try { groups.set(name, await chrome.tabs.group({ tabIds: [tab], createProperties: { windowId: (await chrome.tabs.get(tab)).windowId } })); } catch (e2) { } }
+}
+async function loaded(tab, ms) {
+  const until = Date.now() + Math.min(ms || 15000, 30000);
+  // A new address starts loading a moment after it was asked for.
+  await new Promise(r => setTimeout(r, 150));
+  for (;;) {
+    const t = await chrome.tabs.get(tab);
+    if (t.status === 'complete' || Date.now() > until) return { id: t.id, title: t.title, url: t.url || t.pendingUrl, loaded: t.status === 'complete' };
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+// The browser draws a tab nobody sees once or twice a second, so a menu that opens on the next picture took seconds. While
+// an agent works in a tab, its picture is asked for, stamp-sized: then it is drawn as if it were in front. It ends by
+// itself a few seconds after the last step, so a page an agent only leaves open costs nothing.
+const lively = new Map(); // tab -> the timer that ends it
+async function draw(tab) {
+  const on = lively.has(tab);
+  if (on) clearTimeout(lively.get(tab));
+  lively.set(tab, setTimeout(() => { lively.delete(tab); chrome.debugger.sendCommand({ tabId: tab }, 'Page.stopScreencast').catch(() => { }); }, 4000));
+  if (!on) await cdp(tab, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16, everyNthFrame: 1 }).catch(() => { });
+}
+async function letGo(tab) {
+  clearTimeout(lively.get(tab)); lively.delete(tab);
+  if (attached.has(tab)) { try { await chrome.debugger.detach({ tabId: tab }); } catch (e) { } }
+  attached.delete(tab); sessions.delete(tab); logs.delete(tab); nets.delete(tab); notes.delete(tab);
+}
+const clicking = new Map(); // tab with a click under way -> the tabs that click opened, named in its answer
+const forget = (tab) => { owner.delete(tab); agentOf.delete(tab); };
+// A page in an agent's tab may open another tab or a small window: it belongs to the same agent, and the owner keeps what
+// they look at. Only this event names the page that did it: a tab's openerTabId is the tab in front, which is the owner's.
+chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({ sourceTabId: from, tabId: made }) => {
+  const client = owner.get(from);
+  if (client === undefined || !agents.has(client) || owner.has(made)) return;
+  owner.set(made, client); agentOf.set(made, agentOf.get(from));
+  if (clicking.has(from)) clicking.get(from).push(made);
+  else notes.set(from, [...(notes.get(from) || []), 'the page opened a new tab: tabs_context gives its tabId'].slice(-5));
+  const t = await chrome.tabs.get(made).catch(() => null);
+  if (!t) return;
+  if (t.windowId !== (await chrome.tabs.get(from).catch(() => t)).windowId) { await chrome.windows.update(t.windowId, { focused: false }).catch(() => { }); return; }
+  const front = kept.get(t.windowId);
+  if (t.active && front && front !== made) await chrome.tabs.update(front, { active: true }).catch(() => { });
+  await own(made, client, agentOf.get(from));
+});
+// The tab the owner looks at, once it has been in front for a moment.
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => setTimeout(async () => { const t = await chrome.tabs.get(tabId).catch(() => null); if (t && t.active && t.windowId === windowId) kept.set(windowId, tabId); }, 400));
+chrome.tabs.query({ active: true }).then(ts => { for (const t of ts) kept.set(t.windowId, t.id); });
+chrome.tabs.onRemoved.addListener(tab => { forget(tab); attached.delete(tab); sessions.delete(tab); logs.delete(tab); nets.delete(tab); notes.delete(tab); });
+
 // ---- the debugger, only for what a page script cannot do; detached when Coflow is done ----
 const attached = new Set(), logs = new Map(), nets = new Map();
 // A frame from another site runs in a process of its own: the debugger reaches it through a child session.
 const sessions = new Map(); // tab -> Map(sessionId -> { url, type, targetId })
-async function attach(tab) {
-  if (attached.has(tab)) return;
+const attaching = new Map();
+function attach(tab) {
+  if (attached.has(tab)) return Promise.resolve();
+  if (!attaching.has(tab)) attaching.set(tab, attachNow(tab).finally(() => attaching.delete(tab)));
+  return attaching.get(tab);
+}
+async function attachNow(tab) {
   await chrome.debugger.attach({ tabId: tab }, '1.3');
   attached.add(tab);
   sessions.set(tab, new Map());
@@ -61,6 +142,8 @@ async function attach(tab) {
   // A page behind the owner's window has no focus, and keys go to the focused page: it gets focus of its own, the
   // owner's windows keep theirs.
   try { await chrome.debugger.sendCommand({ tabId: tab }, 'Emulation.setFocusEmulationEnabled', { enabled: true }); } catch (e) { }
+  // Nobody looks at an agent's tab, so nobody could answer a box the page opens, and the page stands still until then.
+  if (owner.has(tab)) try { await chrome.debugger.sendCommand({ tabId: tab }, 'Page.enable'); } catch (e) { }
 }
 // A window behind the owner's is not drawn: Chromium marks its pages hidden, so animation frames stop and a dialog that
 // opens on the next frame never shows. The debugger's focus emulation keeps the tab counted as shown and drawn, so the
@@ -92,8 +175,13 @@ async function frameSession(tab, frame) {
 }
 // Runs code in a frame's own page, also a frame of the top page's process (there in a world for Coflow, which sees the
 // same page but not the page's own variables).
+async function where(tab, frame) {
+  const url = frame ? await inPage(tab, () => location.href, [], frame) : (await chrome.tabs.get(tab)).url || '';
+  let host = ''; try { host = new URL(url).host; } catch (e) { }
+  return { url, host };
+}
 async function evaluateIn(tab, frame, code) {
-  const params = { expression: code, returnByValue: true, awaitPromise: true, userGesture: true };
+  const params = { expression: code, returnByValue: true, awaitPromise: true, userGesture: true, replMode: true };
   if (!frame) return cdp(tab, 'Runtime.evaluate', params);
   const session = await frameSession(tab, frame);
   if (session) return cdp(tab, 'Runtime.evaluate', params, session);
@@ -104,9 +192,17 @@ async function evaluateIn(tab, frame, code) {
   const world = await cdp(tab, 'Page.createIsolatedWorld', { frameId: id, worldName: 'coflow' });
   return cdp(tab, 'Runtime.evaluate', Object.assign(params, { contextId: world.executionContextId }));
 }
-chrome.debugger.onDetach.addListener(s => { attached.delete(s.tabId); sessions.delete(s.tabId); });
+chrome.debugger.onDetach.addListener(s => { clearTimeout(lively.get(s.tabId)); lively.delete(s.tabId); attached.delete(s.tabId); sessions.delete(s.tabId); });
 chrome.debugger.onEvent.addListener((s, method, p) => {
   const mine = sessions.get(s.tabId);
+  if (method === 'Page.screencastFrame') { chrome.debugger.sendCommand({ tabId: s.tabId }, 'Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => { }); return; }
+  if (method === 'Page.javascriptDialogOpening' && owner.has(s.tabId)) {
+    // Never yes to a question: only a plain notice, and leaving the page for the address the agent asked for.
+    const yes = p.type === 'alert' || p.type === 'beforeunload';
+    chrome.debugger.sendCommand({ tabId: s.tabId }, 'Page.handleJavaScriptDialog', { accept: yes }).catch(() => { });
+    notes.set(s.tabId, [...(notes.get(s.tabId) || []), 'the page ' + (p.type === 'alert' ? 'said' : 'asked') + ' "' + String(p.message || '').slice(0, 200) + '"; answered ' + (yes ? 'OK' : 'Cancel')].slice(-5));
+    return;
+  }
   if (mine && method === 'Target.attachedToTarget') {
     mine.set(p.sessionId, { url: p.targetInfo.url, type: p.targetInfo.type, targetId: p.targetInfo.targetId });
     // Attaching is not passed down: a frame inside this frame comes only when this session asks for it too.
@@ -216,7 +312,7 @@ function readPage(max, prefix) {
   return { frameList: shownFrames, url: location.href, title: document.title, scrolled: Math.round(scrollY) + ' of ' + Math.max(0, document.documentElement.scrollHeight - innerHeight), controls: lines, text, size: innerWidth + 'x' + innerHeight };
 }
 
-function doInPage(op, ref, value) {
+function doInPage(op, ref, value, strict) {
     const find = (ref) => {
     const q = '[data-coflow-ref="' + ref + '"]';
     let el = document.querySelector(q);
@@ -250,6 +346,9 @@ function doInPage(op, ref, value) {
     const label = el.getAttribute('aria-label') || (el.labels && el.labels.length ? el.labels[0].textContent : '') || el.innerText || el.value || el.tagName;
     return { did: 'clicked ' + String(label).replace(/\s+/g, ' ').trim().slice(0, 60) + (el.checked !== undefined && /checkbox|radio/i.test(el.type) ? (el.checked ? ', now checked' : ', now not checked') : '') };
   }
+  // An agent never fills in what only the owner may type.
+  if (strict && op === 'fill' && (el.type === 'password' || /\b(cc-(number|csc|exp\S*)|one-time-code|current-password|new-password)\b/i.test(el.getAttribute('autocomplete') || '')))
+    return { error: 'that field takes a password, card details or a one-time code: only the owner fills it in. Ask them to' };
   if (op === 'fill') {
     el.focus();
     if (el.isContentEditable) { document.execCommand('selectAll', false); document.execCommand('insertText', false, value); }
@@ -340,16 +439,131 @@ async function press(tab, combo) {
   const mods = (parts.includes('alt') ? 1 : 0) | (parts.includes('ctrl') || parts.includes('control') ? 2 : 0) | (parts.includes('win') || parts.includes('meta') || parts.includes('cmd') ? 4 : 0) | (parts.includes('shift') ? 8 : 0);
   let [k, code] = KEYS[key] || [key.length === 1 ? key : key, key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0];
   if (/^f\d+$/.test(key)) { k = key.toUpperCase(); code = 111 + +key.slice(1); }
+  if (mods & 8 && k.length === 1) k = k.toUpperCase();
   const base = { modifiers: mods, key: k, windowsVirtualKeyCode: code, code: key.length === 1 ? (/[a-z]/.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : '') : k };
   await cdp(tab, 'Input.dispatchKeyEvent', Object.assign({ type: mods & ~8 ? 'rawKeyDown' : 'keyDown', text: mods & ~8 || key.length > 1 ? undefined : (mods & 8 ? k.toUpperCase() : k) }, base));
   await cdp(tab, 'Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base));
 }
 
-const PAGE_OPS = new Set(['read', 'click', 'fill', 'choose', 'js', 'key', 'drag', 'upload', 'console', 'network', 'wait', 'shot', 'frames']);
+// Keys go where the page's own cursor is: never into a field that only the owner fills in.
+async function noSecret(tab) {
+  const secret = await inFrames(tab, () => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return e && (e.type === 'password' || e.getAttribute && /\b(cc-(number|csc|exp\S*)|one-time-code)\b/i.test(e.getAttribute('autocomplete') || '')) || null; }, []);
+  if (secret.length) throw new Error('the keyboard is in a field for a password, card details or a one-time code: only the owner types there');
+}
+// Where a control is on the page now, scrolled into view, what it is called, and whether something lies over it.
+function spot(ref) {
+  const q = '[data-coflow-ref="' + ref + '"]';
+  const deep = (root) => { const x = root.querySelector(q); if (x) return x; for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const y = deep(e.shadowRoot); if (y) return y; } return null; };
+  const el = deep(document);
+  if (!el) return { error: 'no control ' + ref + ' on the page now: read the page again' };
+  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+  let top = document.elementFromPoint(x, y); while (top && top.shadowRoot && top.shadowRoot.elementFromPoint(x, y) && top.shadowRoot.elementFromPoint(x, y) !== top) top = top.shadowRoot.elementFromPoint(x, y);
+  const labels = el.labels ? [...el.labels] : [];
+  const mine = top && (el.contains(top) || top.contains(el) && top.closest && top.closest('a,button,label,[role]') === el.closest('a,button,label,[role]') || labels.some(l => l.contains(top)));
+  const name = String(el.getAttribute('aria-label') || (labels[0] && labels[0].textContent) || el.innerText || el.value || el.tagName).replace(/\s+/g, ' ').trim().slice(0, 60);
+  const link = el.closest('a[href][target]');
+  return { x, y, name, leaves: !!link && !/^(_self|_top|_parent)?$/i.test(link.target), covered: !mine || r.width === 0 || r.height === 0, url: location.href, w: innerWidth, h: innerHeight };
+}
+
+const PAGE_OPS = new Set(['read', 'mouse', 'what', 'focus', 'type', 'scroll', 'text', 'click', 'fill', 'choose', 'js', 'key', 'drag', 'upload', 'console', 'network', 'wait', 'shot', 'frames']);
 async function handle(m) {
-  const tab = m.tab;
+  const tab = m.tab, agent = agents.get(m.client);
+  if (agent) {
+    if (!AGENT_OPS.has(m.op)) throw new Error('agents cannot use ' + m.op);
+    if (tab !== undefined && owner.get(tab) !== m.client) throw new Error('tab ' + tab + ' is not one you opened, or it is closed. Open a tab of your own');
+  }
   if (PAGE_OPS.has(m.op)) await wake(tab);
+  if (agent && PAGE_OPS.has(m.op)) await draw(tab);
   switch (m.op) {
+    case 'join': agents.set(m.client, { groups: new Map() }); return { version: chrome.runtime.getManifest().version };
+    // The connection ended: its tabs go, except one the owner is looking at.
+    case 'gone': {
+      if (!agent) return 'was not an agent';
+      const its = [...owner].filter(([, c]) => c === m.client).map(([t]) => t);
+      for (const t of its) { await letGo(t); forget(t); const now = await chrome.tabs.get(t).catch(() => null); if (now && !now.active) await chrome.tabs.remove(t).catch(() => { }); }
+      agents.delete(m.client);
+      return 'closed ' + its.length;
+    }
+    case 'open': {
+      if (!agent) throw new Error('only an agent opens tabs this way');
+      const t = await chrome.tabs.create({ windowId: await workWindow(), url: m.url, active: false });
+      await own(t.id, m.client, String(m.agent || 'main'));
+      return loaded(t.id, m.ms);
+    }
+    case 'goto': await chrome.tabs.update(tab, { url: m.url }); return loaded(tab, m.ms);
+    case 'back': await chrome.tabs.goBack(tab); return loaded(tab, m.ms);
+    case 'forward': await chrome.tabs.goForward(tab); return loaded(tab, m.ms);
+    // The real mouse of this tab, not events made in the page: many sites listen only to those. To a control by its ref,
+    // or to a point. When something else covers the control, or it is in a frame that cannot be placed, the page is asked
+    // to click it itself.
+    case 'mouse': {
+      const opened = []; clicking.set(tab, opened);
+      const come = async (leaves) => { await new Promise(r => setTimeout(r, 80)); for (let i = 0; leaves && !opened.length && i < 20; i++) await new Promise(r => setTimeout(r, 50)); };
+      let leaves = false;
+      try {
+        let p = { x: m.x, y: m.y }, did = 'at ' + m.x + ',' + m.y;
+        if (m.ref) {
+          const at = parseRef(m.ref), b = await inPage(tab, spot, [at.ref], at.frame);
+          if (b.error) throw new Error(b.error);
+          did = b.name; p = b; leaves = b.leaves && (!m.kind || m.kind === 'left');
+          if (at.frame) { const o = await frameOffset(tab, b).catch(() => null); if (o) { p = { x: b.x + o.x, y: b.y + o.y }; } else b.covered = true; }
+          if (b.covered && m.kind !== 'hover') {
+            if (m.kind && m.kind !== 'left') throw new Error('something covers ' + m.ref + ': scroll to it or close what is in front');
+            const r = await inPage(tab, doInPage, ['click', at.ref, '', true], at.frame); if (r.error) throw new Error(r.error);
+            await come(leaves); return Object.assign({ did: r.did + ' (something covered it, so the page clicked it itself)' }, opened.length ? { opened } : {});
+          }
+        }
+        const mods = (m.mods || []).reduce((a, k) => a | ({ alt: 1, ctrl: 2, win: 4, shift: 8 }[k] || 0), 0), button = m.kind === 'right' ? 'right' : 'left', times = { double: 2, triple: 3 }[m.kind] || 1;
+        const send = (type, more) => cdp(tab, 'Input.dispatchMouseEvent', Object.assign({ type, x: p.x, y: p.y, modifiers: mods }, more));
+        // A tab nobody sees is drawn about once a second, and a move is answered with the next picture. The press does not
+        // wait for that: the page gets the move just before it.
+        const moved = send('mouseMoved'); if (m.kind === 'hover') await moved; else moved.catch(() => { });
+        if (m.kind !== 'hover') for (let i = 1; i <= times; i++) { await send('mousePressed', { button, clickCount: i }); await send('mouseReleased', { button, clickCount: i }); }
+        await come(leaves);
+        return Object.assign({ did: (m.kind === 'hover' ? 'pointed at ' : { right: 'right-clicked ', double: 'double-clicked ', triple: 'triple-clicked ' }[m.kind] || 'clicked ') + did }, opened.length ? { opened } : {});
+      } finally { clicking.delete(tab); }
+    }
+    // What a click there would press, for the rules about sending, paying and deleting, before it happens.
+    case 'what': {
+      const at = parseRef(m.ref);
+      return inPage(tab, (ref, x, y) => {
+        const q = '[data-coflow-ref="' + ref + '"]', deep = (root) => { const f = root.querySelector(q); if (f) return f; for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const g = deep(e.shadowRoot); if (g) return g; } return null; };
+        let el = ref ? deep(document) : document.elementFromPoint(x, y);
+        if (!ref) while (el && el.shadowRoot && el.shadowRoot.elementFromPoint(x, y) && el.shadowRoot.elementFromPoint(x, y) !== el) el = el.shadowRoot.elementFromPoint(x, y);
+        if (!el) return null;
+        el = el.closest('a,button,input,select,textarea,summary,label,[role],[onclick],[tabindex]') || el;
+        const label = (e) => String(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].textContent) || (e.tagName === 'INPUT' && /submit|button|reset/.test(e.type) ? e.value : '') || (e.innerText || '').slice(0, 200) || e.title || e.placeholder || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        const type = (el.type || '').toLowerCase(), role = el.getAttribute('role') || { A: 'link', BUTTON: 'button', SELECT: 'combobox', TEXTAREA: 'textbox', INPUT: { checkbox: 'checkbox', radio: 'radio', submit: 'button', button: 'button', reset: 'button', password: 'password', file: 'file' }[type] || 'textbox' }[el.tagName] || el.tagName.toLowerCase();
+        const form = el.form || el.closest('form'), send = form && [...form.querySelectorAll('button,input[type=submit]')].find(b => !b.type || b.type === 'submit');
+        const box = el.closest('dialog,[role=dialog],[role=alertdialog]');
+        return { role, name: label(el), frame: el.tagName === 'IFRAME' || el.tagName === 'FRAME', submits: send ? label(send) : '', dialog: box ? String(box.getAttribute('aria-label') || (box.innerText || '')).replace(/\s+/g, ' ').trim().slice(0, 160) : '', typing: /^(INPUT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable };
+      }, [m.ref ? at.ref : '', m.x || 0, m.y || 0], at.frame);
+    }
+    // The same for the control the keyboard is in: Enter there may send its form.
+    case 'focus': {
+      const all = await inFrames(tab, () => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; if (!e || /^(BODY|HTML|IFRAME|FRAME)$/.test(e.tagName)) return null; const label = (b) => String(b.getAttribute('aria-label') || b.value && b.tagName === 'INPUT' && b.value || b.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120); const f = e.form || e.closest('form'), send = f && [...f.querySelectorAll('button,input[type=submit]')].find(b => !b.type || b.type === 'submit'); return { role: e.tagName.toLowerCase(), name: /^(BUTTON|A|SUMMARY)$/.test(e.tagName) || e.getAttribute('role') === 'button' ? label(e) : '', submits: send ? label(send) : '' }; }, []);
+      return all.length ? all[0].result : null;
+    }
+    case 'type': await noSecret(tab); await cdp(tab, 'Input.insertText', { text: String(m.text) }); return 'typed ' + String(m.text).length + ' characters';
+    case 'scroll': {
+      if (m.ref) { const at = parseRef(m.ref); const b = await inPage(tab, spot, [at.ref], at.frame); if (b.error) throw new Error(b.error); return 'scrolled to ' + b.name; }
+      const by = 100 * (m.amount || 3), way = { up: [0, -by], down: [0, by], left: [-by, 0], right: [by, 0] }[m.way];
+      if (!way) throw new Error('scroll up, down, left or right');
+      const mid = m.x === undefined ? await inPage(tab, () => ({ x: innerWidth / 2, y: innerHeight / 2 })) : { x: m.x, y: m.y };
+      await cdp(tab, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x: mid.x, y: mid.y, deltaX: way[0], deltaY: way[1] });
+      await new Promise(r => setTimeout(r, 120));
+      return 'scrolled ' + m.way + ', now at ' + await inPage(tab, () => Math.round(scrollY) + ' of ' + Math.max(0, document.documentElement.scrollHeight - innerHeight));
+    }
+    case 'text': { const t = await inFrames(tab, (max) => { const e = document.querySelector('article,main,[role=main]'); const s = ((e && e.innerText.trim().length > 200 ? e : document.body || document.documentElement).innerText || '').replace(/\n{3,}/g, '\n\n'); return s.trim() ? s.slice(0, max) : null; }, [m.max || 30000]); return { url: (await chrome.tabs.get(tab)).url, text: t.map(p => p.result).join('\n\n').slice(0, m.max || 30000) }; }
+    case 'mine': {
+      const list = [];
+      for (const [t, c] of owner) if (c === m.client) { const x = await chrome.tabs.get(t).catch(() => null); if (x) list.push({ id: t, agent: agentOf.get(t), title: x.title, url: x.url || x.pendingUrl }); }
+      return list;
+    }
+    case 'close': await letGo(tab); forget(tab); await chrome.tabs.remove(tab); return 'closed tab ' + tab;
+    // The owner wants to see this one: it stays open and is theirs from now on.
+    case 'keep': await letGo(tab); forget(tab); try { await chrome.tabs.ungroup(tab); } catch (e) { } return 'tab ' + tab + ' stays open and belongs to the owner now';
     case 'frames': {
       // Every frame the extension may enter, with what it says of itself: for finding out why one is left out of a read.
       const all = await chrome.scripting.executeScript({ target: { tabId: tab, allFrames: true }, func: () => ({ url: location.href, w: innerWidth, h: innerHeight, visibility: document.visibilityState, top: window === window.top }) });
@@ -385,18 +599,24 @@ async function handle(m) {
     }
     case 'click': case 'fill': case 'choose': {
       const at = parseRef(m.ref);
-      const r = await inPage(tab, doInPage, [m.op, at.ref, m.value == null ? '' : String(m.value)], at.frame);
+      const r = await inPage(tab, doInPage, [m.op, at.ref, m.value == null ? '' : String(m.value), !!agent], at.frame);
       if (r && r.error) throw new Error(r.error);
       return r.did;
     }
+    case 'where': return where(tab, m.frame ? +String(m.frame).replace(/^f/, '') : 0);
     case 'js': {
       const frame = m.frame ? +String(m.frame).replace(/^f/, '') : 0;
+      // The owner's yes was for one site: a page that moved on since then does not get the script.
+      if (m.site && (await where(tab, frame)).host !== m.site) throw new Error('the page is on another site now, so the script was not run there');
       const r = await evaluateIn(tab, frame, m.code);
       if (r.exceptionDetails) throw new Error((r.exceptionDetails.exception && r.exceptionDetails.exception.description || r.exceptionDetails.text || 'error').slice(0, 500));
       const v = r.result.value !== undefined ? r.result.value : r.result.description;
       return typeof v === 'string' ? v.slice(0, 6000) : JSON.stringify(v === undefined ? null : v).slice(0, 6000);
     }
-    case 'key': await press(tab, m.keys); return 'pressed ' + m.keys;
+    case 'key': {
+      if (agent && !/^(tab|escape|esc|shift\+tab)$/i.test(m.keys)) await noSecret(tab);
+      await press(tab, m.keys); return 'pressed ' + m.keys;
+    }
     case 'drag': {
       const from = parseRef(m.ref), to = /^(f\d+)?e\d+$/.test(m.to) ? parseRef(m.to) : { frame: from.frame, ref: m.to };
       const a = await inPage(tab, doInPage, ['box', from.ref, ''], from.frame);
@@ -474,10 +694,17 @@ async function handle(m) {
     case 'newtab': { const t = await chrome.tabs.create({ windowId: m.window, url: m.url, active: true }); return { id: t.id }; }
     case 'closetab': await chrome.tabs.remove(tab); return 'closed';
     case 'activate': await chrome.tabs.update(tab, { active: true }); return 'switched';
-    case 'shot': { const r = await cdp(tab, 'Page.captureScreenshot', { format: 'jpeg', quality: 70 }); return r.data; }
+    case 'shot': {
+      // Smaller pictures cost an agent less; points stay in the page's own size.
+      const v = m.scale || m.region ? await inPage(tab, () => ({ w: innerWidth, h: innerHeight, x: scrollX, y: scrollY })) : null;
+      const [x0, y0, x1, y1] = m.region || (v ? [0, 0, v.w, v.h] : []);
+      const r = await cdp(tab, 'Page.captureScreenshot', Object.assign({ format: 'jpeg', quality: 70 }, v ? { clip: { x: x0 + v.x, y: y0 + v.y, width: x1 - x0, height: y1 - y0, scale: m.scale || 1 } } : {}));
+      return r.data;
+    }
+    // Coflow lets go of the owner's tabs, an agent of its own: neither pulls the page away from the other.
     case 'release': {
-      for (const t of [...attached]) { try { await chrome.debugger.detach({ tabId: t }); } catch (e) { } }
-      attached.clear(); sessions.clear(); logs.clear(); nets.clear(); return 'released';
+      for (const t of [...attached]) if (agent ? owner.get(t) === m.client : !owner.has(t)) await letGo(t);
+      return 'released';
     }
     default: throw new Error('unknown op ' + m.op);
   }
