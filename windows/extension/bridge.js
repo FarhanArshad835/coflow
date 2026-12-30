@@ -97,6 +97,12 @@ async function draw(tab) {
   lively.set(tab, setTimeout(() => { lively.delete(tab); chrome.debugger.sendCommand({ tabId: tab }, 'Page.stopScreencast').catch(() => { }); }, 4000));
   if (!on) await cdp(tab, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16, everyNthFrame: 1 }).catch(() => { });
 }
+// A click or Enter may lead to another page: the answer waits until it is there, and says so.
+async function arrived(tab, was) {
+  let t = await chrome.tabs.get(tab).catch(() => null);
+  if (t && t.status === 'loading') t = await loaded(tab, 8000).catch(() => null);
+  return t && t.url && t.url !== was ? { moved: { title: t.title, url: t.url } } : {};
+}
 async function letGo(tab) {
   clearTimeout(lively.get(tab)); lively.delete(tab);
   if (attached.has(tab)) { try { await chrome.debugger.detach({ tabId: tab }); } catch (e) { } }
@@ -440,8 +446,10 @@ async function press(tab, combo) {
   let [k, code] = KEYS[key] || [key.length === 1 ? key : key, key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0];
   if (/^f\d+$/.test(key)) { k = key.toUpperCase(); code = 111 + +key.slice(1); }
   if (mods & 8 && k.length === 1) k = k.toUpperCase();
-  const base = { modifiers: mods, key: k, windowsVirtualKeyCode: code, code: key.length === 1 ? (/[a-z]/.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : '') : k };
-  await cdp(tab, 'Input.dispatchKeyEvent', Object.assign({ type: mods & ~8 ? 'rawKeyDown' : 'keyDown', text: mods & ~8 || key.length > 1 ? undefined : (mods & 8 ? k.toUpperCase() : k) }, base));
+  const base = { modifiers: mods, key: k, windowsVirtualKeyCode: code, code: key.length === 1 ? (/[a-z]/.test(key) ? 'Key' + key.toUpperCase() : /\d/.test(key) ? 'Digit' + key : '') : k === ' ' ? 'Space' : k };
+  // Enter without its character is only a key going down: no form is sent and no line is broken.
+  const text = mods & ~8 ? undefined : k === 'Enter' ? '\r' : k.length === 1 ? k : undefined;
+  await cdp(tab, 'Input.dispatchKeyEvent', Object.assign({ type: mods & ~8 ? 'rawKeyDown' : 'keyDown', text }, base));
   await cdp(tab, 'Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base));
 }
 
@@ -498,7 +506,7 @@ async function handle(m) {
     // or to a point. When something else covers the control, or it is in a frame that cannot be placed, the page is asked
     // to click it itself.
     case 'mouse': {
-      const opened = []; clicking.set(tab, opened);
+      const opened = [], was = (await chrome.tabs.get(tab)).url; clicking.set(tab, opened);
       const come = async (leaves) => { await new Promise(r => setTimeout(r, 80)); for (let i = 0; leaves && !opened.length && i < 20; i++) await new Promise(r => setTimeout(r, 50)); };
       let leaves = false;
       try {
@@ -511,7 +519,7 @@ async function handle(m) {
           if (b.covered && m.kind !== 'hover') {
             if (m.kind && m.kind !== 'left') throw new Error('something covers ' + m.ref + ': scroll to it or close what is in front');
             const r = await inPage(tab, doInPage, ['click', at.ref, '', true], at.frame); if (r.error) throw new Error(r.error);
-            await come(leaves); return Object.assign({ did: r.did + ' (something covered it, so the page clicked it itself)' }, opened.length ? { opened } : {});
+            await come(leaves); return Object.assign({ did: r.did + ' (something covered it, so the page clicked it itself)' }, opened.length ? { opened } : {}, await arrived(tab, was));
           }
         }
         const mods = (m.mods || []).reduce((a, k) => a | ({ alt: 1, ctrl: 2, win: 4, shift: 8 }[k] || 0), 0), button = m.kind === 'right' ? 'right' : 'left', times = { double: 2, triple: 3 }[m.kind] || 1;
@@ -521,7 +529,7 @@ async function handle(m) {
         const moved = send('mouseMoved'); if (m.kind === 'hover') await moved; else moved.catch(() => { });
         if (m.kind !== 'hover') for (let i = 1; i <= times; i++) { await send('mousePressed', { button, clickCount: i }); await send('mouseReleased', { button, clickCount: i }); }
         await come(leaves);
-        return Object.assign({ did: (m.kind === 'hover' ? 'pointed at ' : { right: 'right-clicked ', double: 'double-clicked ', triple: 'triple-clicked ' }[m.kind] || 'clicked ') + did }, opened.length ? { opened } : {});
+        return Object.assign({ did: (m.kind === 'hover' ? 'pointed at ' : { right: 'right-clicked ', double: 'double-clicked ', triple: 'triple-clicked ' }[m.kind] || 'clicked ') + did }, opened.length ? { opened } : {}, m.kind === 'hover' ? {} : await arrived(tab, was));
       } finally { clicking.delete(tab); }
     }
     // What a click there would press, for the rules about sending, paying and deleting, before it happens.
@@ -555,7 +563,19 @@ async function handle(m) {
       await new Promise(r => setTimeout(r, 120));
       return 'scrolled ' + m.way + ', now at ' + await inPage(tab, () => Math.round(scrollY) + ' of ' + Math.max(0, document.documentElement.scrollHeight - innerHeight));
     }
-    case 'text': { const t = await inFrames(tab, (max) => { const e = document.querySelector('article,main,[role=main]'); const s = ((e && e.innerText.trim().length > 200 ? e : document.body || document.documentElement).innerText || '').replace(/\n{3,}/g, '\n\n'); return s.trim() ? s.slice(0, max) : null; }, [m.max || 30000]); return { url: (await chrome.tabs.get(tab)).url, text: t.map(p => p.result).join('\n\n').slice(0, m.max || 30000) }; }
+    case 'text': {
+      const most = m.max || 30000;
+      const parts = (await inFrames(tab, (max) => {
+        const e = document.querySelector('article,main,[role=main]'), root = e && e.innerText.trim().length > 200 ? e : document.body || document.documentElement;
+        const all = root.innerText || ''; let s = all;
+        // Menus of the site come first on many pages, and are in read_page: here is what the page is about.
+        for (const n of root.querySelectorAll('nav,[role=navigation]')) { const t = (n.innerText || '').trim(); if (t.length > 3) s = s.replace(t, () => ''); }
+        if (s.trim().length < 200) s = all;
+        s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        return s ? { text: s.slice(0, max), whole: s.length } : null;
+      }, [most])).map(p => p.result), t = await chrome.tabs.get(tab);
+      return { url: t.url, title: t.title, text: parts.map(p => p.text).join('\n\n').slice(0, most), whole: parts.reduce((a, p) => a + p.whole, 0) };
+    }
     case 'mine': {
       const list = [];
       for (const [t, c] of owner) if (c === m.client) { const x = await chrome.tabs.get(t).catch(() => null); if (x) list.push({ id: t, agent: agentOf.get(t), title: x.title, url: x.url || x.pendingUrl }); }
@@ -615,7 +635,10 @@ async function handle(m) {
     }
     case 'key': {
       if (agent && !/^(tab|escape|esc|shift\+tab)$/i.test(m.keys)) await noSecret(tab);
-      await press(tab, m.keys); return 'pressed ' + m.keys;
+      const was = agent && (await chrome.tabs.get(tab)).url;
+      await press(tab, m.keys);
+      if (!agent || !/(^|\+)(enter|return|space)$/i.test(m.keys)) return 'pressed ' + m.keys;
+      await new Promise(r => setTimeout(r, 80)); return Object.assign({ did: 'pressed ' + m.keys }, await arrived(tab, was));
     }
     case 'drag': {
       const from = parseRef(m.ref), to = /^(f\d+)?e\d+$/.test(m.to) ? parseRef(m.to) : { frame: from.frame, ref: m.to };

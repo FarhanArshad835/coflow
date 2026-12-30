@@ -177,4 +177,13 @@ public class WindowsTests
             Assert.Contains(k, Keys.Names);
         Assert.Equal(new[] { "ctrl", "alt", "shift", "win" }, Keys.Modifiers);
     }
+
+    /// <summary>
+    /// A page key goes to the extension by the page's name for it. Enter there sends forms, and nobody says which control has
+    /// the keyboard, so it always asks. ("return" with nothing known is allowed in a browser: do not turn one into the other.)
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EnterInAPageAlwaysAsks(bool typed) => Assert.IsType<Verdict.Confirm>(Safety.Check(new Step.Key(new[] { "enter" }), null, null, "brave.exe", typed));
 }
