@@ -261,7 +261,7 @@ async function check(tab) {
     };
   };
   // A frame somebody can see is reported by itself. Small and empty ones (measuring, sign-in) are the page's business.
-  const others = seen.filter(f => f.frameId).map(f => Object.assign(f.result, { ref: 'f' + f.frameId, fid: (numbers.get(f.frameId) || {}).id })), shown = others.filter(f => f.size[0] >= 200 && f.size[1] >= 120 && /^https?:/.test(f.url) && f.elements > 8), named = new Set(shown.map(f => f.fid).filter(Boolean));
+  const others = seen.filter(f => f.frameId).map(f => Object.assign(f.result, { ref: 'f' + f.frameId, fid: (numbers.get(f.frameId) || {}).id })), shown = others.filter(f => f.size[0] >= 200 && f.size[1] >= 120 && /^https?:/.test(f.url) && (f.elements > 8 || !f.ready)), named = new Set(shown.map(f => f.fid).filter(Boolean));
   const frames = shown.sort((a, b) => b.size[0] * b.size[1] - a.size[0] * a.size[1]).slice(0, 6).map(f => {
     const doc = every.findLast(r => r.fid === f.fid && r.type === 'Document');
     return Object.assign(f, f.fid ? traffic(id => id === f.fid) : {}, { url: safeUrl(f.url), after: Math.round(f.began - page.began), status: doc && doc.status, error: doc && doc.error, unmatched: !f.fid });

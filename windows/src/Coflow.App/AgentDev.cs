@@ -111,13 +111,23 @@ internal static partial class AgentTools
         /// <summary>Loads the page several times at full speed. The last look, with the middle of all times in place of its own, for the page and each frame.</summary>
         private async Task<(JsonObject Page, string Notes, int Loads)> Measured(Tab tab, int times, bool returning, CancellationToken token)
         {
-            var looks = new List<JsonObject>(); var notes = ""; var clock = System.Diagnostics.Stopwatch.StartNew(); await Connected(token);
+            static string HostOf(JsonNode? f) => Uri.TryCreate((string?)f?["url"], UriKind.Absolute, out var u) ? u.Host : ""; static IEnumerable<JsonObject> Frames(JsonObject look) => (look["frames"] as JsonArray ?? new()).OfType<JsonObject>();
+            var looks = new List<JsonObject>(); var notes = ""; var clock = System.Diagnostics.Stopwatch.StartNew(); async Task<JsonObject> Look() => (await Ask(tab, new JsonObject { ["op"] = "check" }, token, 40)).Result!.AsObject();
+            await Connected(token);
+            // What the page holds now is what each load has to bring again: an app in a frame begins long after the page is there.
+            var due = Frames(await Look()).Select(HostOf).Where(h => h.Length > 0).ToHashSet();
             using (var fast = new FullSpeed(linkedTo))
-                for (var i = 0; i < times && (i == 0 || clock.Elapsed.TotalSeconds < 75); i++)
+                for (var i = 0; i < times && (i == 0 || clock.Elapsed.TotalSeconds * (i + 1) / i < 110); i++)
                 {
                     var (came, said) = await Ask(tab, new JsonObject { ["op"] = "reload", ["hard"] = !returning, ["ms"] = 30000 }, token, 45); notes += said; if ((string?)came?["error"] is { Length: > 0 } why) throw new Miss("The page did not load: " + why);
-                    // An app in a frame begins after the page has loaded: quiet, and then still quiet, before looking.
-                    JsonObject look = null!; for (var j = 0; j < 4; j++) { await Ask(tab, new JsonObject { ["op"] = "idle", ["ms"] = 12000 }, token, 20); await Task.Delay(700, token); look = (await Ask(tab, new JsonObject { ["op"] = "check" }, token, 40)).Result!.AsObject(); if (look["ready"]?.GetValue<bool>() != false && (look["frames"] as JsonArray ?? new()).All(f => f!["ready"]?.GetValue<bool>() != false)) break; }
+                    var start = clock.Elapsed; var before = ""; JsonObject look;
+                    while (true)
+                    {
+                        await Ask(tab, new JsonObject { ["op"] = "idle", ["ms"] = 8000 }, token, 20); await Task.Delay(700, token); look = await Look(); var all = Frames(look).ToList();
+                        // Everything is there, and its largest content is the same as at the look before.
+                        var now = $"{look["lcp"]} {string.Join(" ", all.Select(f => $"{HostOf(f)} {f["lcp"]}"))}"; var there = look["ready"]?.GetValue<bool>() != false && due.All(h => all.Any(f => HostOf(f) == h && f["ready"]?.GetValue<bool>() == true && f["fcp"] is not null));
+                        if (there && now == before || (clock.Elapsed - start).TotalSeconds > 40) break; before = now;
+                    }
                     looks.Add(look);
                 }
             static string Which(JsonNode? f) => Uri.TryCreate((string?)f?["url"], UriKind.Absolute, out var u) ? u.Host + u.AbsolutePath : "";
