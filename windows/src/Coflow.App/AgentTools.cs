@@ -371,7 +371,7 @@ internal static class AgentTools
                 }
                 case "screenshot" or "zoom":
                 {
-                    var scale = Math.Clamp(Num(a, "scale") ?? (action == "zoom" ? 1 : 0.6), 0.1, 2); var ask = new JsonObject { ["op"] = "shot", ["scale"] = scale }; if (a["region"] is JsonArray { Count: 4 } region) ask["region"] = region.DeepClone();
+                    var scale = Math.Clamp(Num(a, "scale") ?? (action == "zoom" ? 1 : 0.6), 0.1, 2); var ask = new JsonObject { ["op"] = "shot", ["scale"] = scale, ["sized"] = true }; if (a["region"] is JsonArray { Count: 4 } region) ask["region"] = region.DeepClone();
                     var (r, notes) = await Ask(tab, ask, token, 30);
                     return new JsonObject { ["content"] = new JsonArray(Text($"{action} at {scale:0.##} of full size; coordinates are always in the page's full size, {r?["w"]} by {r?["h"]}." + notes), new JsonObject { ["type"] = "image", ["data"] = (string?)r?["data"], ["mimeType"] = "image/jpeg" }) };
                 }

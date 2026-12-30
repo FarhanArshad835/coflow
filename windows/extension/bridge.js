@@ -736,7 +736,7 @@ async function handle(m) {
       const size = (m.scale || 1) / (v && !m.region ? v.dots : 1);
       const [x0, y0, x1, y1] = m.region || (v ? [0, 0, v.w, v.h] : []);
       const r = await cdp(tab, 'Page.captureScreenshot', Object.assign({ format: 'jpeg', quality: 70 }, v ? { clip: { x: x0 + v.x, y: y0 + v.y, width: x1 - x0, height: y1 - y0, scale: size } } : {}));
-      return agent && v ? { data: r.data, w: v.w, h: v.h } : r.data;
+      return m.sized && v ? { data: r.data, w: v.w, h: v.h } : r.data;
     }
     // Coflow lets go of the owner's tabs, an agent of its own: neither pulls the page away from the other.
     case 'release': {
