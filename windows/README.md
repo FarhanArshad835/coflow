@@ -63,11 +63,19 @@ It uses Brave, or Chrome or Edge when Brave is closed. Add `--browser chrome.exe
 - **Every agent has its own tabs.** They open behind the tab you look at, in a tab group for each agent. An agent can use only the tabs it opened: not yours, and not another agent's. A tab is known by a name such as `1-k7f2` that only its agent was given.
 - **Every tab has its own mouse and keyboard.** Clicks and keys go into the tab, so yours stay free and agents do not wait for each other. Steps in one tab run in order; one agent's steps in different tabs run side by side.
 - **Links that open a new tab** stay behind, and the new tab goes to the same agent.
+- **It is made for debugging pages.** From a page's very first request, everything is recorded:
+  - `page_check` says in one look what is wrong: console errors, failed requests, broken images, load times (LCP, CLS), large and slow files, sideways scrolling, missing labels.
+  - `read_console_messages` gives uncaught errors with file, line and calls, also from an app inside a frame of another site (a Shopify app in the Shopify admin).
+  - `read_network_requests` gives every request with its status, time and size, or why it failed (CORS, blocked, nothing answers), and the headers and bodies of one. Keys, tokens, cookies, passwords and card numbers are hidden before they leave the browser.
+  - `inspect_element` says which CSS rules hit an element, with file and line, what covers it and what listens to it.
+  - `emulate` shows the tab as a phone, on a slow network or processor, in dark colors, in another time zone or as printed.
+  - A page that does not load says why, for example that no server runs on that port.
+- **It holds on.** When Coflow or the extension updates, a session keeps its tabs. An update waits until no agent has worked for 45 seconds.
 - **It cleans up.** When a session ends, its tabs close, except one you are looking at or one it was asked to leave for you.
 
-**What it asks first:** the rules are those of Coflow, and the tools hold to them whatever the agent says. Sending, submitting, paying, deleting, saving and uploading each need your yes in the chat; scripts need it once for each site. Password, card and one-time-code fields are never filled in, and files that look like keys or passwords are never uploaded. When a page asks a question in a box of the browser's own, the answer is Cancel, and the agent is told. The tools take the agent's word for what you said in the chat, so Claude Code's own permission prompts stay useful.
+**What it asks first:** the rules are those of Coflow, and the tools hold to them whatever the agent says. Sending, submitting, paying, deleting, saving and uploading each need your yes in the chat; scripts need it once for each site, except on this PC's own addresses (localhost, 127.0.0.1, names ending in .localhost or .test). A button without a name needs it too. Password, card and one-time-code fields are never filled in, and files that look like keys or passwords are never uploaded. When a page asks a question in a box of the browser's own, the answer is Cancel, and the agent is told. The tools take the agent's word for what you said in the chat, so Claude Code's own permission prompts stay useful.
 
-`tests/run` has the check: five agents of three sessions in one window (`Coflow.WindowsCheck.exe --agents <browser.exe>`, no AI, about 20 seconds).
+Two checks run without AI, about 15 seconds each: five agents of three sessions in one window (`Coflow.WindowsCheck.exe --agents <browser.exe>`) and a page full of known faults (`--agents-dev <browser.exe>`). `tests/run` shows how to run them on an invisible desktop.
 
 ## What comes later
 

@@ -1,0 +1,146 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Coflow.App;
+
+namespace Coflow.WindowsCheck;
+
+/// <summary>The browser tools for developers, on a page with known faults: each has to be found, with its place, and secrets stay hidden.</summary>
+internal static partial class AgentsCheck
+{
+    private const string Faulty = """
+        <!doctype html><html><head><meta charset=utf-8><title>Shop</title><link rel=stylesheet href=/shop.css>
+        <script>firstLine.boom()</script>
+        <script src=/app.js></script></head><body><h1>Shop</h1><img src=/gone.png><img src=/dot.png alt=dot width=20 height=20>
+        <div id=twin></div><div id=twin></div><input id=bare><div id=wide class=wide>too wide</div>
+        <button id=buy class="btn buy">Buy</button><div id=cover></div><p id=late></p><p id=busy>Loading</p>
+        <script>document.getElementById('buy').addEventListener('click',function bought(){console.log('bought')});setTimeout(()=>{document.getElementById('busy').remove()},700)</script></body></html>
+        """;
+    private const string Script = """
+        console.log('cart', {items: 2, total: 499.5}, [1, 2]);
+        console.warn('old API');
+        for (let i = 0; i < 3; i++) console.error('same trouble');
+        function price(x) { return x.amount.value; }
+        setTimeout(() => price({}), 10);
+        Promise.reject(new Error('nobody caught me'));
+        fetch('/api/cart?token=SECRETQUERY&page=2', { headers: { Authorization: 'Bearer SECRETHEADER123456', 'X-Shop': 'demo' } }).then(r => r.json()).then(() => {});
+        fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'asha', password: 'SECRETPASS', card: '4111 1111 1111 1111' }) });
+        fetch('/api/broken');
+        fetch(OTHER + '/api/cart').catch(() => {});
+        fetch('/api/slow');
+        """;
+    private const string Css = """
+        .wide { width: 3000px }
+        .btn { color: red; padding: 4px }
+
+        #buy { color: rgb(0, 0, 255); position: relative }
+        #cover { position: relative; margin-top: -40px; height: 60px; width: 300px; z-index: 5 }
+        @media (max-width: 600px) { .btn { font-size: 30px } }
+        """;
+
+    public static async Task<int> Debugging(string outDir, string browser)
+    {
+        outDir = Path.GetFullPath(outDir); Directory.CreateDirectory(outDir); var bad = 0;
+        void Check(string what, bool ok, string detail = "") { if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {what}{(ok || detail.Length == 0 ? "" : ": " + detail.ReplaceLineEnds())}"); }
+        using var site = new Bench(); using var other = new Bench(); site.Other = other.Url; const string testHost = Bridge.Host + ".agentsdev"; Bridge.Register(Environment.ProcessPath!, Path.Combine(outDir, "host"), testHost);
+        var ext = Path.Combine(outDir, "extension"); Directory.CreateDirectory(ext); foreach (var f in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "extension"))) File.Copy(f, Path.Combine(ext, Path.GetFileName(f)), true);
+        var js = Path.Combine(ext, "bridge.js"); File.WriteAllText(js, File.ReadAllText(js).Replace($"const HOST = '{Bridge.Host}';", $"const HOST = '{testHost}';"));
+        Process? brave = null; Claude? claude = null; 
+        try
+        {
+            brave = Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --no-first-run --no-default-browser-check --disable-features=DisableLoadExtensionCommandLineSwitch --load-extension=\"{ext}\" --new-window --host-resolver-rules=\"MAP *.example 127.0.0.1\" --window-size=1100,800 about:blank") { UseShellExecute = false })!;
+            Link? app = null; for (var i = 0; i < 100 && app is null; i++) { await Task.Delay(250); app = Bridge.For(brave.Id); }
+            if (app is null) { Console.WriteLine("FAIL the extension did not connect"); return 1; }
+            claude = new Claude(brave.Id); await claude.Ask("initialize", new JsonObject { ["protocolVersion"] = "2025-06-18", ["capabilities"] = new JsonObject(), ["clientInfo"] = new JsonObject { ["name"] = "check", ["version"] = "1" } });
+            async Task<(string Text, bool Bad, JsonArray All)> Use(string tool, string tab, string more = "") => await claude.Use(tool, JsonNode.Parse($"{{\"tabId\":\"{tab}\"{(more.Length > 0 ? "," + more : "")}}}")!.AsObject());
+            async Task<(string Tab, string Said)> New(string url) { var r = await claude.Use("tabs_create", new JsonObject { ["url"] = url }); return (Regex.Match(r.Text, @"tabId (\S+?):").Groups[1].Value, r.Text); }
+
+            var (t, _) = await New(site.Url + "/dev"); var quiet = await Use("computer", t, "\"action\":\"wait\",\"until\":\"network_idle\""); Check("waits until the network is quiet, the slow one too", !quiet.Bad && (await Use("read_network_requests", t, "\"urlPattern\":\"slow\"")).Text.Contains(" 200 "), quiet.Text);
+
+            // Console
+            var log = (await Use("read_console_messages", t)).Text; File.WriteAllText(Path.Combine(outDir, "console.txt"), log);
+            Check("the very first error of the page is there", Regex.IsMatch(log, @"error: Uncaught ReferenceError: firstLine is not defined\s+\(http://[^)]+/dev:\d+:\d+\)"), log); Check("an error names its file, line and the calls", Regex.IsMatch(log, @"error: Uncaught TypeError: [^\n]*\(http://[^)]+/app\.js:4:\d+\)\n    at price \S+/app\.js:4"), log);
+            Check("a rejected promise too", log.Contains("(in promise) Error: nobody caught me"), log); Check("objects are written out", log.Contains("log: cart {items: 2, total: 499.5} [1, 2]"), log); Check("the same message is counted", log.Contains("error x3: same trouble"), log);
+            var only = (await Use("read_console_messages", t, "\"onlyErrors\":true")).Text; Check("only errors", !only.Contains("cart {") && !only.Contains("old API") && only.Contains("firstLine"), only);
+
+            // Requests
+            var net = (await Use("read_network_requests", t, "\"limit\":100")).Text; File.WriteAllText(Path.Combine(outDir, "network.txt"), net);
+            Check("requests from the first on", Regex.IsMatch(net, @"#1 200 GET \S+/dev \(Document, \d+ ms, "), net); Check("a file that is not there", Regex.IsMatch(net, @"404 GET \S+/gone\.png"), net); Check("why another site refused", net.Contains("FAILED blocked by CORS"), net);
+            var failed = (await Use("read_network_requests", t, "\"onlyFailed\":true")).Text; Check("only the failed ones", failed.Contains("/api/broken") && failed.Contains("/gone.png") && !failed.Contains("app.js"), failed);
+            var cart = Regex.Match(net, @"#(\d+) 200 GET \S+/api/cart\?").Groups[1].Value; var one = (await Use("read_network_requests", t, $"\"request\":{cart}")).Text; File.WriteAllText(Path.Combine(outDir, "request.txt"), one);
+            Check("one request with headers and body", one.Contains("X-Shop: demo") && one.Contains("\"items\"") && one.Contains("asked for by") && one.Contains("app.js:7"), one);
+            var login = Regex.Match(net, @"#(\d+) 200 POST \S+/api/login").Groups[1].Value; var post = (await Use("read_network_requests", t, $"\"request\":{login}")).Text; Check("what was sent", post.Contains("\"user\":\"asha\""), post);
+            Check("keys, tokens, passwords and cards are hidden everywhere", !Regex.IsMatch(net + one + post + log, "SECRET|4111") && one.Contains("[hidden]") && post.Contains("[hidden]"), one + post);
+
+            // The whole page at a glance
+            var check = (await Use("page_check", t)).Text; File.WriteAllText(Path.Combine(outDir, "check.txt"), check);
+            foreach (var (what, sign) in new[] { ("console errors", "errors in the console"), ("failed requests", "failed requests"), ("a broken image", "1 broken images"), ("sideways scrolling and its cause", "div#wide.wide by "), ("a field without a label", "1 fields without a label"), ("an id used twice", "#twin x2"), ("no viewport", "no viewport meta tag"), ("no lang", "no lang on <html>"), ("an image without alt", "1 images without alt"), ("the slow request", "/api/slow") }) Check("page_check finds " + what, check.Split("\nFine:")[0].Contains(sign), check);
+            Check("and has the load times", Regex.IsMatch(check, @"largest content \(LCP\) after \d+") && Regex.IsMatch(check, @"layout shift \(CLS\) [\d.]+"), check);
+
+            // One element
+            var el = (await Use("inspect_element", t, "\"selector\":\"#buy\"")).Text; File.WriteAllText(Path.Combine(outDir, "inspect.txt"), el);
+            Check("the rules of an element, strongest first, with file and line", Regex.IsMatch(el, @"Rules, the strongest first:\n  #buy \{ color: rgb\(0, 0, 255\); position: relative \}\s+\S+/shop\.css:4\n  \.btn \{ color: red; padding: 4px \}\s+\S+/shop\.css:2"), el);
+            Check("what covers it", el.Contains("covered by div#cover"), el); Check("what listens", el.Contains("click: function bought()"), el); Check("a wrong selector says so", (await Use("inspect_element", t, "\"selector\":\"#nobody\"")) is { Bad: true } none && none.Text.Contains("nothing on the page"));
+
+            // Other screens
+            var phone = (await Use("emulate", t, "\"screen\":\"phone\",\"network\":\"slow_4g\",\"cpu\":4,\"colors\":\"dark\"")).Text; await Use("navigate", t, "\"url\":\"reload\"");
+            var seen = (await Use("javascript_tool", t, "\"text\":\"[innerWidth > 390, matchMedia('(prefers-color-scheme: dark)').matches, /Mobile/.test(navigator.userAgent), 'ontouchstart' in window, document.documentElement.clientWidth, getComputedStyle(document.getElementById('buy')).fontSize].join(' ')\"")); Check("a phone on a slow network with dark colors", seen.Text.Contains("true true true true 980"), phone + " | " + seen.Text);
+            Check("scripts need no yes on this PC's own address", !seen.Bad, seen.Text); var back = (await Use("emulate", t, "\"reset\":true")).Text; var now = (await Use("javascript_tool", t, "\"text\":\"[/Mobile/.test(navigator.userAgent), screen.width > 390].join(' ')\"")).Text; Check("and back", now.Contains("false true"), back + now);
+            var off = await Use("emulate", t, "\"network\":\"offline\""); var cut = await Use("navigate", t, "\"url\":\"reload\""); Check("offline is offline", cut.Bad && cut.Text.Contains("ERR_INTERNET_DISCONNECTED"), cut.Text); await Use("emulate", t, "\"reset\":true"); Check("a reload brings it back", !(await Use("navigate", t, "\"url\":\"hard_reload\"")).Bad);
+
+            // An app in a frame from another site, as in the Shopify admin
+            var (host, _) = await New(site.Url.Replace("127.0.0.1", "admin.example") + "/admin"); await Use("computer", host, "\"action\":\"wait\",\"until\":\"network_idle\""); await Task.Delay(300);
+            var inside = (await Use("read_console_messages", host)).Text; Check("errors of an app in a frame from another site", inside.Contains("inside the app") && Regex.IsMatch(inside, @"TypeError[^\n]*app\.example[^\n]*/inner:\d+"), inside); var asked = (await Use("read_network_requests", host, "\"limit\":100")).Text; Check("and its requests", Regex.IsMatch(asked, @"500 GET http://app\.example:\d+/api/broken"), asked);
+            var number = Regex.Match(asked, @"#(\d+) 500 GET").Groups[1].Value; Check("with their bodies", number.Length > 0 && (await Use("read_network_requests", host, $"\"request\":{number}")).Text.Contains("{\"error\":\"database\"}"));
+
+            // Pages that do not come
+            var free = new TcpListener(IPAddress.Loopback, 0); free.Start(); var dead = ((IPEndPoint)free.LocalEndpoint).Port; free.Stop();
+            var (d, said) = await New($"http://127.0.0.1:{dead}/"); Check("a server that is not running is named", d.Length > 0 && said.Contains("DID NOT LOAD: net::ERR_CONNECTION_REFUSED") && said.Contains("is the server running"), said); var missing = await Use("navigate", d, $"\"url\":\"{site.Url}/nowhere\""); Check("a 404 too", missing.Text.Contains("HTTP 404"), missing.Text);
+
+            // Pictures and waiting
+            var full = await Use("computer", t, "\"action\":\"screenshot\",\"full_page\":true,\"scale\":0.5"); Check("a picture of the whole page", full.Text.Contains("the whole page") && full.All.Any(c => (string?)c!["type"] == "image"), full.Text);
+            await Use("navigate", t, "\"url\":\"reload\""); var gone = await Use("computer", t, "\"action\":\"wait\",\"text\":\"Loading\",\"until\":\"gone\",\"duration\":5"); Check("waits until a text is gone", !gone.Bad && gone.Text.Contains("no longer shows"), gone.Text);
+            var page = (await Use("read_page", t)).Text; var buy = Regex.Match(page, @"^(\S+) button ""Buy""", RegexOptions.Multiline).Groups[1].Value; var bit = await Use("computer", t, $"\"action\":\"screenshot\",\"ref\":\"{buy}\",\"scale\":2"); Check("a picture of one control", bit.Text.Contains("the control " + buy), bit.Text);
+
+            // The link breaks, as when Coflow or the extension is updated.
+            using (var pipe = new System.IO.Pipes.NamedPipeClientStream(".", Bridge.PipeName(brave.Id), System.IO.Pipes.PipeDirection.InOut)) { pipe.Connect(2000); if (GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var relay)) Process.GetProcessById((int)relay).Kill(); }
+            await Task.Delay(300); var clock = Stopwatch.StartNew(); (string Text, bool Bad, JsonArray All) after = default; for (var i = 0; i < 20; i++) { after = await Use("read_page", t); if (!after.Bad) break; await Task.Delay(500); }
+            Check($"after a break the tabs are still the session's ({clock.ElapsedMilliseconds} ms)", !after.Bad && after.Text.Contains("button \"Buy\""), after.Text); var press = await Use("inspect_element", t, $"\"ref\":\"{buy}\""); Check("and so are the refs", !press.Bad && press.Text.Contains("id=\"buy\""), press.Text); Check("all tabs", (await claude.Use("tabs_context", new JsonObject())).Text.Split('\n').Length == 3);
+        }
+        catch (Exception e) { bad++; Console.WriteLine("FAIL " + e); }
+        finally { claude?.Dispose(); Bridge.CloseAll(); try { brave?.Kill(true); } catch (Exception) { } foreach (var k in Bridge.Browsers) Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree($@"{k}\NativeMessagingHosts\{testHost}", false); }
+        Console.WriteLine(bad == 0 ? "ALL PASS" : $"{bad} FAILED"); return bad == 0 ? 0 : 1;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(nint pipe, out uint process);
+
+    private static string ReplaceLineEnds(this string s) => s.Length > 1500 ? s[..1500].ReplaceLineEndings(" / ") : s.ReplaceLineEndings(" / ");
+
+    private sealed class Bench : IDisposable
+    {
+        private readonly TcpListener at = new(IPAddress.Loopback, 0); public string Url { get; } public string Other = "";
+        public Bench()
+        {
+            at.Start(); Url = $"http://127.0.0.1:{((IPEndPoint)at.LocalEndpoint).Port}";
+            _ = Task.Run(async () => { while (true) { TcpClient c; try { c = await at.AcceptTcpClientAsync(); } catch (Exception) { return; } _ = Task.Run(async () => { using (c) try { await Answer(c.GetStream()); } catch (Exception) { } }); } });
+        }
+        private async Task Answer(NetworkStream s)
+        {
+            var b = new byte[16384]; var n = await s.ReadAsync(b); var path = Encoding.ASCII.GetString(b, 0, n).Split(' ')[1].Split('?')[0]; if (path == "/api/slow") await Task.Delay(1300);
+            var (code, type, body) = path switch
+            {
+                "/dev" => ("200 OK", "text/html", Faulty), "/app.js" => ("200 OK", "text/javascript", Script.Replace("OTHER", $"'{Other}'")), "/shop.css" => ("200 OK", "text/css", Css),
+                "/api/cart" => ("200 OK", "application/json", "{\"items\":[1,2],\"access_token\":\"SECRETBODY\"}"), "/api/login" => ("200 OK", "application/json", "{\"ok\":true}"), "/api/slow" => ("200 OK", "application/json", "{}"), "/api/broken" => ("500 Internal Server Error", "application/json", "{\"error\":\"database\"}"),
+                "/admin" => ("200 OK", "text/html", $"<title>Admin</title><h1>Admin</h1><iframe src='{Other.Replace("127.0.0.1", "app.example")}/inner' width=600 height=300></iframe>"),
+                "/inner" => ("200 OK", "text/html", "<title>App</title><h1>App</h1><script>console.error('inside the app');setTimeout(()=>{fetch('/api/broken');null.x},400)</script>"),
+                "/dot.png" => ("200 OK", "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'/>"), _ => ("404 Not Found", "text/plain", "no such page"),
+            };
+            var bytes = Encoding.UTF8.GetBytes(body); await s.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {code}\r\nContent-Type: {type}\r\nSet-Cookie: sid=SECRETCOOKIE\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n")); await s.WriteAsync(bytes);
+        }
+        public void Dispose() => at.Stop();
+    }
+}

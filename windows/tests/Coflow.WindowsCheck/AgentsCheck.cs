@@ -16,7 +16,7 @@ namespace Coflow.WindowsCheck;
 /// and in a profile of its own: they work at the same moment, never in each other's tab, never in the owner's, and the
 /// owner's rules hold. No AI: the calls are written here, as Claude Code would send them.
 /// </summary>
-internal static class AgentsCheck
+internal static partial class AgentsCheck
 {
     private const string Page = """
         <!doctype html><meta charset=utf-8><title>Lab @N</title><main><nav>Home Products Orders Customers Reports</nav><h1>Tab @N</h1><form action="/p"><input type=hidden name=n value="@N"><input name=q aria-label="Find"><button>Search</button></form><label>Name <input id=name></label> <button id=add>Add</button> <button id=slow>Work</button> <a href="/p?n=@N0" target=_blank>Open more</a>
@@ -65,14 +65,14 @@ internal static class AgentsCheck
     public static async Task<int> Run(string outDir, string browser)
     {
         outDir = Path.GetFullPath(outDir); Directory.CreateDirectory(outDir); var bad = 0;
-        void Check(string what, bool ok, string detail = "") { if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {what}{(detail.Length > 0 ? ": " + detail.ReplaceLineEndings(" ") : "")}"); }
+        var all = Stopwatch.StartNew(); void Check(string what, bool ok, string detail = "") { if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {what}{(detail.Length > 0 ? ": " + detail.ReplaceLineEndings(" ") : "")} [{all.Elapsed.TotalSeconds:0.0} s]"); }
         using var site = new Site(); const string testHost = Bridge.Host + ".agents"; Bridge.Register(Environment.ProcessPath!, Path.Combine(outDir, "host"), testHost);
         var ext = Path.Combine(outDir, "extension"); Directory.CreateDirectory(ext); foreach (var f in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "extension"))) File.Copy(f, Path.Combine(ext, Path.GetFileName(f)), true);
         var js = Path.Combine(ext, "bridge.js"); File.WriteAllText(js, File.ReadAllText(js).Replace($"const HOST = '{Bridge.Host}';", $"const HOST = '{testHost}';"));
         Process? brave = null; var sessions = new List<Claude>();
         try
         {
-            brave = Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --no-first-run --no-default-browser-check --disable-features=DisableLoadExtensionCommandLineSwitch --load-extension=\"{ext}\" --new-window --force-device-scale-factor=1.25 --window-size=1100,800 {site.Url}/p?n=900") { UseShellExecute = false })!;
+            brave = Process.Start(new ProcessStartInfo(browser, $"--user-data-dir=\"{Path.Combine(outDir, "profile")}\" --no-first-run --no-default-browser-check --disable-features=DisableLoadExtensionCommandLineSwitch --load-extension=\"{ext}\" --new-window --host-resolver-rules=\"MAP *.example 127.0.0.1\" --force-device-scale-factor=1.25 --window-size=1100,800 {site.Url}/p?n=900") { UseShellExecute = false })!;
             Link? app = null; for (var i = 0; i < 100 && app is null; i++) { await Task.Delay(250); app = Bridge.For(brave.Id); }
             if (app is null) { Console.WriteLine("FAIL the extension did not connect"); return 1; }
             var version = await app.Call(new JsonObject { ["op"] = "version" }, default); Check("the extension is there", true, (string?)version!["running"] ?? "");
@@ -83,7 +83,7 @@ internal static class AgentsCheck
             // Three sessions; the first has three agents.
             for (var i = 0; i < 3; i++) sessions.Add(new Claude(brave.Id));
             foreach (var s in sessions) await s.Ask("initialize", new JsonObject { ["protocolVersion"] = "2025-06-18", ["capabilities"] = new JsonObject(), ["clientInfo"] = new JsonObject { ["name"] = "check", ["version"] = "1" } });
-            Check("the tools are listed", (await sessions[0].Ask("tools/list", new JsonObject()))["result"]!["tools"]!.AsArray().Count == 14);
+            Check("the tools are listed", (await sessions[0].Ask("tools/list", new JsonObject()))["result"]!["tools"]!.AsArray().Count == 17);
             var agents = new[] { new Agent(sessions[0], "a", 1), new Agent(sessions[0], "b", 2), new Agent(sessions[0], "c", 3), new Agent(sessions[1], "main", 4), new Agent(sessions[2], "main", 5) };
             var clock = Stopwatch.StartNew();
             await Task.WhenAll(agents.Select(async a => { var r = await a.Session.Use("tabs_create", new JsonObject { ["url"] = $"{site.Url}/p?n={a.N}", ["agent"] = a.Name }); a.Tab = Regex.Match(r.Text, @"tabId (\S+?):").Groups[1].Value; if (a.Tab.Length == 0) throw new Exception(r.Text); await a.Read(); }));
@@ -133,12 +133,13 @@ internal static class AgentsCheck
             Check("with the owner's words it goes through", !(await x.Mouse("Delete account", yes: "yes, delete this test account")).Bad && (await x.Read())["log"]!.ToJsonString().Contains("deleted"));
             foreach (var field in new[] { "Password", "Card number", "Code" }) { var r0 = await x.Do("form_input", ("ref", x.Ref(field)), ("value", "4111"), ("approved", "yes go on")); Check($"never fills in {field}", r0.Bad, r0.Text); }
             await x.Mouse("Password"); var r1 = await x.Do("computer", ("action", "type"), ("text", "hunter2"), ("approved", "yes go on")); Check("never types into a password field", r1.Bad, r1.Text); Check("nor key by key", (await x.Do("computer", ("action", "key"), ("text", "h"))).Bad);
-            Check("a script needs the owner's yes", (await x.Do("javascript_tool", ("text", "document.title"))).Bad); var place = await x.Do("javascript_tool", ("text", "scrollTo(0,0); const b = document.getElementById('add').getBoundingClientRect(); [innerWidth, innerHeight, Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)].join(' ')"), ("approved", "yes, run it")); var nums = Regex.Match(place.Text, @"(\d+) (\d+) (\d+) (\d+)\s*$").Groups.Cast<Group>().Skip(1).Select(g => int.Parse(g.Value)).ToArray();
+            // A site that is not this PC's own, for what needs the owner's yes there.
+            var abroad = site.Url.Replace("127.0.0.1", "shop.example"); await x.Do("navigate", ("url", $"{abroad}/p?n=2")); await x.Read(); Check("a script needs the owner's yes", (await x.Do("javascript_tool", ("text", "document.title"))).Bad); var place = await x.Do("javascript_tool", ("text", "scrollTo(0,0); const b = document.getElementById('add').getBoundingClientRect(); [innerWidth, innerHeight, Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)].join(' ')"), ("approved", "yes, run it")); var nums = Regex.Match(place.Text, @"(\d+) (\d+) (\d+) (\d+)\s*$").Groups.Cast<Group>().Skip(1).Select(g => int.Parse(g.Value)).ToArray();
             async Task<int> Wide(double scale) { var s = await x.Do("computer", ("action", "screenshot"), ("scale", scale)); return System.Windows.Media.Imaging.BitmapFrame.Create(new MemoryStream(Convert.FromBase64String((string?)s.All.First(c => (string?)c!["type"] == "image")!["data"] ?? ""))).PixelWidth; }
             var (full, half) = (await Wide(1), await Wide(0.5)); Check("on a scaled screen a picture is as large as the page", Math.Abs(full - nums[0]) <= 2 && Math.Abs(half * 2 - nums[0]) <= 3, $"page {nums[0]} wide, pictures {full} and {half}");
             var had = (await x.Read())["added"]!.GetValue<int>(); await x.Do("computer", ("action", "left_click"), ("coordinate", new JsonArray(nums[2], nums[3]))); Check("and a click at a place on it lands", (await x.Read())["added"]!.GetValue<int>() == had + 1);
             var ran = await x.Do("javascript_tool", ("text", "document.title"), ("approved", "yes, run it")); Check("and runs with it", !ran.Bad && ran.Text.Contains("Lab 2"), ran.Text);
-            var elsewhere = site.Url.Replace("127.0.0.1", "localhost"); await x.Do("navigate", ("url", $"{elsewhere}/p?n=2")); Check("the yes for scripts is for one site", (await x.Do("javascript_tool", ("text", "1"))) is { Bad: true } r2 && r2.Text.Contains("localhost")); await x.Do("navigate", ("url", $"{site.Url}/p?n=2")); await x.Read(); Check("and holds there for the session", !(await x.Do("javascript_tool", ("text", "const q = 1; await Promise.resolve(q)"))).Bad && !(await x.Do("javascript_tool", ("text", "const q = 2; q"))).Bad);
+            var elsewhere = site.Url.Replace("127.0.0.1", "other.example"); await x.Do("navigate", ("url", $"{elsewhere}/p?n=2")); Check("the yes for scripts is for one site", (await x.Do("javascript_tool", ("text", "1"))) is { Bad: true } r2 && r2.Text.Contains("other.example")); await x.Do("navigate", ("url", $"{abroad}/p?n=2")); await x.Read(); Check("and holds there for the session", !(await x.Do("javascript_tool", ("text", "const q = 1; await Promise.resolve(q)"))).Bad && !(await x.Do("javascript_tool", ("text", "const q = 2; q"))).Bad);
             Check("only web addresses", (await x.Do("navigate", ("url", "file:///C:/Windows/win.ini"))).Bad && (await x.Do("navigate", ("url", "javascript:alert(1)"))).Bad);
 
             // What a page does by itself.
